@@ -4,8 +4,10 @@ import { ENV } from './config/env.js';
 import { sequelize, testDbConnection } from './config/database.js';
 import { assertDatabaseSentinel, assertTestDatabaseWriteOptIn } from './utils/testDatabaseGuard.js';
 import { closeAgentSharedState } from './agent/requestLimits.js';
+import { smokeManifest } from './config/deploymentIdentity.js';
 
 const startServer = async () => {
+  const smoke = smokeManifest(process.env);
   const testWritesEnabled = process.env.ALLOW_TEST_DB_WRITES === 'true';
   if (testWritesEnabled) assertTestDatabaseWriteOptIn('Write-enabled test server');
 
@@ -17,7 +19,8 @@ const startServer = async () => {
   if (!connected) throw new Error('PostgreSQL không khả dụng');
 
   const privateProxy=ENV.NODE_ENV==='production'&&process.env.TRAVELGO_PRIVATE_PROXY_ENABLED==='true';
-  const bindHost=process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
+  // The smoke API has no published port; its gateway reaches it over the private app network.
+  const bindHost=smoke?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
   const server = app.listen(ENV.PORT, bindHost, () => {
     console.log(`=======================================================`);
     console.log(`🚀 HuGo Travel API Server đang chạy tại: http://localhost:${ENV.PORT}`);

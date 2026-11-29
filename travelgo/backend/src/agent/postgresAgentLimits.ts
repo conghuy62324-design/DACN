@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import { HttpError } from '../utils/httpError.js';
+import { assertSmokeLedger, SMOKE_IDENTITY, smokeManifest } from '../config/deploymentIdentity.js';
+import path from 'node:path';
 import type { AgentRequestIdentity, AgentRequestLimits } from './limits.js';
 
 export const agentStateUnavailable = () => new HttpError(503,
@@ -88,20 +90,23 @@ const identitySql = "SELECT current_database() AS db,session_user AS role,shobj_
   "FROM pg_database d JOIN pg_roles r ON r.rolname=session_user WHERE d.datname=current_database()";
 
 export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolean) {
+  const smoke = smokeManifest(env);
   const { AGENT_STATE_DATABASE_URL: dsn, AGENT_STATE_DATABASE_NAME: db,
     AGENT_STATE_HMAC_KEY_HEX: key } = env;
   if (!dsn || !db || !key || !/^[a-f0-9]{64}$/i.test(key)) throw agentStateUnavailable();
   let url: URL;
   try { url=new URL(dsn); } catch { throw agentStateUnavailable(); }
-  const role = production ? 'agent_state_runtime' : 'agent_p12_runtime';
-  const sentinel = production ? 'hugotravel-production-v1' : 'hugotravel-isolated-test-database-v1';
+  const role = smoke ? SMOKE_IDENTITY.agentRole : production ? 'agent_state_runtime' : 'agent_p12_runtime';
+  const sentinel = smoke ? SMOKE_IDENTITY.sentinel : production ? 'hugotravel-production-v1' : 'hugotravel-isolated-test-database-v1';
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || url.search || url.hash ||
     url.pathname !== '/' + db || url.username !== role || !url.password ||
-    (!production && (env.NODE_ENV !== 'test' || url.hostname !== '127.0.0.1' || url.port !== '15457' ||
+    (smoke ? (url.hostname !== SMOKE_IDENTITY.host || url.port !== String(SMOKE_IDENTITY.port) ||
+      db !== SMOKE_IDENTITY.database) : !production && (env.NODE_ENV !== 'test' || url.hostname !== '127.0.0.1' || url.port !== '15457' ||
       db !== 'hugotravel_web_integration_test_20261125' ||
       !Number.isFinite(Date.parse(env.AGENT_STATE_TEST_UNTIL ?? ''))))) throw agentStateUnavailable();
   // The approval window gates isolated acceptance queries, including already-open connections.
   const checkWindow = () => {
+    if(smoke){smokeManifest(env);return;}
     if (production) return;
     const remaining = Date.parse(env.AGENT_STATE_TEST_UNTIL ?? '') - Date.now();
     if (!Number.isFinite(remaining) || remaining <= 0 || remaining > 7200000) throw agentStateUnavailable();
@@ -124,6 +129,7 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
         const {rows:[r]} = await client.query(identitySql);
         if (!r || r.db !== db || r.role !== role || r.sentinel !== sentinel || r.elevated !== false ||
           r.readonly !== false || r.public_access !== false || r.direct_access !== false) throw agentStateUnavailable();
+        if(smoke)await assertSmokeLedger((statement)=>client.query(statement),path.resolve(__dirname,'../../../database/migrations'));
         verified.add(client);
       }
       checkWindow();

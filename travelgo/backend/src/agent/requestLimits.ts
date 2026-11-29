@@ -17,6 +17,8 @@ if(mode==='postgres'){
 // Production cannot opt into a fresh per-process allowance during an outage.
 // Local limits are available only for existing development/test flows.
 export const agentRequestLimits: AgentRequestLimits=postgres?.limits ??
-  (!production&&(mode===undefined||mode==='local')?new AgentLimits(20,1):disabled);
+  (!production&&process.env.TRAVELGO_DEPLOYMENT_MODE===undefined&&
+    process.env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE===undefined&&
+    (mode===undefined||mode==='local')?new AgentLimits(20,1):disabled);
 
 export async function closeAgentSharedState(){await postgres?.close();}
