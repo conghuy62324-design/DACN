@@ -158,3 +158,54 @@ R2141RC kế thừa kết quả đã đạt và thêm bounded actual synthetic. 
 | P17 Source consolidation | PARTIAL | Exact commit allowlist, source backup xác thực và draft PR đã chuẩn bị. | Owner duyệt commit/push/draft PR, rồi quyết định merge riêng và verify DACN chính. |
 
 [Checkpoint, nhóm commit và bàn giao TASK21.42-A](HUGO_21_41_SOURCE_CONSOLIDATION_REPORT.md)
+
+## TASK21.42-A · 29/11/2026 ICT
+
+Lịch sử ở trên giữ nguyên; trạng thái mới nhất theo [A1 report](HUGO_21_42_A_GPU_STAGING_REPORT.md):
+
+| Gate | Trạng thái hiện tại | Bằng chứng / việc còn lại |
+|---|---|---|
+| P01 Qwen GPU | BLOCKED_HOST_NOT_PROVIDED | Exact model/scenarios pin verified; actual inference 0, host chưa có. |
+| P02 grounded reasoning | PARTIAL | Chờ cùng bộ câu hỏi model OFF/ON trên GPU và native grounding. |
+| P12 session/quota | PARTIAL | Shared PostgreSQL quota historical PASS; `persisted:false`, một Agent backend. |
+| P17 source consolidation | PASS (source scope) | PR #1 merged, main/tree verified; post-merge HTTP smoke riêng NOT RUN. |
+| P18 image/host security | PARTIAL | npm audit 2 moderate/backend và 2 moderate/frontend; bốn merged-source image chưa build/Trivy scan, host chưa xác minh. |
+| P20 monitoring/recovery | PARTIAL | Plan chuẩn bị; host alerts và representative recovery chưa chạy. |
+
+Browser B04/B05 tiếp tục BLOCKED_POLICY; P07/P11 không được nâng từ HTTP evidence. Production Qwen/Worker OFF; chưa LIVE READY.
+
+## TASK21.42-A1-FINAL · 29/11/2026 ICT
+
+| Gate | Trạng thái mới nhất | Evidence / blocker |
+|---|---|---|
+| P17 source | PASS | Approved merge SHA/tree, bốn images exact source built. |
+| P18 image security | PARTIAL | Trivy bốn image 0 critical/high; API 1 moderate uuid. npm backend/frontend mỗi bên 2 moderate. Host/security promotion còn mở. |
+| P14 merged-source HTTP | NOT RUN / BLOCKED_SOURCE_IDENTITY | Approved smoke DB/sentinel không khớp migration, Hotel và Agent guards. 0 smoke resources, không đổi protected runtime. |
+| P01 Qwen GPU | BLOCKED_HOST_NOT_PROVIDED | Qwen OFF, actual calls 0. |
+| P02 grounding | PARTIAL | Chờ model ON/OFF trên host được duyệt. |
+| P12 shared quota/session | PARTIAL | Prior native PASS; new smoke coordination bị identity guard chặn, `persisted:false`, một backend. |
+
+[Báo cáo A1 cuối và manifest image](HUGO_21_42_A1_FINAL_REPORT.md). B04/B05 BLOCKED_POLICY, production Worker OFF, chưa LIVE READY.
+
+## TASK21.42-A1-IDENTITY-FIX · 29/11/2026 ICT
+
+| Gate | Current status | Evidence / next requirement |
+|---|---|---|
+| P14 isolated HTTP | BLOCKED_MIGRATION22_ROLE_MEMBERSHIP | Fresh DB health passed; 61 public tables, 21/22 ledger. Immutable migration 22 rolled back; S03–S16 not run. New reviewed migration-compatible step required. |
+| P17 source | LOCAL_CANDIDATE_UNCOMMITTED | Exact source lock and fingerprint recorded; no commit/push/PR. A1 merged source history preserved. |
+| P18 image security | PARTIAL | Candidate API rebuilt/scanned: 0 critical/high, 1 medium uuid. Other three unchanged A1 image digests reused. No registry promotion. |
+| P12 shared quota/session | PARTIAL | Offline guard forbids process-local fallback; native Agent coordination not run because schema 22 absent. `persisted:false`. |
+| P01 Qwen GPU | BLOCKED_HOST_NOT_PROVIDED | Qwen OFF; actual GPU calls 0. |
+
+[Identity-fix report](HUGO_21_42_A1_IDENTITY_FIX_REPORT.md). Fixture/runtime DML 0/200; smoke project resources 0 after cleanup; private local credential files retained following automatic approval rejection.
+## TASK21.42-A1-BOOTSTRAP-CLOSURE · 29/11/2026 ICT
+
+| Gate | Current status | Evidence / remaining condition |
+|---|---|---|
+| P14 isolated HTTP | PASS (local synthetic S01–S16) | Actual Linux stack, schema 22/22, final Agent/Website parity after fixture correction, quota persisted across restart; not browser E2E. |
+| P17 source | LOCAL_CANDIDATE_UNCOMMITTED | 10 backend paths in final source lock, no commit/push/merge. |
+| P18 image security | PARTIAL | Final API digest scanned 0 critical/high, 1 medium uuid; three unchanged A1 artifacts reused; no registry promotion. |
+| P12 quota/session | PARTIAL | PostgreSQL quota persistence PASS on one backend; session `persisted:false` and multi-backend acceptance still open. |
+| P01 Qwen GPU | BLOCKED_HOST_NOT_PROVIDED | Model OFF, actual GPU calls 0; A2 requires approved host/private access. |
+
+Project cleanup left 0 smoke resources. Fixture/runtime operations 30/200. `RETAINED_PRIVATE_FILES`: 8 old + 11 new Git-ignored files; automatic approval review blocked deletion. B04/B05 browser policy and production gates remain open. [Closure report](HUGO_21_42_A1_BOOTSTRAP_CLOSURE_REPORT.md).

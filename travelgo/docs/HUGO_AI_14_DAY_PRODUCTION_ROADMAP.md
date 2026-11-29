@@ -123,3 +123,18 @@ P15 portable restore synthetic đạt trên schema 21, cần dữ liệu và tim
 Đã chuẩn bị cây ứng viên, gói duyệt Git và bàn giao GPU staging. P17 PARTIAL. Owner duyệt commit, push và draft PR trước, rồi quyết định merge riêng sau review. TASK21.42-A cần duyệt riêng. Qwen OFF, P12 PARTIAL, persisted:false, một Agent backend.
 
 [Checkpoint, nhóm commit và bàn giao TASK21.42-A](HUGO_21_41_SOURCE_CONSOLIDATION_REPORT.md)
+
+## TASK21.42-A · 29/11/2026 ICT
+
+Source merge đã xác minh; 22/22 SQL blobs và sealed Qwen scenarios khớp. Dependency audit còn 2 moderate mỗi workspace. Đường găng tiếp theo: Docker build bốn target từ merged SHA, scan Trivy từng digest, pin manifest, rồi HTTP smoke trên synthetic scope mới được duyệt. A2 cần host GPU/private access, model volume và deployment scope đã duyệt; hiện `BLOCKED_HOST_NOT_PROVIDED`. Sau đó mới đo Qwen OFF/ON tối đa 24 calls, GPU offload, latency, grounding và cancellation. B04/B05 browser, production catalog/media, backup/monitoring và public TLS giữ gate riêng. [A1 report](HUGO_21_42_A_GPU_STAGING_REPORT.md).
+
+## TASK21.42-A1-FINAL · 29/11/2026 ICT
+
+Image build/provenance/SBOM và Trivy đã hoàn thành cho bốn target từ merge SHA; 0 critical/high, API 1 moderate. HTTP smoke cần xử lý source identity guard đối với DB/sentinel synthetic mới trước khi tạo stack; S01–S16 NOT RUN, không dùng manual SQL để lách guard. Sau đó mới xem A2 trên host GPU được duyệt, model exact pin và benchmark tối đa 24 calls. Browser/data/public TLS/monitoring giữ gate riêng. [Báo cáo](HUGO_21_42_A1_FINAL_REPORT.md).
+
+## TASK21.42-A1-IDENTITY-FIX · 29/11/2026 ICT
+
+Exact local smoke identity guards and API candidate image are built; Trivy on the new API digest reports 0 critical/high and 1 medium. G01–G14 passed offline. A fresh project applied migrations 01–21 but immutable migration 22 failed on `hotel_lock_owner` role membership; transaction rolled back. S01 PostgreSQL health passed, S02 failed at 21/22, S03–S16 not run, fixture/runtime DML 0/200. Smoke container, volume and network removed; protected services remain. Automatic approval review blocked deletion of local private credential files, which are retained but no longer used. Source remains uncommitted; a new reviewed migration-compatible step is required before rerun. A2 remains BLOCKED_HOST_NOT_PROVIDED, Qwen OFF. [Identity-fix report](HUGO_21_42_A1_IDENTITY_FIX_REPORT.md).
+## TASK21.42-A1-BOOTSTRAP-CLOSURE · 29/11/2026 ICT
+
+The isolated A1 HTTP path is complete: S01–S16 PASS after a recorded synthetic fixture correction, 22/22 migration ledger, and zero smoke project resources after cleanup. The final API candidate has 0 critical/high and 1 medium Trivy finding; source remains uncommitted and requires the reviewed Git package. A2 GPU VPS remains `BLOCKED_HOST_NOT_PROVIDED`. The 09/12 target remains conditional on host/private access, actual Qwen acceptance, browser policy, production catalog/media, TLS, monitoring and release approval. Qwen and production Worker stay OFF. [Closure report](HUGO_21_42_A1_BOOTSTRAP_CLOSURE_REPORT.md).
