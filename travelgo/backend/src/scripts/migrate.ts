@@ -3,6 +3,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Client } from 'pg';
 import { ENV } from '../config/env.js';
+import { assertSmokeMigratorRow, SMOKE_IDENTITY, smokeManifest } from '../config/deploymentIdentity.js';
+import { executeSmokeHotelLockMigration } from './smokeHotelLockMigration.js';
 import {
   assertDatabaseSentinel,
   assertIsolatedTestDatabase,
@@ -14,6 +16,7 @@ const apply = process.argv.includes('--apply');
 const hotelLockPilot = '20261128_22_hotelstay_lock_pilot.sql';
 const includeHotelLockPilot = process.argv.includes('--include-hotel-lock-pilot');
 const staging = process.argv.includes('--isolated-stage-2141c');
+const smokeFlag = process.argv.includes('--isolated-smoke-2142a');
 
 function checksum(sql: string): string {
   return createHash('sha256').update(sql).digest('hex');
@@ -26,6 +29,10 @@ function withoutEmbeddedTransaction(sql: string): string {
 }
 
 async function run(): Promise<void> {
+  const smoke = smokeManifest(process.env);
+  if (Boolean(smoke) !== smokeFlag || (smoke && (staging || ENV.DB_USER !== SMOKE_IDENTITY.migratorRole))) {
+    throw new Error('Migration runner smoke identity requires the exact manifest and migrator role');
+  }
   if (staging) {
     if (includeHotelLockPilot || ENV.NODE_ENV !== 'test' || ENV.DB_HOST !== 'postgres' || ENV.DB_PORT !== 5432 ||
         ENV.DB_USER !== 'stage_2141c_migrator' || ENV.DB_NAME !== 'hugo_2141c_stage_test' || process.env.DB_SSL === 'true') {
@@ -36,7 +43,7 @@ async function run(): Promise<void> {
     .filter((name) => name.endsWith('.sql') && (name !== hotelLockPilot || includeHotelLockPilot))
     .sort();
   if (files.length === 0) throw new Error(`No SQL migrations found in ${migrationDirectory}`);
-  if (includeHotelLockPilot && (
+  if (includeHotelLockPilot && !smoke && (
     ENV.DB_HOST !== '127.0.0.1' || ENV.DB_PORT !== 15457 ||
     ENV.DB_NAME !== 'hugotravel_web_integration_test_20261125' ||
     !files.includes(hotelLockPilot)
@@ -57,7 +64,7 @@ async function run(): Promise<void> {
     return;
   }
 
-  if (staging) {
+  if (staging || smoke) {
     if (process.env.ALLOW_TEST_DB_WRITES !== 'true' || process.env.TEST_DATABASE_NAME !== ENV.DB_NAME) {
       throw new Error('Migration runner staging requires explicit opt-in and the exact isolated database');
     }
@@ -75,7 +82,14 @@ async function run(): Promise<void> {
   try {
     const identity = await client.query('SELECT current_database() AS database, current_user AS username, version() AS version');
     console.log(`Connected: ${identity.rows[0].database} as ${identity.rows[0].username}`);
-    if (staging) {
+    if (smoke) {
+      const [target] = (await client.query(`SELECT current_database() db, session_user role,
+        shobj_description(d.oid, 'pg_database') sentinel,
+        r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls
+        FROM pg_database d JOIN pg_roles r ON r.rolname=session_user
+        WHERE d.datname=current_database()`)).rows;
+      assertSmokeMigratorRow(target);
+    } else if (staging) {
       const [target] = (await client.query(`SELECT current_database() db, session_user username,
         shobj_description(oid, 'pg_database') sentinel FROM pg_database WHERE datname=current_database()`)).rows;
       if (target?.db !== ENV.DB_NAME || target.username !== ENV.DB_USER || target.sentinel !== 'hugotravel-2141c-stage-bootstrap-v1') {
@@ -120,7 +134,8 @@ async function run(): Promise<void> {
 
       await client.query('BEGIN');
       try {
-        await client.query(withoutEmbeddedTransaction(sql));
+        if (smoke && filename === hotelLockPilot) await executeSmokeHotelLockMigration(client, sql);
+        else await client.query(withoutEmbeddedTransaction(sql));
         await client.query('INSERT INTO schema_migrations(filename, checksum) VALUES ($1, $2)', [filename, digest]);
         await client.query('COMMIT');
         console.log(`APPLIED ${filename}`);

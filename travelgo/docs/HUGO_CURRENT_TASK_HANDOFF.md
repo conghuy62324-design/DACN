@@ -287,3 +287,18 @@ Release closure xác nhận H03–H16, 45/100 + 17/40 cumulative, 60 normalized 
 Đã chuẩn bị cây ứng viên, gói duyệt Git và bàn giao GPU staging. P17 PARTIAL. Owner duyệt commit, push và draft PR trước, rồi quyết định merge riêng sau review. TASK21.42-A cần duyệt riêng. Qwen OFF, P12 PARTIAL, persisted:false, một Agent backend.
 
 [Checkpoint, nhóm commit và bàn giao TASK21.42-A](HUGO_21_41_SOURCE_CONSOLIDATION_REPORT.md)
+
+## TASK21.42-A · 29/11/2026 ICT
+
+PR #1 đã merge; DACN chính là `main` @ `5fb820d3d762d0e661eb9ad82dfe1824c32b9dc3`, approved tree `ab57c6e8d889c40b2503abed4f1a1b1f57cb5de0`. P17 PASS trong phạm vi source theo TASK21.41-MERGE-FINAL. Đã kiểm 22/22 SQL Git blob và SHA benchmark Qwen; npm production audit backend/frontend mỗi bên 2 moderate, 0 high/critical. Docker daemon tắt, Trivy không có: bốn image merged-source chưa build/scan/pin. Post-merge HTTP smoke NOT RUN; packet synthetic mới đã chuẩn bị. A2 `BLOCKED_HOST_NOT_PROVIDED`, chưa có Qwen actual call. Giữ Qwen/Worker production OFF, P12 PARTIAL, `persisted:false`, một Agent backend và các DB/worktree được bảo vệ. [Báo cáo và handoff](HUGO_21_42_A_GPU_STAGING_REPORT.md).
+
+## TASK21.42-A1-FINAL · 29/11/2026 ICT
+
+Bốn image merge SHA đã build/scan, 0 critical/high, API 1 moderate; manifest ghi local index/manifest/config và RootFS. Docker auto-start protected 5432/15452, giữ nguyên. HTTP S01–S16 chưa chạy vì exact source guards không chấp nhận DB/sentinel `hugo_2142a_smoke`/`hugotravel-2142a-smoke-v1`; smoke project resources 0. Cần quyết định scope hoặc source delta được review trước test có ghi. P01 BLOCKED_HOST_NOT_PROVIDED, P02/P12 PARTIAL, P17 source PASS, Qwen/Worker OFF. [Báo cáo cuối A1](HUGO_21_42_A1_FINAL_REPORT.md).
+
+## TASK21.42-A1-IDENTITY-FIX · 29/11/2026 ICT
+
+Exact local smoke identity guards and API candidate image are built; Trivy on the new API digest reports 0 critical/high and 1 medium. G01–G14 passed offline. A fresh project applied migrations 01–21 but immutable migration 22 failed on `hotel_lock_owner` role membership; transaction rolled back. S01 PostgreSQL health passed, S02 failed at 21/22, S03–S16 not run, fixture/runtime DML 0/200. Smoke container, volume and network removed; protected services remain. Automatic approval review blocked deletion of local private credential files, which are retained but no longer used. Source remains uncommitted; a new reviewed migration-compatible step is required before rerun. A2 remains BLOCKED_HOST_NOT_PROVIDED, Qwen OFF. [Identity-fix report](HUGO_21_42_A1_IDENTITY_FIX_REPORT.md).
+## TASK21.42-A1-BOOTSTRAP-CLOSURE · 29/11/2026 ICT
+
+Fresh isolated stack passed actual HTTP S01–S16 after a documented synthetic fixture correction. Schema 0→22, upgrade 21→22, rollback and existing 22 no-op were verified with unchanged SQL bytes and ledger 22/22. Final role membership was revoked; Hotel and Agent runtime remained restricted. API candidate scan: 0 critical/high, 1 medium. Fixture/runtime 30/200 row operations; all project containers, volumes and networks removed, protected services retained. Source delta remains uncommitted on main HEAD `5fb820d3d762d0e661eb9ad82dfe1824c32b9dc3`. `RETAINED_PRIVATE_FILES`: old 8 plus new 11 local files, Git ignored; automatic approval review blocked deletion. A2 `BLOCKED_HOST_NOT_PROVIDED`, Qwen/production Worker OFF, browser gates unchanged, not LIVE READY. [Final A1 closure report](HUGO_21_42_A1_BOOTSTRAP_CLOSURE_REPORT.md).

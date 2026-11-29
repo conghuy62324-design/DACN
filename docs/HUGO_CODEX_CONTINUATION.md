@@ -66,3 +66,27 @@ H03–H16 đạt trên sandbox với approved fence delta. 45/100 acceptance + 1
 Đã chuẩn bị cây ứng viên, gói duyệt Git và bàn giao GPU staging. P17 PARTIAL. Owner duyệt commit, push và draft PR trước, rồi quyết định merge riêng sau review. TASK21.42-A cần duyệt riêng. Qwen OFF, P12 PARTIAL, persisted:false, một Agent backend.
 
 [Checkpoint, nhóm commit và bàn giao TASK21.42-A](../travelgo/docs/HUGO_21_41_SOURCE_CONSOLIDATION_REPORT.md)
+
+
+## TASK21.41-MERGE-FINAL · 28/11/2026 ICT
+
+Bắt đầu lượt tiếp theo trong DACN chính, branch main tại `5fb820d3d762d0e661eb9ad82dfe1824c32b9dc3`. PR #1 đã merge, local/remote cùng commit và tree `ab57c6e8d889c40b2503abed4f1a1b1f57cb5de0`. P17 PASS trong phạm vi source. Migration checksum 22/22, API/frontend build PASS, 16 component offline PASS, Compose 4/4. HTTP smoke NOT RUN.
+
+Giữ DACN_WEB_REVIEW, launcher, runtime configs và evidence. Qwen/production Worker OFF, P12 PARTIAL, persisted:false, một Agent backend. Production gates còn mở. TASK21.42-A cần scope và approval riêng.
+
+[Biên bản merge và runtime/GPU handoff](../travelgo/docs/HUGO_21_41_MERGE_FINAL_REPORT.md)
+
+## TASK21.42-A · 29/11/2026 ICT
+
+DACN `main`/remote cùng SHA `5fb820d3d762d0e661eb9ad82dfe1824c32b9dc3`, tree approved `ab57c6e8d889c40b2503abed4f1a1b1f57cb5de0`; 22/22 SQL files match Git blobs. Qwen sealed scenarios match SHA-256. Production npm audit remains 2 moderate per workspace, 0 high/critical. Docker Linux daemon is stopped and Trivy unavailable locally: **four merged-source images have not been built or scanned, new digests do not exist**. Post-merge HTTP smoke NOT RUN. A2 `BLOCKED_HOST_NOT_PROVIDED`; no deployment/inference. Preserve DACN_WEB_REVIEW and all protected DB/volumes. P12 PARTIAL, `persisted:false`, one Agent backend, Worker/Qwen production OFF. [A1 preparation and exact approval packets](../travelgo/docs/HUGO_21_42_A_GPU_STAGING_REPORT.md).
+
+## TASK21.42-A1-FINAL · 29/11/2026 ICT
+
+Owner mở Docker Desktop và duyệt Trivy. Bốn image exact merged-source đã build kèm provenance/SBOM, scan 0 critical/high, API còn 1 moderate; [manifest mới](../travelgo/docs/evidence/task2142a-20261129/release-image-manifest.a1.json). Docker tự khởi động protected DB 5432/15452; không thay đổi. HTTP S01–S16 NOT RUN: DB/sentinel mới được duyệt không khớp guard hardcoded của migration, Hotel và Agent coordination trong exact source; không tạo smoke resources hoặc ghi DB. A1 PARTIAL; A2 `BLOCKED_HOST_NOT_PROVIDED`. [Báo cáo cuối A1](../travelgo/docs/HUGO_21_42_A1_FINAL_REPORT.md).
+
+## TASK21.42-A1-IDENTITY-FIX · 29/11/2026 ICT
+
+Exact local smoke identity guards and API candidate image are built; Trivy on the new API digest reports 0 critical/high and 1 medium. G01–G14 passed offline. A fresh project applied migrations 01–21 but immutable migration 22 failed on `hotel_lock_owner` role membership; transaction rolled back. S01 PostgreSQL health passed, S02 failed at 21/22, S03–S16 not run, fixture/runtime DML 0/200. Smoke container, volume and network removed; protected services remain. Automatic approval review blocked deletion of local private credential files, which are retained but no longer used. Source remains uncommitted; a new reviewed migration-compatible step is required before rerun. A2 remains BLOCKED_HOST_NOT_PROVIDED, Qwen OFF. [Identity-fix report](../travelgo/docs/HUGO_21_42_A1_IDENTITY_FIX_REPORT.md).
+## TASK21.42-A1-BOOTSTRAP-CLOSURE · 29/11/2026 ICT
+
+A1 HTTP trên stack Linux cô lập đạt S01–S16 sau khi sửa fixture synthetic có biên nhận; migration ledger 22/22, quyền role/ACL đúng, quota PostgreSQL còn sau restart, HotelStay write và Qwen vẫn OFF. API candidate cuối đã build/scan: 0 critical/high, 1 medium; 30/200 row operations, cleanup project 0 resources. Nguồn là local candidate chưa commit/push; HEAD vẫn `5fb820d3d762d0e661eb9ad82dfe1824c32b9dc3`. 8 private files cũ và 11 private files mới còn trên đĩa, Git ignored; automatic approval review từ chối deletion. A2 `BLOCKED_HOST_NOT_PROVIDED`; không gọi LIVE READY. [Báo cáo closure](../travelgo/docs/HUGO_21_42_A1_BOOTSTRAP_CLOSURE_REPORT.md) · [Source lock](../travelgo/docs/evidence/task2142a-20261129/bootstrap-closure-source-lock.json) · [Image manifest](../travelgo/docs/evidence/task2142a-20261129/release-image-manifest.bootstrap-closure.json).

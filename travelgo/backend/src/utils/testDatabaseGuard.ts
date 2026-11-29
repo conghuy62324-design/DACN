@@ -1,4 +1,5 @@
 import { ENV } from '../config/env.js';
+import { SMOKE_IDENTITY, smokeManifest } from '../config/deploymentIdentity.js';
 
 const LOCAL_DATABASE_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 export const TEST_DATABASE_SENTINEL = 'hugotravel-isolated-test-database-v1';
@@ -8,6 +9,7 @@ type DatabaseQueryable = {
 };
 
 export function assertIsolatedTestDatabase(purpose: string): void {
+  if (smokeManifest(process.env)) return;
   if (ENV.NODE_ENV === 'production') {
     throw new Error(`${purpose} is disabled when NODE_ENV=production`);
   }
@@ -55,7 +57,8 @@ export async function assertDatabaseSentinel(queryable: DatabaseQueryable, purpo
   if (!identity || identity.database_name !== ENV.DB_NAME) {
     throw new Error(`${purpose} could not verify the connected database identity`);
   }
-  if (identity.sentinel !== TEST_DATABASE_SENTINEL) {
+  const expectedSentinel = smokeManifest(process.env) ? SMOKE_IDENTITY.sentinel : TEST_DATABASE_SENTINEL;
+  if (identity.sentinel !== expectedSentinel) {
     throw new Error(
       `${purpose} refuses database ${identity.database_name}: isolated-test sentinel is missing or invalid`
     );
