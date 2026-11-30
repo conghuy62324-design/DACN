@@ -1,4 +1,5 @@
 import { ENV } from '../config/env.js';
+import { gpuStageManifest } from '../config/gpuStageIdentity.js';
 export const CATALOG_COHORT = 'travelgo-catalog-10-v1';
 export type CatalogMetadata = {
   source?: 'DEMO' | 'REAL_PARTNER' | 'REFERENCE'; cohort?: string;
@@ -14,8 +15,13 @@ export function demoCatalogEnabled(): boolean {
     ENV.DB_HOST==='127.0.0.1' && ENV.DB_PORT===15452 && ENV.DB_NAME==='travelgo_staging_catalog_20261112' &&
     ENV.DB_USER==='catalog_runtime' && process.env.CATALOG_DEMO_SENTINEL==='travelgo-public-staging:catalog-20261112';
 }
+export function stageSyntheticCatalogEnabled(): boolean {
+  return process.env.TRAVELGO_DEPLOYMENT_MODE === 'gpu-stage-2144' &&
+    process.env.STAGE_SYNTHETIC_CATALOG_ENABLED === 'true' &&
+    catalogMetadataEnabled() && !!gpuStageManifest(process.env);
+}
 export function isDemoListing(p:any){return p.catalogMetadata?.source==='DEMO'||/^demo-|\bDEMO\b/i.test([p.slug,p.name].join(' '));}
-export function catalogVisible(p:any){return p.status==='APPROVED'&&(!p.businessId||p.business?.status==='ACTIVE')&&(!isDemoListing(p)||demoCatalogEnabled());}
+export function catalogVisible(p:any){return p.status==='APPROVED'&&(!p.businessId||p.business?.status==='ACTIVE')&&(!isDemoListing(p)||demoCatalogEnabled()||stageSyntheticCatalogEnabled());}
 /** Source/cohort/price verification and approval time are never partner-editable. */
 export function editableClassification(raw:any):Pick<CatalogMetadata,'accommodationType'|'cuisines'> {
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!['accommodationType','cuisines'].includes(k)))throw Error('INVALID_CATALOG_CLASSIFICATION');

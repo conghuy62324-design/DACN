@@ -25,11 +25,12 @@ export function affirmativeTravelConfirmation(message:string){const raw=message.
 export const NATURAL_CHAT_V3 = 'NATURAL_CHAT_V3';
 export type TravelPatch = Record<string, any>;
 export type NaturalState = {
+    planningRequested?: boolean;
     unsupportedTransport?: string;
     durationDays?: number;
     childAges?: number[];
     datesWithoutYear?: { day: number; month: number; endDay?: number; endMonth?: number };
-    awaiting?: 'year' | 'ages' | 'departure' | 'destination' | 'proposal' | 'adults' | 'dates' | 'budget' | 'transport' | 'budget_scope' | 'date_confirmation';
+    awaiting?: 'year' | 'ages' | 'departure' | 'destination' | 'proposal' | 'adults' | 'dates' | 'endDate' | 'budget' | 'transport' | 'budget_scope' | 'date_confirmation';
     scopedBudget?: {amount:number;scope:string};
     dateSuggestion?: {start:string;end?:string};
     totalParty?:number;
@@ -58,6 +59,42 @@ const isoDate = (day: number, month: number, year: number) => {
     const v = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     return Number.isFinite(Date.parse(v)) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v ? v : undefined;
 };
+type ParsedDate = { day: number; month: number; year?: number; explicitYear: boolean };
+const DATE_TOKEN = /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.\-]\d{1,2}(?:[/.\-]\d{4})?|\d{1,2}\s*thang\s*\d{1,2}(?:\s*nam\s*\d{4})?)\b/g;
+function dateToken(value: string): ParsedDate | undefined {
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value);
+    if (m) return { year: +m[1], month: +m[2], day: +m[3], explicitYear: true };
+    m = /^(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{4}))?$/.exec(value);
+    if (m) return { day: +m[1], month: +m[2], year: m[3] ? +m[3] : undefined, explicitYear: !!m[3] };
+    m = /^(\d{1,2})\s*thang\s*(\d{1,2})(?:\s*nam\s*(\d{4}))?$/.exec(value);
+    return m ? { day: +m[1], month: +m[2], year: m[3] ? +m[3] : undefined, explicitYear: !!m[3] } : undefined;
+}
+export function parseVietnameseTravelDates(message: string, now: number, previousStart?: string, awaiting?: NaturalState['awaiting']) {
+    const normalized = normalizeVietnamese(message).normalized;
+    const matches = [...normalized.matchAll(DATE_TOKEN)];
+    if (!matches.length) return {} as {startDate?:string;endDate?:string;pendingYear?:NaturalState['datesWithoutYear'];error?:string};
+    if (matches.length > 2) return {error:'Bạn cho mình tối đa ngày đi và ngày về trong một tin nhắn nhé.'};
+    const parsed = matches.map(m => dateToken(m[0]));
+    if (parsed.some(d => !d)) return {error:'Ngày chưa đúng định dạng. Bạn nhập ngày/tháng theo lịch Việt Nam nhé.'};
+    const today = vietnamToday(now), currentYear = +today.slice(0,4), first = parsed[0]!;
+    const firstYear = first.year ?? currentYear;
+    const start = isoDate(first.day, first.month, firstYear);
+    if (!start) return {error:'Ngày này không tồn tại trong lịch. Bạn kiểm tra lại giúp mình nhé.'};
+    if (!first.explicitYear && start < today) return {pendingYear:{day:first.day,month:first.month,...(parsed[1]?{endDay:parsed[1]!.day,endMonth:parsed[1]!.month}:{})}};
+    if (parsed.length === 1) {
+        const endCue = /\b(?:ve|ket thuc|tra phong)\b/.test(normalized);
+        const startCue = /\b(?:khoi hanh|bat dau|di ngay)\b/.test(normalized);
+        return previousStart && (endCue || (awaiting === 'endDate' || awaiting === 'dates') && !startCue)
+            ? (start < previousStart ? {error:'Ngày về trước ngày đi. Bạn xác nhận lại năm hoặc ngày về nhé.'} : {endDate:start})
+            : {startDate:start};
+    }
+    const second = parsed[1]!;
+    const secondYear = second.year ?? (second.month === 1 && first.month === 12 ? firstYear + 1 : firstYear);
+    const end = isoDate(second.day, second.month, secondYear);
+    if (!end) return {error:'Ngày về không tồn tại trong lịch. Bạn kiểm tra lại giúp mình nhé.'};
+    if (end < start) return {error:'Ngày về trước ngày đi. Bạn xác nhận lại năm hoặc khoảng ngày nhé.'};
+    return {startDate:start,endDate:end};
+}
 export function normalizeTravelCity(value: string, explicit: boolean): string | undefined {
     if(typeof value!=='string')return;
     const s = fold(value).replace(/[.!?]$/, '').trim();
@@ -86,6 +123,7 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     const {raw,normalized:lexical}=normalizeVietnamese(message);
     const s=process.env.PERSONALIZED_DECISION_ENABLED==='true'?lexical.replace(/([a-z])(?=\d)/g,'$1 '):lexical;
     const state: NaturalState = { ...structuredClone(previous), awaiting: undefined, proposal: undefined };
+    if (/\b(?:lap|len|tao)(?: lai)? (?:lich trinh|ke hoach)|\blich trinh chi tiet\b/.test(s)) state.planningRequested = true;
     const patch: TravelPatch = {};
     const answer = (text: string): NaturalRead => ({ interpretation: { canonical: '', error: text }, state });
     const finish = (operation: CoreOperation = 'plan_trip', extras: Partial<NaturalRead> = {}): NaturalRead => {
@@ -125,7 +163,7 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     if (previous.datesWithoutYear && previous.awaiting === 'year' && (yes || /^(?:nam )?(20\d\d)$/.test(s))) {
         if(yes&&!previous.yearSuggestion)return answer('Bạn ghi rõ năm dự định đi giúp mình nhé; mình chưa chọn một năm thay bạn.');
         const year = yes ? previous.yearSuggestion! : +(s.match(/20\d\d/)![0]);
-        const p = previous.datesWithoutYear, start = isoDate(p.day, p.month, year), end = p.endDay ? isoDate(p.endDay, p.endMonth!, year) : undefined;
+        const p = previous.datesWithoutYear, start = isoDate(p.day, p.month, year), end = p.endDay ? isoDate(p.endDay, p.endMonth!, p.month === 12 && p.endMonth === 1 ? year + 1 : year) : undefined;
         if (!start || p.endDay && !end) return answer('Ngày đó không tồn tại trong lịch. Bạn cho mình ngày đi và ngày về đầy đủ nhé.');
         patch.startDate = start; if (end) patch.endDate = end;
         state.datesWithoutYear = undefined;
@@ -140,8 +178,8 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     const adults = [...s.matchAll(/(\d+)\s*(?:ng\s*)?(?:nguoi lon|lon)\b/g)], children = [...s.matchAll(/(\d+)\s*(?:tre em|be)\b/g)];
     if (new Set(adults.map(m => m[1])).size > 1 || new Set(children.map(m => m[1])).size > 1) return answer('Mình thấy có nhiều số khách khác nhau. Bạn xác nhận số người lớn và trẻ em giúp mình nhé.');
     if (adults.length) patch.adults = +adults[0][1];
-    const people=s.match(/\b(\d+)\s*(?:ng|nguoi|dua)\b(?!\s*(?:lon|be|tre))/);
-    if(!adults.length&&people){if(/\bgia dinh\b/.test(s)){state.totalParty=+people[1];}else patch.adults=+people[1];}
+    const people=s.match(/\b(\d+)\s*(?:khach|ng|nguoi|dua)\b(?!\s*(?:lon|be|tre))/);
+    if(!adults.length&&people) state.totalParty=+people[1];
     if(previous.awaiting==='adults'&&/^\d{1,3}$/.test(s))patch.adults=+s;
     if (children.length) { patch.children = +children[0][1]; if (patch.children !== optional.children) state.childAges = undefined; }
     const explicitAges=[...s.matchAll(/(\d{1,2})\s*tuoi\b/g)].map(m=>+m[1]);
@@ -153,18 +191,17 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     }
     const durationEdit=s.replace(/\b(mot|hai|ba)\s+ngay\b/g,(_,word)=>({mot:'1',hai:'2',ba:'3'}[word as 'mot'])+' ngay').match(/\b(them|bot|rut con|rut xuong|con)\s+(\d{1,2})\s*ngay\b/);
     if(durationEdit){const base=state.durationDays||(values.startDate&&values.endDate?Math.round((Date.parse(values.endDate)-Date.parse(values.startDate))/86400000)+1:undefined),n=+durationEdit[2];if(/them|bot/.test(durationEdit[1])&&!base)return answer('Chuyến đi hiện dài bao nhiêu ngày để mình điều chỉnh cho đúng?');const next=durationEdit[1]==='them'?base!+n:durationEdit[1]==='bot'?base!-n:n;if(next<1||next>10)return answer('Chuyến đi cần từ1 đến10 ngày theo Planner hiện tại. Bạn muốn điều chỉnh còn bao nhiêu ngày?');state.durationDays=next;if(values.startDate)patch.endDate=addDays(values.startDate,next-1);}
-    const date = s.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(20\d\d))?(?:\s*(?:[-–]|den|toi)\s*(\d{1,2})\/(\d{1,2})(?:\/(20\d\d))?)?/);
-    if (date) {
-        if (!date[3] && !date[6]) { state.datesWithoutYear = { day: +date[1], month: +date[2], ...(date[4] ? { endDay: +date[4], endMonth: +date[5] } : {}) }; }
-        else {
-            const year = +(date[3] || date[6]), start = isoDate(+date[1], +date[2], year), end = date[4] ? isoDate(+date[4], +date[5], +(date[6] || date[3])) : undefined;
-            if (!start || date[4] && !end) return answer('Ngày này chưa hợp lệ. Bạn kiểm tra lại ngày đi/ngày về nhé.');
-            patch.startDate = start; if (end) patch.endDate = end; state.datesWithoutYear = undefined;
-        }
-    }
-    if (/\bngay kia\b/.test(s)) {patch.startDate=addDays(vietnamToday(now),2);state.datesWithoutYear=undefined;}
-    else if (/\b(?:ngay mai|mai di)\b/.test(s)||s==='mai') { patch.startDate = addDays(vietnamToday(now), 1); state.datesWithoutYear = undefined; }
-    else if (/\bhom nay\b/.test(s)) { patch.startDate = vietnamToday(now); state.datesWithoutYear = undefined; }
+    const date = parseVietnameseTravelDates(message,now,values.startDate,previous.awaiting);
+    if(date.error)return answer(date.error);
+    if(date.pendingYear)state.datesWithoutYear=date.pendingYear;
+    if(date.startDate){patch.startDate=date.startDate;state.datesWithoutYear=undefined;}
+    if(date.endDate){patch.endDate=date.endDate;state.datesWithoutYear=undefined;}
+    if(state.durationDays && (patch.startDate || values.startDate) && !patch.endDate && !values.endDate) patch.endDate=addDays(patch.startDate||values.startDate,state.durationDays-1);
+    const relativeDate=(value:string)=>{if(values.startDate&&previous.awaiting==='endDate')patch.endDate=value;else patch.startDate=value;state.datesWithoutYear=undefined;};
+    if (/\bngay kia\b/.test(s)) relativeDate(addDays(vietnamToday(now),2));
+    else if (/\b(?:ngay mai|mai di)\b/.test(s)||s==='mai'||/\bmai\b/.test(s)&&/\b(?:di|den|khoi hanh|bat dau)\b/.test(s)) relativeDate(addDays(vietnamToday(now),1));
+    else if (/\bhom nay\b/.test(s)) relativeDate(vietnamToday(now));
+    if(values.startDate && /\b(?:di|ve) trong ngay\b/.test(s)){patch.endDate=values.startDate;state.durationDays=1;}
     let question:string|undefined;
     if(/\bhom qua\b/.test(s))return answer('Ngày đó đã qua. Bạn cho mình ngày đi mới kèm năm nhé.');
     if(/\bt7\b/.test(s))question='Bạn nói thứ Bảy hay tháng7? Bạn cho mình ngày đi đầy đủ để tránh nhầm nhé.';
@@ -173,6 +210,7 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     const monies=moneyMentions(s),groupMoney=monies.filter(m=>m.scope==='group'),listingMoney=monies.filter(m=>m.scope==='listing');
     if(groupMoney.length>1)return answer('Mình thấy nhiều mức ngân sách cả nhóm. Bạn xác nhận dùng mức nào nhé?');
     for(const m of monies){if(m.scope==='person'||m.scope==='person_day'||m.scope==='group_day'){state.scopedBudget={amount:m.amount,scope:m.scope};state.awaiting='budget_scope';question=`Mình hiểu ${m.amount.toLocaleString('vi-VN')} VND là ${m.scope==='person'?'ngân sách mỗi người':m.scope==='person_day'?'ngân sách mỗi người mỗi ngày':'ngân sách mỗi ngày'}. Ngân sách cho cả nhóm, toàn chuyến là bao nhiêu?`;continue;}
+      if(m.scope==='unknown'){question=`Mức ${m.amount.toLocaleString('vi-VN')} VND mỗi đêm là giá tối đa mỗi phòng hay ngân sách lưu trú mỗi đêm?`;continue;}
       if(m.scope==='listing')continue;
       if(m.relative){if(!Number.isFinite(values.totalBudget))return answer('Mình chưa có ngân sách cả nhóm đã xác nhận để cộng/trừ. Ngân sách ban đầu là bao nhiêu?');patch.totalBudget=values.totalBudget+m.relative*m.amount;}else patch.totalBudget=m.amount;
     }
@@ -185,12 +223,13 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     if (Object.values(patch).some(v => v === undefined)) return answer('Bạn nói rõ nơi xuất phát hoặc điểm đến giúp mình nhé; mình chưa chắc cách viết tắt này.');
     if (/^(?:ks|khach san)(?: nao)? re hon$|khach san (?:kia|nay) mac qua.*doi re hon/.test(s)) return { interpretation: { operation: 'plan_trip', canonical: patchCanonical(patch), replace: 'hotel_cheaper' }, state };
     if (/^(?:giu (?:ks|khach san)[, ]+)?doi (?:cho an|quan an|nha hang)$/.test(s)) return { interpretation: { operation: 'plan_trip', canonical: patchCanonical(patch), replace: 'restaurant_other' }, state };
-    const requestPart=s.split(/\bgan\b/)[0],wantsHotel=/\b(?:khach san|cho o|noi o)\b/.test(requestPart),wantsDining=/\b(?:nha hang|quan an|cho an|an dac san|an hai san)\b/.test(requestPart),wantsOptions=/\b(?:tim|nao|goi y|lua chon|cho minh|cho toi|gia mem|re re)\b/.test(s);
+    const requestPart=s.split(/\bgan\b/)[0],wantsHotel=/\b(?:khach san|cho o|noi o)\b/.test(requestPart),wantsDining=/\b(?:nha hang|quan an|cho an|an dac san|an hai san)\b/.test(requestPart),intentGoal=naturalIntentEvidence(message,values,{awaiting:previous.awaiting}).goal,wantsOptions=/\b(?:tim|nao|goi y|lua chon|cho minh|cho toi|gia mem|re re)\b/.test(s)||['FIND_HOTEL','FIND_RESTAURANT'].includes(intentGoal);
     if(wantsHotel&&/\bre hon\b/.test(s)&&monies.length)return answer('Bạn muốn giá khách sạn tối đa là mức vừa nói, hay muốn rẻ hơn khách sạn đang chọn?');
     if((wantsHotel||wantsDining)&&/\bgan trung tam\b/.test(s))return finish('plan_trip',{question:'Bạn muốn ở gần địa điểm trung tâm nào? TravelGo chưa có mốc trung tâm đã xác minh để mình khẳng định khoảng cách.'});
     const planning=/\b(?:lap|len|tao)(?: lai)? lich trinh\b/.test(s)||!!duration&&/\b(?:di|du lich|chuyen di)\b/.test(s);
     const operation=planning?'plan_trip':searchIntent?.operation||(wantsOptions&&(wantsHotel||wantsDining)?wantsHotel?'search_registered_hotels':'search_registered_restaurants':wantsOptions?previous.catalogOperation:undefined);
     if(operation){const filters={...searchIntent?.filters};if(patch.destinationCity){const geo=conversationalLocation(patch.destinationCity,true);if(geo){filters.locationId=geo.id;filters.city=geo.catalogName;}}
+      if(operation.startsWith('search_')){const areas=currentGeographicRoles(message,previous.awaiting).mentions.filter(m=>m.role==='SEARCH_AREA'),unique=[...new Set(areas.map(m=>m.id))];if(unique.length>1)return answer('Bạn muốn tìm dịch vụ ở khu vực nào trong những nơi vừa nhắc?');if(unique.length===1){const place=resolveLocation(unique[0])!;filters.locationId=place.id;filters.city=place.catalogName;}}
       if(new Set(listingMoney.map(m=>m.category)).size>1)return finish('plan_trip',{question:'Bạn đang nêu hai giới hạn giá riêng cho nơi ở và chỗ ăn. Bạn muốn tìm loại dịch vụ nào trước để mình áp dụng đúng mức giá?'});
       for(const m of listingMoney){if(wantsHotel&&wantsDining&&m.category==='hotel')filters.hotelMaxPriceFrom=m.amount;else filters.maxPriceFrom=m.amount;}
       if(wantsHotel&&wantsDining&&/\bdac san\b/.test(s)){filters.restaurantCuisine='local';delete filters.cuisine;}
@@ -198,15 +237,15 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
       const read=finish(operation,{nearHotel:wantsDining&&/\bgan (?:khach san|ks)\b/.test(s),...(question?{question}:{})});read.interpretation.filters=filters;return read;
     }
     if(listingMoney.length)return answer('Bạn muốn dùng mức tiền này làm giá tối đa dịch vụ hay ngân sách cả nhóm?');
-    if(state.totalParty&&patch.adults!==undefined&&patch.children!==undefined&&patch.adults+patch.children!==state.totalParty)return answer('Tổng số người lớn và trẻ em chưa khớp số khách của gia đình. Bạn xác nhận lại giúp mình nhé.');
-    if(state.totalParty&&!patch.adults){question=`Nhóm ${state.totalParty} người gồm bao nhiêu người lớn và trẻ em?`;state.awaiting='adults';}else if(patch.adults)state.totalParty=undefined;
+    if(state.totalParty&&patch.adults!==undefined&&(patch.children??optional.children)!==undefined&&patch.adults+(patch.children??optional.children)!==state.totalParty)return answer('Tổng số người lớn và trẻ em chưa khớp số khách đã nói. Bạn xác nhận lại giúp mình nhé.');
+    if(state.totalParty&&!patch.adults){const knownChildren=patch.children??optional.children;question=knownChildren!==undefined?`Nhóm ${state.totalParty} khách đã có ${knownChildren} trẻ em. Bạn xác nhận có bao nhiêu người lớn?`:`Nhóm ${state.totalParty} khách gồm bao nhiêu người lớn và trẻ em?`;state.awaiting='adults';}else if(patch.adults)state.totalParty=undefined;
     if(question)return finish('plan_trip',{question});
     if(/\b(?:thoi khong di|khong di cho do nua)\b/.test(s))return answer('Bạn muốn bỏ điểm đến nào và chuyển sang đâu? Mình vẫn giữ kế hoạch cũ cho đến khi bạn xác nhận.');
     if(/\bso sanh\b/.test(s))return finish('compare_travel_options');
     if(/\b(?:re re|gia mem|vui hon|gan trung tam)\b/.test(s))return answer('Bạn muốn mình ưu tiên giá thấp, hoạt động nào hoặc khu vực trung tâm cụ thể nào? Mình chỉ dùng thông tin TravelGo đang có.');
     if (/^tim (?:quan an|nha hang|cho an)(?: ngon)?(?: gan (?:ks|khach san))?$/.test(s)) return finish('search_registered_restaurants', { nearHotel: /\bgan\b/.test(s) });
     if (/^lap(?: lai)? lich trinh(?: di)?$/.test(s)) return finish();
-    if (Object.keys(patch).length || duration || durationEdit || date) return finish();
+    if (Object.keys(patch).length || duration || durationEdit || date.pendingYear) return finish();
     return { interpretation: coreInterpretation(raw, values, true), state };
 }
 
@@ -222,19 +261,19 @@ export function naturalQuestion(state: NaturalState, values: TravelPatch, option
     if ((optional.children || 0) > 0 && state.childAges?.length !== optional.children) { state.awaiting = 'ages'; return `Bạn cho mình tuổi của ${optional.children} bé nhé? Giá hiện tại chỉ là dự toán theo số khách; chưa xác minh chính sách trẻ em của nhà cung cấp.`; }
     const questions: string[] = [];
     if (!values.destinationCity) { state.awaiting = 'destination'; questions.push('bạn muốn đến đâu'); }
-    if (!values.departureCity) { state.awaiting ||= 'departure'; questions.push('bạn xuất phát từ đâu'); }
     if (!values.adults) {state.awaiting||='adults';questions.push('có bao nhiêu người lớn');}
     if (questions.length) return 'Bạn cho mình biết ' + questions[0] + ' nhé?';
-    if (!values.startDate || !values.endDate) {state.awaiting='dates';return state.durationDays ? `Bạn muốn bắt đầu chuyến ${state.durationDays} ngày vào ngày nào (kèm năm)?` : 'Bạn dự định đi và về ngày nào? Nhớ cho mình cả năm để tránh nhầm lịch nhé.';}
+    if (!state.planningRequested && !values.startDate) return `Bạn muốn mình tìm nơi ở, chỗ ăn hay lập lịch trình tại ${values.destinationCity}?`;
+    if (!values.startDate) {state.awaiting='dates';return state.durationDays ? `Bạn muốn bắt đầu chuyến ${state.durationDays} ngày vào ngày nào?` : 'Bạn dự định đi ngày nào?';}
+    if (!values.endDate) {state.awaiting='endDate';return `Mình đã ghi nhận ngày đi ${values.startDate}. Bạn dự định về ngày nào, hay đi trong ngày?`;}
+    if (!values.departureCity) {state.awaiting='departure';return 'Bạn xuất phát từ đâu?';}
+    if (!state.planningRequested) return `Mình đã có ngày và số người cho chuyến đến ${values.destinationCity}. Bạn muốn xem khách sạn, điểm tham quan hay lập lịch trình?`;
     if (!values.totalBudget) {state.awaiting='budget';return 'Ngân sách cho cả nhóm của bạn khoảng bao nhiêu?';}
     if (!values.transportation) {state.awaiting='transport';return 'Bạn muốn đi bằng xe máy hay ô tô?';}
     return undefined;
 }
 
-export function naturalAcknowledgement(values:TravelPatch,state:NaturalState){
- const parts=[values.destinationCity?`chuyến đi ${values.destinationCity}`:'',state.durationDays?`${state.durationDays} ngày${state.durationDays>1?' '+(state.durationDays-1)+' đêm':''}`:'',values.adults?`${values.adults} người lớn`:'',values.children?`${values.children} trẻ em`:'',values.totalBudget?`ngân sách cả nhóm ${values.totalBudget.toLocaleString('vi-VN')} VND`:'',values.transportation?`đi ${values.transportation==='car'?'ô tô':'xe máy'}`:''].filter(Boolean);
- return parts.length?'Mình đã ghi nhận '+parts.join(', ')+'. ':'';
-}
+export function naturalAcknowledgement(_values:TravelPatch,_state:NaturalState){return '';}
 
 export const NATURAL_UNDERSTANDING_SYSTEM=[
  'Bạn hiểu tiếng Việt đời thường cho trợ lý TravelGo. Trả JSON natural theo schema, không chạy công cụ.',

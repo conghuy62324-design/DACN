@@ -367,6 +367,9 @@ export const PartnerHotelOnboardingPage: React.FC = () => {
   if (!hotelDomainEnabled()) {
     return <EmptyState icon={Building2} title="Module khách sạn chưa được bật trong môi trường này." />;
   }
+  if (import.meta.env.VITE_GPU_STAGING_READ_ONLY === 'true') {
+    return <EmptyState icon={Building2} title="GPU staging chỉ cho xem; tạo và chỉnh sửa khách sạn chưa được cấp quyền." />;
+  }
   return (
     <div className="hgp-page hgbo-stack">
       <PageHeader

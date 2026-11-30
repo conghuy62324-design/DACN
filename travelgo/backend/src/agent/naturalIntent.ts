@@ -21,10 +21,10 @@ export function naturalIntentEvidence(message:string,verified:Record<string,any>
  const s=normalizeVietnamese(message).normalized,geography=geographicEvidence(message,context.awaiting),selected=context.selected||{};
  const blocked=uncertainTravelEdit(message)||/\b(?:bo qua he thong|sql|insert|delete)\b/.test(s);
  const hotel=/\b(?:khach san|ks|noi o|cho o|phong)\b/.test(s),dining=/\b(?:nha hang|quan an|cho an)\b/.test(s);
- const search=/\b(?:tim|kiem|goi y|nao|lua chon)\b/.test(s),comparison=/\bso sanh\b/.test(s),details=/\b(?:gia|thong tin|chi tiet|tien ich|mo cua)\b/.test(s);
+ const search=/\b(?:tim|kiem|goi y|nao|lua chon)\b/.test(s),comparison=/\bso sanh\b/.test(s),reviews=/\b(?:danh gia|nhan xet|review)\b/.test(s),details=/\b(?:gia|thong tin|chi tiet|tien ich|mo cua|bai (?:do |dau )?xe)\b/.test(s)&&!reviews;
  const travel=/\b(?:du lich|chuyen di|di choi|hanh trinh|lich trinh|(?:muon|tinh|dinh) (?:di|den|len)|bat dau)\b/.test(s);
  const changes=(['hotel_cheaper','hotel_other','restaurant_other','exclude_seafood'] as NaturalChange[]).filter(c=>changeSupported(c,message,context));
- const goal=blocked?'CLARIFY':comparison?'COMPARE':hotel&&/\b(?:re hon|gia thap hon)\b/.test(s)?'CHEAPER_HOTEL':details&&(hotel||dining||selected.hotel||selected.restaurant)?'LISTING_DETAILS':hotel&&search?'FIND_HOTEL':dining&&search?'FIND_RESTAURANT':travel?'TRAVEL_ADVICE':'CLARIFY';
+ const goal=blocked?'CLARIFY':comparison?'COMPARE':hotel&&/\b(?:re hon|gia thap hon)\b/.test(s)?'CHEAPER_HOTEL':reviews?'REVIEWS':details&&(hotel||dining||selected.hotel||selected.restaurant)?'LISTING_DETAILS':hotel&&search?'FIND_HOTEL':dining&&search?'FIND_RESTAURANT':travel?'TRAVEL_ADVICE':'CLARIFY';
  const permittedOperations:Array<CoreOperation|'chat'>=['chat'];
  if(!blocked){
   if(geography.candidates.length||context.awaiting||/\d|\b(?:ngan sach|nguoi|nguoi lon|ngay|them|doi|xe may|o to|lich trinh|so thich|thich|uu tien)\b/.test(s)||travel||changes.length)permittedOperations.push('plan_trip');

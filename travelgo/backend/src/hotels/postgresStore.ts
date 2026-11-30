@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { assertSmokeHotelPrivileges, assertSmokeLedger, assertSmokeRow, SMOKE_IDENTITY, smokeManifest } from '../config/deploymentIdentity.js';
+import { assertLocalDemoLedger, assertLocalDemoRow, LOCAL_DEMO_IDENTITY, localDemoManifest } from '../config/localDemoIdentity.js';
+import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest } from '../config/gpuStageIdentity.js';
 export const query = async (sql: string, bind: any[] = [], transaction?: Transaction): Promise<any[]> => sequelize.query(sql, { bind, transaction, type: QueryTypes.SELECT });
 export const camel = (r: any): Record<string, any> => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]));
 const numeric = (r: any, fields: string[]) => { const v = camel(r); for (const f of fields)
@@ -15,7 +17,14 @@ const numeric = (r: any, fields: string[]) => { const v = camel(r); for (const f
 export async function assertHotelDatabase(client: any) {
     const r = (await client.query("SELECT current_database() db,current_user role,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls,shobj_description(d.oid,'pg_database') sentinel FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()")).rows[0];
     const smoke=smokeManifest(process.env);
+    const demo=localDemoManifest(process.env);
+    const gpuStage=gpuStageManifest(process.env);
     if(smoke)assertSmokeRow(r,SMOKE_IDENTITY.hotelRole);
+    if(demo)assertLocalDemoRow(r,LOCAL_DEMO_IDENTITY.appRole);
+    if(gpuStage){
+        const [membership]=(await client.query("SELECT pg_has_role(current_user,'stage_2144_migrator','MEMBER') migrator_member,pg_has_role(current_user,'stage_2144_review_worker','MEMBER') worker_member,pg_has_role(current_user,'stage_2144_agent_state','MEMBER') agent_member,has_database_privilege(current_user,current_database(),'CREATE') database_create,has_schema_privilege(current_user,'public','CREATE') public_create,has_schema_privilege(current_user,'hotel_lock','USAGE') hotel_lock_usage")).rows;
+        assertGpuStageRow({...r,...membership},GPU_STAGE_IDENTITY.appRole);
+    }
     // Explicit A1/A2 isolated acceptance profile. Never grants writes to the public runtime.
     const acceptanceUntil=Date.parse(process.env.AI_HOTEL_ACCEPTANCE_UNTIL||'');
     const scopedAcceptance=r.db==='hugotravel_web_integration_test_20261125' && r.role==='ai_hotel_a1a2_acceptance' &&
@@ -34,22 +43,34 @@ export async function assertHotelDatabase(client: any) {
     const productionRead=process.env.NODE_ENV==='production'&&process.env.HOTEL_PRODUCTION_READ_APPROVED==='true'&&
         process.env.HOTEL_PRODUCTION_READ_DATABASE===r.db&&r.role==='hotel_runtime'&&r.sentinel==='hugotravel-production-v1'&&
         process.env.HOTEL_STAY_BOOKING_ENABLED!=='true'&&process.env.ALLOW_TEST_DB_WRITES!=='true'&&process.env.CATALOG_DEMO_ENABLED!=='true';
+    const stageRead=!!gpuStage&&process.env.HOTEL_STAGE_READ_ENABLED==='true'&&
+        process.env.HOTEL_PRODUCTION_READ_APPROVED!=='true'&&process.env.HOTEL_STAY_BOOKING_ENABLED!=='true';
     const isolated=process.env.NODE_ENV==='test'&&/(^|_)test(_|$)/.test(r.db)&&
         (r.role==='hotel_runtime'||scopedAcceptance||scopedReview||scopedBusiness||scopedLock)&&r.sentinel==='hugotravel-isolated-test-database-v1';
-    if((!productionRead&&!isolated&&!smoke)||r.db!==process.env.DB_NAME||r.rolsuper||r.rolcreatedb||r.rolcreaterole||r.rolbypassrls)
+    if((!productionRead&&!isolated&&!smoke&&!demo&&!stageRead)||r.db!==process.env.DB_NAME||r.rolsuper||r.rolcreatedb||r.rolcreaterole||r.rolbypassrls)
         throw Error('HOTEL_ISOLATED_RUNTIME_REQUIRED');
     if(smoke){
         const [access]=(await client.query("SELECT current_setting('default_transaction_read_only') readonly,EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','agent_reliability','hotel_lock') AND c.relkind IN ('r','p') AND (has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(c.oid,'UPDATE'))) writable")).rows;
         assertSmokeHotelPrivileges(access);
     }
+    if(demo){
+        const [access]=(await client.query("SELECT current_setting('default_transaction_read_only') readonly,has_table_privilege('public.bookings','INSERT,UPDATE') booking_write,has_schema_privilege(current_user,'agent_reliability','USAGE') agent_schema_usage,pg_has_role(current_user,'hotel_lock_owner','MEMBER') lock_member")).rows;
+        if(access?.readonly!=='off'||access.booking_write!==true||access.agent_schema_usage!==false||access.lock_member!==false)throw Error('HOTEL_LOCAL_DEMO_PRIVILEGES_REJECTED');
+    }
     if(productionRead){
         const [access]=(await client.query("SELECT current_setting('default_transaction_read_only') readonly,EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public' AND has_table_privilege(format('%I.%I',schemaname,tablename),'INSERT,UPDATE,DELETE,TRUNCATE')) writable")).rows;
         if(access?.readonly!=='on'||access.writable!==false)throw Error('HOTEL_PRODUCTION_READ_ONLY_REQUIRED');
+    }
+    if(stageRead){
+        const [access]=(await client.query("SELECT current_setting('default_transaction_read_only') readonly,EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public' AND has_table_privilege(format('%I.%I',schemaname,tablename),'INSERT,UPDATE,DELETE,TRUNCATE')) writable,has_schema_privilege(current_user,'agent_reliability','USAGE') agent_schema_usage")).rows;
+        if(access?.readonly!=='on'||access.writable!==false||access.agent_schema_usage!==false)throw Error('HOTEL_GPU_STAGE_READ_ONLY_REQUIRED');
     }
     const counts = (await client.query("SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='public')::int tables,(SELECT count(*) FROM schema_migrations)::int migrations")).rows[0];
     const reviewSchema=process.env.WEB_FOUNDATION_ENABLED==='true'&&counts.tables===61&&
         (counts.migrations===20||counts.migrations===21||counts.migrations===22);
     if(smoke&&(counts.tables!==61||counts.migrations!==22))throw Error('HOTEL_SMOKE_SCHEMA_REQUIRED');
+    if(demo&&(counts.tables!==61||counts.migrations!==22))throw Error('HOTEL_LOCAL_DEMO_SCHEMA_REQUIRED');
+    if(stageRead&&(counts.tables!==61||counts.migrations!==22))throw Error('HOTEL_GPU_STAGE_SCHEMA_REQUIRED');
     if(scopedLock&&counts.migrations!==22)throw Error('HOTEL_LOCK_MIGRATION_REQUIRED');
     if(productionRead&&!reviewSchema)throw Error('HOTEL_PRODUCTION_SCHEMA_REQUIRED');
     const webSchema = process.env.WEB_FOUNDATION_ENABLED === 'true' && counts.tables === 59 && counts.migrations === 19||reviewSchema;
@@ -78,6 +99,8 @@ export async function assertHotelDatabase(client: any) {
     if (tracked?.checksum !== createHash('sha256').update(readFileSync(path.resolve(__dirname, '../../../database/migrations/20261118_18_hotel_domain_foundation.sql'))).digest('hex'))
         throw Error('HOTEL_SCHEMA_SOURCE_DIGEST_MISMATCH');
     if(smoke)await assertSmokeLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
+    if(demo)await assertLocalDemoLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
+    if(stageRead)await assertGpuStageLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
 }
 export async function hotelSnapshots(placeIds: string[], t: Transaction, stay?: import('./contracts.js').StayRequest): Promise<HotelReadSnapshot[]> {
     if (!placeIds.length) return [];

@@ -65,7 +65,7 @@ export class LocalVerifiedHistoryStore {
   revoke(owner: string, id: string) { const record = this.lookup(owner, id); record.active?.abort(); this.sessions.delete(record.id); return { revoked: true }; }
   revokeAll(owner: string) { this.sweep(); const hash = ownerHash(owner); for (const [id, record] of this.sessions) if (record.owner === hash) { record.active?.abort(); this.sessions.delete(id); } if (this.epochs.has(hash) || this.epochs.size < this.maxStarts) this.epochs.set(hash, { nonce: randomUUID(), expiresAt: this.now() + this.ttlMs }); return { revoked: true }; }
 
-  begin(owner: string, request: G2Request, message: string, epoch = this.captureOwnerEpoch(owner)): VerifiedHistoryTurn {
+  begin(owner: string, request: G2Request, message: string, epoch = this.captureOwnerEpoch(owner), renewInactivity = false): VerifiedHistoryTurn {
     request = readG2Envelope({ conversation: request }).request!;
     this.sweep(); let record: Session;
     const hash = ownerHash(owner);
@@ -81,6 +81,9 @@ export class LocalVerifiedHistoryStore {
     if (record.active) throw fail(409, 'AGENT_G2_BUSY');
     if (request.action === 'continue' && record.revision !== request.revision) throw fail(409, 'AGENT_G2_REVISION_CONFLICT');
     if (record.seen.size >= this.maxTurns) throw fail(409, 'AGENT_G2_TURN_LIMIT');
+    // A successfully accepted user turn renews the inactivity window. Reads,
+    // polling, and in-flight provider work do not extend it.
+    if (renewInactivity) record.expiresAt = this.now() + this.ttlMs;
     record.seen.add(request.requestId); record.revision++;
     const controller = new AbortController(); record.active = controller;
     const independent = readCurrentTurnProof(message);

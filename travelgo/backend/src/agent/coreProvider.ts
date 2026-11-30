@@ -7,6 +7,8 @@ import { assertOllamaReady, localOllamaUrl } from './ollamaReadiness.js';
 import { NATURAL_RESPONSE_SCHEMA } from './vietnameseConversation.js';
 import { GROUNDED_RESPONSE_SCHEMA } from './naturalGrounding.js';
 import {assertStructuredOutput} from './structuredOutput.js';
+import {assertLocalDemoModelActivation} from '../config/localDemoModelActivation.js';
+import {GPU_STAGE_IDENTITY} from '../config/gpuStageIdentity.js';
 export const CORE_MODEL = 'qwen3:4b-instruct-2507-q4_K_M', CORE_DIGEST = '0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0';
 export const CORE_MODEL_OPTIONS = { temperature: 0, num_ctx: 16384, num_predict: 2048 };
 export const NATIVE_MODEL_OPTIONS = {...CORE_MODEL_OPTIONS, num_predict: 256};
@@ -24,13 +26,13 @@ export class CoreOllamaProvider implements LlmProvider {
     readonly external = false;
     private readonly baseUrl:string;
     constructor(private fetcher: typeof fetch = fetch, endpoint='http://127.0.0.1:11434',
-        private observe?: (metrics:CoreModelMetrics)=>void) { this.baseUrl=localOllamaUrl(endpoint); }
+        private observe?: (metrics:CoreModelMetrics)=>void,private allowDockerHostGateway=false) { this.baseUrl=localOllamaUrl(endpoint,allowDockerHostGateway); }
     async generate(input: ProviderRequest, outer: AbortSignal) { const signal = AbortSignal.any([outer, AbortSignal.timeout(15000)]); try {
         signal.throwIfAborted();
         if (Buffer.byteLength(JSON.stringify(input)) > 12288)
             throw new HttpError(400, 'Yêu cầu quá dài.', 'AGENT_INPUT_TOKEN_LIMIT');
         const body=serializeCoreRequest(input);
-        await assertOllamaReady({ baseUrl: this.baseUrl, model: CORE_MODEL, modelDigest: CORE_DIGEST }, this.fetcher, signal, CORE_MODEL_OPTIONS.num_ctx, () => { });
+        await assertOllamaReady({ baseUrl: this.baseUrl, model: CORE_MODEL, modelDigest: CORE_DIGEST,allowDockerHostGateway:this.allowDockerHostGateway }, this.fetcher, signal, CORE_MODEL_OPTIONS.num_ctx, () => { });
         signal.throwIfAborted();
         const schema = input.responseSchema === NATURAL_RESPONSE_SCHEMA || input.responseSchema === GROUNDED_RESPONSE_SCHEMA ? input.responseSchema : CORE_DECISION_SCHEMA;
         const e = await externalJson(this.fetcher, this.baseUrl+'/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body }, 65536);
@@ -62,9 +64,11 @@ export class CoreOllamaProvider implements LlmProvider {
     } }
 }
 export function configuredCoreProvider(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): LlmProvider {
+    // Staging has no approved model activation path until its native cap and lease gates pass.
+    if(env.TRAVELGO_DEPLOYMENT_MODE===GPU_STAGE_IDENTITY.mode)return new UnconfiguredLlmProvider();
     if(env.AGENT_CORE_LLM_ENABLED==='true'&&env.LLM_LIVE_ENABLED==='true'&&env.LLM_USAGE_APPROVED==='true'&&
         env.LLM_PROVIDER==='ollama'&&env.OLLAMA_LOCAL_ONLY_CONFIRMED==='true'&&env.OLLAMA_MODEL===CORE_MODEL&&env.OLLAMA_MODEL_DIGEST===CORE_DIGEST){
-        try{return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL);}
+        try{const demo=env.TRAVELGO_DEPLOYMENT_MODE==='local-demo-2142';if(demo)assertLocalDemoModelActivation(env);return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL,undefined,demo);}
         catch{/* Invalid endpoint leaves the provider disabled. */}
     }
     return new UnconfiguredLlmProvider();

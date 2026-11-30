@@ -5,9 +5,15 @@ import { sequelize, testDbConnection } from './config/database.js';
 import { assertDatabaseSentinel, assertTestDatabaseWriteOptIn } from './utils/testDatabaseGuard.js';
 import { closeAgentSharedState } from './agent/requestLimits.js';
 import { smokeManifest } from './config/deploymentIdentity.js';
+import { localDemoManifest } from './config/localDemoIdentity.js';
+import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest } from './config/gpuStageIdentity.js';
+import { QueryTypes } from 'sequelize';
+import path from 'node:path';
 
 const startServer = async () => {
   const smoke = smokeManifest(process.env);
+  const demo = localDemoManifest(process.env);
+  const gpuStage = gpuStageManifest(process.env);
   const testWritesEnabled = process.env.ALLOW_TEST_DB_WRITES === 'true';
   if (testWritesEnabled) assertTestDatabaseWriteOptIn('Write-enabled test server');
 
@@ -18,9 +24,32 @@ const startServer = async () => {
   }
   if (!connected) throw new Error('PostgreSQL không khả dụng');
 
+  if (gpuStage) {
+    const [row] = await sequelize.query<any>(`SELECT current_database() db,session_user role,
+      shobj_description(d.oid,'pg_database') sentinel,
+      r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls,
+      pg_has_role(session_user,'stage_2144_migrator','MEMBER') migrator_member,
+      pg_has_role(session_user,'stage_2144_review_worker','MEMBER') worker_member,
+      pg_has_role(session_user,'stage_2144_agent_state','MEMBER') agent_member,
+      has_database_privilege(session_user,current_database(),'CREATE') database_create,
+      has_schema_privilege(session_user,'public','CREATE') public_create,
+      has_schema_privilege(session_user,'hotel_lock','USAGE') hotel_lock_usage
+      FROM pg_database d JOIN pg_roles r ON r.rolname=session_user
+      WHERE d.datname=current_database()`, {type: QueryTypes.SELECT});
+    assertGpuStageRow(row, GPU_STAGE_IDENTITY.appRole);
+    const [access] = await sequelize.query<any>(`SELECT current_setting('default_transaction_read_only') readonly,
+      EXISTS (SELECT 1 FROM pg_tables WHERE schemaname='public' AND
+        has_table_privilege(format('%I.%I',schemaname,tablename),'INSERT,UPDATE,DELETE,TRUNCATE')) writable,
+      has_schema_privilege(current_user,'agent_reliability','USAGE') agent_schema_usage`, {type: QueryTypes.SELECT});
+    if (access?.readonly !== 'on' || access.writable !== false || access.agent_schema_usage !== false) {
+      throw Error('GPU_STAGE_RUNTIME_PRIVILEGES_REJECTED');
+    }
+    await assertGpuStageLedger(async sql => ({rows: await sequelize.query<any>(sql, {type: QueryTypes.SELECT})}),
+      path.resolve(__dirname, '../../database/migrations'));
+  }
   const privateProxy=ENV.NODE_ENV==='production'&&process.env.TRAVELGO_PRIVATE_PROXY_ENABLED==='true';
   // The smoke API has no published port; its gateway reaches it over the private app network.
-  const bindHost=smoke?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
+  const bindHost=smoke||demo||gpuStage?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
   const server = app.listen(ENV.PORT, bindHost, () => {
     console.log(`=======================================================`);
     console.log(`🚀 HuGo Travel API Server đang chạy tại: http://localhost:${ENV.PORT}`);

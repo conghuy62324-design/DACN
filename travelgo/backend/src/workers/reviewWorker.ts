@@ -4,9 +4,14 @@ import {ReviewProcessingWorker} from '../services/reviewProcessingService.js';
 import {QueryTypes} from 'sequelize';
 import {runReviewWorkerLoop} from './reviewWorkerLoop.js';
 import {reviewOutboxPruneLimit} from './reviewOutboxRetention.js';
+import {assertLocalDemoWorkerActivation,assertLocalDemoWorkerRow} from '../config/localDemoWorkerActivation.js';
+import {LOCAL_DEMO_IDENTITY,localDemoManifest} from '../config/localDemoIdentity.js';
+import {assertGpuStageRow,assertGpuStageWorkerActivation,assertGpuStageWorkerPrivileges,GPU_STAGE_IDENTITY,gpuStageManifest} from '../config/gpuStageIdentity.js';
 /** Separate Linux/Docker process. The timer merely wakes the persistent queue. */
 export async function runReviewWorker(){
  if(process.env.REVIEW_PERSISTENT_WORKER_ENABLED!=='true')return{status:'DISABLED'};
+ const gpuStage=gpuStageManifest(process.env,'worker');
+ if(gpuStage)assertGpuStageWorkerActivation(process.env);
  const scope=process.env.REVIEW_WORKER_SCOPE_IDS?.split(',').filter(Boolean),leaseSeconds=Number(process.env.REVIEW_WORKER_LEASE_SECONDS||60),retrySeconds=Number(process.env.REVIEW_WORKER_RETRY_SECONDS||5),maxCycles=process.argv.includes('--once')?1:Number(process.env.REVIEW_WORKER_MAX_CYCLES||0),pollMs=Number(process.env.REVIEW_WORKER_POLL_MS||60000);
  if(!Number.isInteger(pollMs)||pollMs<1000||pollMs>3600000||!Number.isInteger(retrySeconds)||retrySeconds<1||retrySeconds>3600||!Number.isInteger(maxCycles)||maxCycles<0||maxCycles>10000)throw Error('REVIEW_WORKER_CONFIGURATION');
  const worker=new ReviewProcessingWorker({scope,leaseSeconds,retrySeconds});
@@ -19,9 +24,16 @@ export async function runReviewWorker(){
  sequelize.addHook('afterConnect',async(client:any)=>{await client.query("SELECT set_config('statement_timeout','8000ms',false)");});
  return runReviewWorkerLoop({
   prepare:async()=>{
-   const row=(await sequelize.query<any>("SELECT current_database() db,current_user role,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls,shobj_description(d.oid,'pg_database') sentinel,has_table_privilege(current_user,'users','SELECT') user_read,has_table_privilege(current_user,'reviews','SELECT') raw_review_read,has_table_privilege(current_user,'review_processing_events','DELETE') outbox_delete FROM pg_roles r CROSS JOIN pg_database d WHERE r.rolname=current_user AND d.datname=current_database()",{type:QueryTypes.SELECT}))[0];
+   const row=(await sequelize.query<any>("SELECT current_database() db,current_user role,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls,shobj_description(d.oid,'pg_database') sentinel,has_table_privilege(current_user,'users','SELECT') user_read,has_table_privilege(current_user,'reviews','SELECT') raw_review_read,has_table_privilege(current_user,'review_processing_events','DELETE') outbox_delete,has_table_privilege(current_user,'review_ai_inputs','SELECT') sanitized_read,has_table_privilege(current_user,'review_ai_targets','SELECT') target_read,(has_table_privilege(current_user,'review_insight_jobs','SELECT') AND has_table_privilege(current_user,'review_insight_jobs','UPDATE')) job_write,(has_table_privilege(current_user,'review_insights','SELECT') AND has_table_privilege(current_user,'review_insights','INSERT') AND has_table_privilege(current_user,'review_insights','UPDATE')) insight_write,(has_table_privilege(current_user,'review_processing_events','SELECT') AND has_table_privilege(current_user,'review_processing_events','UPDATE')) event_write,(has_table_privilege(current_user,'review_worker_state','SELECT') AND has_table_privilege(current_user,'review_worker_state','INSERT') AND has_table_privilege(current_user,'review_worker_state','UPDATE')) state_write,has_function_privilege(current_user,'queue_place_review_insights(text)','EXECUTE') queue_exec,EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m') AND c.relname NOT IN ('review_ai_inputs','review_ai_targets','review_insight_jobs','review_insights','review_processing_events','review_worker_state') AND has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')) other_access FROM pg_roles r CROSS JOIN pg_database d WHERE r.rolname=current_user AND d.datname=current_database()",{type:QueryTypes.SELECT}))[0];
    if(!row||row.db!==ENV.DB_NAME||row.role!==ENV.DB_USER||row.rolsuper||row.rolcreatedb||row.rolcreaterole||row.rolbypassrls||row.user_read||row.raw_review_read)throw Error('REVIEW_WORKER_PRIVILEGE_BOUNDARY');
-   if(ENV.NODE_ENV==='test'){
+   if(gpuStage){
+    const [membership]=await sequelize.query<any>("SELECT pg_has_role(session_user,'stage_2144_migrator','MEMBER') migrator_member,pg_has_role(session_user,'stage_2144_runtime','MEMBER') runtime_member,pg_has_role(session_user,'stage_2144_agent_state','MEMBER') agent_member,has_database_privilege(session_user,current_database(),'CREATE') database_create,has_schema_privilege(session_user,'public','CREATE') public_create,has_schema_privilege(session_user,'hotel_lock','USAGE') hotel_lock_usage",{type:QueryTypes.SELECT});
+    assertGpuStageRow({...row,...membership},GPU_STAGE_IDENTITY.workerRole);
+    assertGpuStageWorkerPrivileges(row,!!scope?.length&&!prune);
+   }else if(ENV.NODE_ENV==='test'&&process.env.TRAVELGO_DEPLOYMENT_MODE===LOCAL_DEMO_IDENTITY.mode){
+    localDemoManifest(process.env);assertLocalDemoWorkerActivation(process.env);
+    assertLocalDemoWorkerRow(row);if(!scope?.length||prune)throw Error('REVIEW_WORKER_LOCAL_DEMO_AUTHORIZATION');
+   }else if(ENV.NODE_ENV==='test'){
     const historical=row.role==='review_b_worker'&&process.env.REVIEW_B_PROFILE==='21.40-B'&&
      Date.parse(process.env.REVIEW_B_WRITE_UNTIL||'')>Date.now()&&!!scope?.length;
     const current=row.role==='review_2141a_worker'&&scopedAcceptance&&(!prune||row.outbox_delete);

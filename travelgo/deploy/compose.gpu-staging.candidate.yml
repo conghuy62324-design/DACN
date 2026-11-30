@@ -1,0 +1,177 @@
+# TASK21.45 static candidate only. Source guards exist; no host/DB/SQL/image approval is implied.
+# Do not run this stack until the owner approves the target and all package gates pass.
+name: hugo_2144_gpu_stage
+x-api-image: &api-image ${HUGO_2144_API_IMAGE:?reviewed linux/amd64 API digest required}
+x-logs: &logs
+  driver: local
+  options: {max-size: "10m", max-file: "3"}
+services:
+  gateway:
+    image: ${HUGO_2144_GATEWAY_IMAGE:?reviewed gateway digest required}
+    platform: linux/amd64
+    environment:
+      TRAVELGO_DOMAIN: ${HUGO_2144_HOSTNAME:?private staging hostname required}
+      TRAVELGO_HTTPS_AUTHORITY: ${HUGO_2144_HOSTNAME:?private staging hostname required}
+      TRAVELGO_API_UPSTREAM: ollama
+      NGINX_ENVSUBST_FILTER: ^TRAVELGO_(DOMAIN|HTTPS_AUTHORITY|API_UPSTREAM)$
+    volumes:
+      - type: bind
+        source: ./gateway.conf.template
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HUGO_2144_TLS_DIR:?private TLS directory required}
+        target: /run/tls
+        read_only: true
+        bind: {create_host_path: false}
+    ports:
+      - ${HUGO_2144_HTTPS_BIND:-127.0.0.1:18446}:443
+    depends_on:
+      backend: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+    networks: [edge, app]
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  frontend:
+    image: ${HUGO_2144_FRONTEND_IMAGE:?reviewed Hotel-UI-enabled frontend digest required}
+    platform: linux/amd64
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/']
+      interval: 30s
+      timeout: 4s
+      retries: 3
+    networks: [app]
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  backend:
+    image: *api-image
+    platform: linux/amd64
+    network_mode: service:ollama
+    env_file: ${HUGO_2144_API_ENV_FILE:?private API env required}
+    volumes:
+      - media:/var/lib/travelgo/media
+      - type: bind
+        source: ${HUGO_2144_IDENTITY_FILE:?private exact staging identity manifest required}
+        target: /run/identity/staging.json
+        read_only: true
+        bind: {create_host_path: false}
+    environment:
+      NODE_ENV: production
+      TRAVELGO_DEPLOYMENT_MODE: gpu-stage-2144
+      TRAVELGO_COMPOSE_PROJECT: hugo_2144_gpu_stage
+      TRAVELGO_DEPLOYMENT_IDENTITY_FILE: /run/identity/staging.json
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: hugo_2144_gpu_stage
+      PORT: "5000"
+      HOTEL_MEDIA_DIR: /var/lib/travelgo/media/hotel
+      WEB_MEDIA_DIR: /var/lib/travelgo/media/web
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      AGENT_SHARED_STATE_MODE: postgres
+      WEB_FOUNDATION_ENABLED: "true"
+      HOTEL_DOMAIN_ENABLED: "true"
+      HOTEL_STAGE_READ_ENABLED: "true"
+      HOTEL_PRODUCTION_READ_APPROVED: "false"
+      HOTEL_STAY_BOOKING_ENABLED: "false"
+      AI_NATIVE_HOTELS_ENABLED: "true"
+      CATALOG_METADATA_ENABLED: "true"
+      STAGE_SYNTHETIC_CATALOG_ENABLED: "true"
+      CATALOG_DEMO_ENABLED: "false"
+      ALLOW_TEST_DB_WRITES: "false"
+      CONVERSATIONAL_INTELLIGENCE_ENABLED: "false"
+      PERSONALIZED_DECISION_ENABLED: "false"
+      INTELLIGENT_PLANNING_ENABLED: "false"
+      TRAVEL_COST_INTELLIGENCE_ENABLED: "false"
+      AGENT_CORE_LLM_ENABLED: "false"
+      AI_NATIVE_CONSULTATION_MODEL_ENABLED: "false"
+      LLM_LIVE_ENABLED: "false"
+      REVIEW_PERSISTENT_WORKER_ENABLED: "false"
+      TRAVEL_WEB_WORKER_ENABLED: "false"
+    depends_on:
+      postgres: {condition: service_healthy}
+      ollama: {condition: service_healthy, restart: true}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5000/api/health',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 1536m
+    stop_grace_period: 40s
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  postgres:
+    image: ${HUGO_2144_POSTGIS_IMAGE:?reviewed PostGIS digest required}
+    platform: linux/amd64
+    env_file: ${HUGO_2144_DB_ENV_FILE:?private DB env required}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 15s
+      timeout: 4s
+      retries: 5
+    mem_limit: 4g
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  ollama:
+    image: ${HUGO_2144_OLLAMA_IMAGE:?reviewed Ollama digest required}
+    platform: linux/amd64
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    networks: [app, data]
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 10g
+    restart: unless-stopped
+    logging: *logs
+  review_worker:
+    image: *api-image
+    profiles: [review-worker]
+    platform: linux/amd64
+    env_file: ${HUGO_2144_WORKER_ENV_FILE:?private Worker env required}
+    volumes:
+      - type: bind
+        source: ${HUGO_2144_IDENTITY_FILE:?private exact staging identity manifest required}
+        target: /run/identity/staging.json
+        read_only: true
+        bind: {create_host_path: false}
+    command: [node, dist/workers/reviewWorker.js]
+    environment:
+      NODE_ENV: production
+      TRAVELGO_DEPLOYMENT_MODE: gpu-stage-2144
+      TRAVELGO_COMPOSE_PROJECT: hugo_2144_gpu_stage
+      TRAVELGO_DEPLOYMENT_IDENTITY_FILE: /run/identity/staging.json
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: hugo_2144_gpu_stage
+      HOTEL_DOMAIN_ENABLED: "false"
+      REVIEW_PERSISTENT_WORKER_ENABLED: "false"
+      REVIEW_WORKER_PRUNE_ENABLED: "false"
+      TRAVEL_WEB_WORKER_ENABLED: "false"
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [data]
+    mem_limit: 768m
+    stop_grace_period: 65s
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    logging: *logs
+networks:
+  edge: {}
+  app: {internal: true}
+  data: {internal: true}
+volumes:
+  postgres_data: {}
+  media: {}

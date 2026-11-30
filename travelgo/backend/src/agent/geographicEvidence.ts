@@ -16,7 +16,7 @@ export function currentGeographicRoles(message:string,awaiting?:string):Geograph
    if(recent){role=/den|du lich/.test(last![1])?'destinationCity':'departureCity';keep=/\bgiu\s*$/.test(prefix.slice(0,last!.index));if(/\btu\s*$/.test(prefix)&&/^\s*sang\b/.test(tail))role='REFERENCE';}
    else if(search)role='SEARCH_AREA';
    else if(/\btu\s*$/.test(prefix)||/\b(?:toi|minh|tui)\s+(?:dang\s+)?o\s*$/.test(prefix))role='departureCity';
-   else if(/\b(?:di|den|toi|ra|qua|sang|di du lich)\s*$/.test(prefix))role='destinationCity';
+   else if(/\b(?:di|den|toi|ra|xuong|qua|sang|di du lich)\s*$/.test(prefix))role='destinationCity';
    else if(['departure','destination'].includes(awaiting||'')&&hits.length===1&&!/\b(?:khach san|nha hang|dep|thich|chon|gan)\b/.test(s))role=awaiting==='departure'?'departureCity':'destinationCity';
   }
   result.mentions.push({id:hit.geo.id,name:hit.geo.catalogName,role,keep});
@@ -50,6 +50,10 @@ export function geographicEvidence(message:string,awaiting?:string):{candidates:
  for(const candidate of geographicCandidates)for(let start=0;start<tokens.length;start++)for(const count of new Set([candidate.words,1])){
   const end=start+count;if(end>tokens.length)continue;const quote=message.slice(tokens[start].start,tokens[end-1].end),key=tokens.slice(start,end).map(t=>t.fold).join('');
   if(key.length<5)continue;const d=distance(key,candidate.key);if(d>1)continue;
+  // An exact catalog alias inside this span is stronger than a fuzzy match
+  // that swallowed its role preposition (for example "từ hcm" ~= "tp hcm").
+  // Do not manufacture a second entity or role from the longer span.
+  if(d&&travelLocations(geoFold(quote)).some(hit=>hit.start>0||hit.end<geoFold(quote).length))continue;
   // Do not compare an ordinary single token to a concatenated multiword legacy alias.
   // Keep genuinely ambiguous multiword legacy names, so the caller still asks instead of guessing.
   if(d&&!candidate.canonical&&(count!==candidate.words||candidate.words<2))continue;

@@ -6,7 +6,8 @@ const createRole = 'CREATE ROLE hotel_lock_owner NOLOGIN NOSUPERUSER NOCREATEDB 
 const revokePublic = 'REVOKE ALL ON FUNCTION hotel_lock.authorize(text,uuid,uuid,integer,bigint,bytea) FROM PUBLIC;';
 
 /** Execute every original statement, adding only a scoped membership grant/revoke. Caller owns the transaction. */
-export async function executeSmokeHotelLockMigration(client: Queryable, sql: string): Promise<void> {
+export async function executeSmokeHotelLockMigration(client: Queryable, sql: string, migratorRole: string = SMOKE_IDENTITY.migratorRole): Promise<void> {
+  if (![SMOKE_IDENTITY.migratorRole, 'local_demo_migrator', 'stage_2144_migrator'].includes(migratorRole)) throw Error('HOTEL_LOCK_MIGRATOR_REJECTED');
   const digest = createHash('sha256').update(sql).digest('hex');
   if (digest !== SMOKE_IDENTITY.migration22Sha256) throw Error('HOTEL_LOCK_SOURCE_DIGEST_MISMATCH');
   const body = sql.replace(/^\s*BEGIN;\s*$/im, '').replace(/^\s*COMMIT;\s*$/im, '');
@@ -27,7 +28,7 @@ export async function executeSmokeHotelLockMigration(client: Queryable, sql: str
   if (role.rows.length !== 1 || !r || Object.values(r).some(value => value !== false)) {
     throw Error('HOTEL_LOCK_ROLE_ATTRIBUTES_REJECTED');
   }
-  await client.query(`GRANT hotel_lock_owner TO ${SMOKE_IDENTITY.migratorRole}`);
+  await client.query(`GRANT hotel_lock_owner TO ${migratorRole}`);
   const granted = await client.query(`SELECT pg_has_role(current_user, 'hotel_lock_owner', 'MEMBER') AS member`);
   if (granted.rows[0]?.member !== true) throw Error('HOTEL_LOCK_MEMBERSHIP_REQUIRED');
 
@@ -57,7 +58,7 @@ export async function executeSmokeHotelLockMigration(client: Queryable, sql: str
   ].filter(([ok]) => !ok).map(([, name]) => name);
   if (failures.length) throw Error(`HOTEL_LOCK_FINAL_STATE_REJECTED:${failures.join(',')}${failures.includes('public_execute') ? `:acl=${functionState?.acl ?? 'null'}` : ''}`);
 
-  await client.query(`REVOKE hotel_lock_owner FROM ${SMOKE_IDENTITY.migratorRole}`);
+  await client.query(`REVOKE hotel_lock_owner FROM ${migratorRole}`);
   const revoked = await client.query(`SELECT pg_has_role(current_user, 'hotel_lock_owner', 'MEMBER') AS member`);
   if (revoked.rows[0]?.member !== false) throw Error('HOTEL_LOCK_MEMBERSHIP_REVOKE_FAILED');
 }

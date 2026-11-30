@@ -40,7 +40,7 @@ const locationCandidates=[...DESTINATIONS,...PROVINCES].flatMap(g=>[g.name,g.cat
 export function travelLocations(text:string,awaiting?:string){
  const hits:{geo:GeoLocation;start:number;end:number;role?:'departureCity'|'destinationCity'}[]=[];
  for(const {g,key,canonical}of locationCandidates){if(!key||key.length<2)continue;let from=0,index:number;while((index=text.indexOf(key,from))>=0){from=index+key.length;if(index>0&&/[a-z0-9]/.test(text[index-1])||/[a-z0-9]/.test(text[from]||'')||hits.some(h=>index<h.end&&from>h.start))continue;
-   const prefix=text.slice(0,index),before=prefix.trim().split(/\s+/).at(-1),role=/\b(?:xuat phat|khoi hanh)(?:\s+tu)?\s*$/.test(prefix)||before==='tu'?'departureCity':/^(?:di|den|toi|len|ra|o|tai|qua|sang)$/.test(before||'')||/\b(?:du lich|kham pha)\s*$/.test(prefix)?'destinationCity':undefined;
+   const prefix=text.slice(0,index),before=prefix.trim().split(/\s+/).at(-1),role=/\b(?:xuat phat|khoi hanh)(?:\s+tu)?\s*$/.test(prefix)||before==='tu'?'departureCity':/^(?:di|den|toi|len|ra|xuong|o|tai|qua|sang)$/.test(before||'')||/\b(?:du lich|kham pha|lich trinh|ke hoach)\s*$/.test(prefix)?'destinationCity':undefined;
    const contextual=!!role||awaiting==='departure'||awaiting==='destination'||/\b(?:du lich|chuyen di|kham pha)\b/.test(prefix)||/^\s+(?:di|den|ra|toi)\b/.test(text.slice(from));
    if(!canonical&&key.replace(/\s/g,'').length<=3&&!contextual)continue;
    hits.push({geo:g,start:index,end:from,role});
@@ -58,11 +58,11 @@ export function moneyMentions(text:string):MoneyMention[]{
  for(const m of text.matchAll(pattern)){const unit=m[2],mult=/^(trieu|tr|cu)$/.test(unit)?1000000:/^(k|nghin|ngan)$/.test(unit)?1000:1;
   const amount=Number(m[1].replace(',','.'))*mult+(m[3]?Number(m[3])*mult/10:0),start=m.index!,end=start+m[0].length;
   const preceding=text.slice(Math.max(text.lastIndexOf(',',start-1),text.lastIndexOf(';',start-1),-1)+1,start),suffix=text.slice(end,end+35);
-  const person=/^\s*(?:\/\s*|(?:cho )?moi\s+)(?:nguoi|ng)\b/.test(suffix),day=/^\s*(?:\/\s*|(?:cho )?moi\s+)(?:ngay|dem)\b/.test(suffix)||person&&/^\s*(?:\/\s*|(?:cho )?moi\s+)(?:nguoi|ng)\s*\/\s*ngay\b/.test(suffix);
+  const person=/^\s*(?:\/\s*|(?:cho )?moi\s+)(?:nguoi|ng)\b/.test(suffix),nightly=/^\s*(?:\/\s*|(?:cho )?(?:moi|mot|1)\s+)(?:dem)\b/.test(suffix)||/\b(?:moi|mot|1)\s+dem\s+(?:duoi|toi da|khong qua|tam|khoang)?\s*$/.test(preceding),day=/^\s*(?:\/\s*|(?:cho )?moi\s+)(?:ngay|dem)\b/.test(suffix)||person&&/^\s*(?:\/\s*|(?:cho )?moi\s+)(?:nguoi|ng)\s*\/\s*ngay\b/.test(suffix);
   const hotel=/\b(?:khach san|phong|cho o)\b/.test(preceding),restaurant=/\b(?:nha hang|quan an|bua an)\b/.test(preceding),relative=/\b(?:tang them|them|cong them|giam(?: di| bot)?|bot)\s*$/.exec(preceding);
   const group=/\b(?:ngan sach (?:ca nhom|chuyen di)|tong (?:cong|ngan sach)|ca nhom)\b/.test(preceding);
   const listing=(hotel||restaurant)&&!group&&!relative;
-  result.push({amount,start,end,scope:person?(day?'person_day':'person'):day?'group_day':listing?'listing':'group',...(listing?{category:hotel?'hotel':'restaurant'}:{}),...(relative?{relative:/giam|bot/.test(relative[0])?-1:1}:{})});
+  result.push({amount,start,end,scope:person?(day?'person_day':'person'):nightly?'unknown':day?'group_day':listing?'listing':'group',...(listing&&!nightly?{category:hotel?'hotel':'restaurant'}:{}),...(relative?{relative:/giam|bot/.test(relative[0])?-1:1}:{})});
  }
  return result;
 }
