@@ -10,20 +10,22 @@ import { addMedia, editMedia, mediaPath } from '../hotels/media.js';
 import { unlink } from 'node:fs/promises';
 import { HttpError } from '../utils/httpError.js';
 import { parseHotelSearch, searchHotels } from '../hotels/commercialSearch.js';
+import { stageSyntheticCatalogEnabled } from '../services/catalogPolicy.js';
 const wrap = (fn: any) => (req: any, res: any, next: any) => Promise.resolve(fn(req, res)).then(data => { if (!res.headersSent)
     res.json({ success: true, data }); }).catch(e => { const code = e.parent?.code; if (['23503', '23505', '23514'].includes(code))
     return next(new HttpError(code === '23514' ? 400 : 409, 'Dữ liệu không hợp lệ hoặc đang được tham chiếu; hãy tải lại và kiểm tra phạm vi.', 'HOTEL_DATA_CONFLICT')); next(e); });
 const enabled = (_req: any, res: any, next: any) => process.env.HOTEL_DOMAIN_ENABLED === 'true' ? next() : res.status(404).json({ success: false, code: 'HOTEL_DOMAIN_DISABLED', message: 'Module khách sạn chưa được bật.' });
-const reader = () => new HotelReadService(new PostgresHotelStore(), true, process.env.NODE_ENV === 'test');
+const allowSynthetic = () => process.env.NODE_ENV === 'test' || stageSyntheticCatalogEnabled();
+const reader = () => new HotelReadService(new PostgresHotelStore(), true, allowSynthetic());
 export const publicHotels = Router();
 publicHotels.use(enabled);
-publicHotels.get('/', wrap(async (req: any, res: any) => { res.set('Cache-Control', 'no-store'); return searchHotels(parseHotelSearch(req.query),process.env.NODE_ENV==='test'); }));
+publicHotels.get('/', wrap(async (req: any, res: any) => { res.set('Cache-Control', 'no-store'); return searchHotels(parseHotelSearch(req.query),allowSynthetic()); }));
 publicHotels.get('/:id', wrap(async (req: any, res: any) => { res.set('Cache-Control', 'no-store'); objectOnly(req.query,['checkIn','checkOut','rooms','promotionId','offers']);if(req.query.offers!==undefined&&req.query.offers!=='true')hotelError('HOTEL_OFFERS_QUERY','offers chỉ nhận true.');const {promotionId,offers,...raw}=req.query;const q=parseHotelSearch(raw);return reader().detail(uuid(req.params.id),q.checkIn?normalizeStayRequest({checkIn:q.checkIn,checkOut:q.checkOut,rooms:q.rooms||[{adults:2,childAges:[]}],...(promotionId?{promotionId:uuid(promotionId)}:{})}):undefined,offers==='true'); }));
-export function hotelQuoteHandler(allowSynthetic: boolean) {
+export function hotelQuoteHandler(allowSynthetic: boolean | (() => boolean)) {
     return wrap(async (req: any, res: any) => {
         res.set('Cache-Control', 'no-store');
         objectOnly(req.body, ['ratePlanId', 'stay']);
-        const result = await new HotelReadService(new PostgresHotelStore(), true, allowSynthetic)
+        const result = await new HotelReadService(new PostgresHotelStore(), true, typeof allowSynthetic === 'function' ? allowSynthetic() : allowSynthetic)
             .detail(uuid(req.params.id), normalizeStayRequest(req.body.stay));
         const offer = result.rooms.flatMap(room => room.offers).find(rate => rate.ratePlanId === uuid(req.body.ratePlanId));
         if (!offer || !('quote' in offer)) {
@@ -32,10 +34,10 @@ export function hotelQuoteHandler(allowSynthetic: boolean) {
         return offer;
     });
 }
-publicHotels.post('/:id/quotes', hotelQuoteHandler(process.env.NODE_ENV === 'test'));
+publicHotels.post('/:id/quotes', hotelQuoteHandler(allowSynthetic));
 export const hotelMedia = Router();
 hotelMedia.use(enabled);
-hotelMedia.get('/:id', wrap(async (req: any, res: any) => { const rows = await query("SELECT m.storage_key FROM hotel_media m JOIN hotel_profiles h ON h.place_id=m.place_id JOIN places p ON p.id=h.place_id JOIN businesses b ON b.id=h.business_id WHERE m.id=$1 AND m.status='APPROVED' AND m.rights<>'UNVERIFIED' AND p.status='APPROVED' AND b.status='ACTIVE' AND h.approved_content_version=h.content_version"+(process.env.NODE_ENV==='test'?'':" AND COALESCE(p.catalog_metadata->>'source','')<>'DEMO' AND COALESCE(p.catalog_metadata->>'testOnly','false')<>'true' AND NOT(COALESCE(p.slug,'')||' '||p.name ~* '(^demo-|\\mDEMO\\M)')"), [uuid(req.params.id)]); if (!rows.length)
+hotelMedia.get('/:id', wrap(async (req: any, res: any) => { const rows = await query("SELECT m.storage_key FROM hotel_media m JOIN hotel_profiles h ON h.place_id=m.place_id JOIN places p ON p.id=h.place_id JOIN businesses b ON b.id=h.business_id WHERE m.id=$1 AND m.status='APPROVED' AND m.rights<>'UNVERIFIED' AND p.status='APPROVED' AND b.status='ACTIVE' AND h.approved_content_version=h.content_version"+(allowSynthetic()?'':" AND COALESCE(p.catalog_metadata->>'source','')<>'DEMO' AND COALESCE(p.catalog_metadata->>'testOnly','false')<>'true' AND NOT(COALESCE(p.slug,'')||' '||p.name ~* '(^demo-|\\mDEMO\\M)')"), [uuid(req.params.id)]); if (!rows.length)
     hotelError('HOTEL_MEDIA_NOT_FOUND', 'Không tìm thấy ảnh công khai.', 404); res.set('Cache-Control', 'no-store'); await new Promise<void>((resolve, reject) => res.sendFile(mediaPath(rows[0].storage_key), (e: any) => e ? reject(e) : resolve())); }));
 export function managementHotels(admin = false) {
     const r = Router();

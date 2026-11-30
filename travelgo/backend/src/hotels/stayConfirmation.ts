@@ -1,5 +1,6 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {ENV} from '../config/env.js';
+import {localDemoManifest} from '../config/localDemoIdentity.js';
 import {hotelError,normalizeStayRequest,objectOnly,text,uuid} from './validation.js';
 import {hotelSourceVersion} from './pricing.js';
 import {validateIdempotencyKey} from '../utils/bookingValidation.js';
@@ -9,7 +10,8 @@ export type HotelContact={name:string;email:string;phone:string;notes?:string};
 export type HotelIntent={placeId:string;ratePlanId:string;stay:StayRequest;contact:HotelContact};
 export type CancellationContract={kind:'FREE_UNTIL_CUTOFF'|'NON_REFUNDABLE';deadlineAt:string|null;terms:string;payment:'SYNTHETIC_UNPAID_NO_CHARGE';automaticFeeVnd:0|null};
 export type StayConfirmation={purpose:'HOTELSTAY_CONFIRMATION_V1';userId:string;key:string;intent:HotelIntent;intentHash:string;quote:HotelQuote;validUntil:string;issuedAt:string;snapshot:Record<string,any>};
-export function hotelStayWritesEnabled(){return process.env.HOTEL_DOMAIN_ENABLED==='true'&&process.env.HOTEL_STAY_BOOKING_ENABLED==='true'&&ENV.NODE_ENV==='test'&&ENV.DB_HOST==='127.0.0.1'&&ENV.DB_NAME===process.env.HOTEL_STAY_APPROVED_DATABASE&&Number.isFinite(Date.parse(process.env.HOTEL_STAY_WRITE_UNTIL||''))&&Date.now()<Date.parse(process.env.HOTEL_STAY_WRITE_UNTIL!);}
+export function hotelStayWritesEnabled(){return process.env.HOTEL_DOMAIN_ENABLED==='true'&&process.env.HOTEL_STAY_BOOKING_ENABLED==='true'&&(
+  Boolean(localDemoManifest(process.env)) || ENV.NODE_ENV==='test'&&ENV.DB_HOST==='127.0.0.1'&&ENV.DB_NAME===process.env.HOTEL_STAY_APPROVED_DATABASE&&Number.isFinite(Date.parse(process.env.HOTEL_STAY_WRITE_UNTIL||''))&&Date.now()<Date.parse(process.env.HOTEL_STAY_WRITE_UNTIL!));}
 export function assertHotelStayWrites(){if(!hotelStayWritesEnabled())hotelError('HOTEL_STAY_WRITE_DISABLED','Đặt phòng sandbox chưa được mở hoặc phiên thử nghiệm đã hết hạn.',503);}
 export function hotelContact(raw:any):HotelContact{
  objectOnly(raw,['name','email','phone','notes']);const name=text(raw.name,120)!,email=text(raw.email,255)!,phone=text(raw.phone,20)!;

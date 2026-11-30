@@ -3,6 +3,9 @@ import { Pool, type PoolClient } from 'pg';
 import { HttpError } from '../utils/httpError.js';
 import { assertSmokeLedger, SMOKE_IDENTITY, smokeManifest } from '../config/deploymentIdentity.js';
 import path from 'node:path';
+import { assertLocalDemoLedger, LOCAL_DEMO_IDENTITY, localDemoManifest } from '../config/localDemoIdentity.js';
+import {localDemoModelRequested} from '../config/localDemoModelActivation.js';
+import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest } from '../config/gpuStageIdentity.js';
 import type { AgentRequestIdentity, AgentRequestLimits } from './limits.js';
 
 export const agentStateUnavailable = () => new HttpError(503,
@@ -14,6 +17,7 @@ const methods = {
   consume: 'SELECT agent_reliability.consume($1::bytea,$2::bytea,$3::bytea) AS value',
   claim: 'SELECT agent_reliability.claim_provider($1::bytea,$2::uuid,$3::uuid) AS value',
   finish: 'SELECT agent_reliability.finish_provider($1::bytea,$2::smallint,$3::uuid,$4::uuid) AS value',
+  trial: 'SELECT agent_reliability.claim_local_model_trial($1::bytea,$2::uuid) AS value',
 };
 type PgValue = string | number | boolean | null;
 export type CoordinationQuery = (sql: string, values: readonly unknown[]) => Promise<PgValue>;
@@ -28,7 +32,7 @@ export function agentRequestHeader(raw?: string) {
 export class PostgresAgentLimits implements AgentRequestLimits {
   private readonly ownerToken = randomUUID();
   private readonly fingerprint: Buffer;
-  constructor(private readonly query: CoordinationQuery, private readonly key: Buffer) {
+  constructor(private readonly query: CoordinationQuery, private readonly key: Buffer, private readonly localModelTrial=false) {
     if (key.length !== 32) throw agentStateUnavailable();
     this.fingerprint = createHash('sha256').update(key).digest();
   }
@@ -64,6 +68,8 @@ export class PostgresAgentLimits implements AgentRequestLimits {
     let result: T;
     try {
       signal.throwIfAborted();
+      if(this.localModelTrial){const admission=await this.call(methods.trial,token);if(admission!=='ACCEPTED')throw new HttpError(429,'Đã hết lượt thử model local được duyệt.','AGENT_LOCAL_MODEL_TRIAL_LIMIT');}
+      signal.throwIfAborted();
       // Hold the lease until the underlying operation settles, even if the caller stops waiting.
       result = await work(signal);
       signal.throwIfAborted();
@@ -91,21 +97,27 @@ const identitySql = "SELECT current_database() AS db,session_user AS role,shobj_
 
 export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolean) {
   const smoke = smokeManifest(env);
+  const demo = localDemoManifest(env);
+  const gpuStage = gpuStageManifest(env);
   const { AGENT_STATE_DATABASE_URL: dsn, AGENT_STATE_DATABASE_NAME: db,
     AGENT_STATE_HMAC_KEY_HEX: key } = env;
   if (!dsn || !db || !key || !/^[a-f0-9]{64}$/i.test(key)) throw agentStateUnavailable();
   let url: URL;
   try { url=new URL(dsn); } catch { throw agentStateUnavailable(); }
-  const role = smoke ? SMOKE_IDENTITY.agentRole : production ? 'agent_state_runtime' : 'agent_p12_runtime';
-  const sentinel = smoke ? SMOKE_IDENTITY.sentinel : production ? 'hugotravel-production-v1' : 'hugotravel-isolated-test-database-v1';
+  const role = gpuStage ? GPU_STAGE_IDENTITY.agentRole : demo ? LOCAL_DEMO_IDENTITY.agentRole : smoke ? SMOKE_IDENTITY.agentRole : production ? 'agent_state_runtime' : 'agent_p12_runtime';
+  const sentinel = gpuStage ? GPU_STAGE_IDENTITY.sentinel : demo ? LOCAL_DEMO_IDENTITY.sentinel : smoke ? SMOKE_IDENTITY.sentinel : production ? 'hugotravel-production-v1' : 'hugotravel-isolated-test-database-v1';
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || url.search || url.hash ||
     url.pathname !== '/' + db || url.username !== role || !url.password ||
-    (smoke ? (url.hostname !== SMOKE_IDENTITY.host || url.port !== String(SMOKE_IDENTITY.port) ||
+    (gpuStage ? (url.hostname !== GPU_STAGE_IDENTITY.host || url.port !== String(GPU_STAGE_IDENTITY.port) ||
+      db !== GPU_STAGE_IDENTITY.database) : demo ? (url.hostname !== LOCAL_DEMO_IDENTITY.host || url.port !== String(LOCAL_DEMO_IDENTITY.port) ||
+      db !== LOCAL_DEMO_IDENTITY.database) : smoke ? (url.hostname !== SMOKE_IDENTITY.host || url.port !== String(SMOKE_IDENTITY.port) ||
       db !== SMOKE_IDENTITY.database) : !production && (env.NODE_ENV !== 'test' || url.hostname !== '127.0.0.1' || url.port !== '15457' ||
       db !== 'hugotravel_web_integration_test_20261125' ||
       !Number.isFinite(Date.parse(env.AGENT_STATE_TEST_UNTIL ?? ''))))) throw agentStateUnavailable();
   // The approval window gates isolated acceptance queries, including already-open connections.
   const checkWindow = () => {
+    if(gpuStage){gpuStageManifest(env);return;}
+    if(demo){localDemoManifest(env);return;}
     if(smoke){smokeManifest(env);return;}
     if (production) return;
     const remaining = Date.parse(env.AGENT_STATE_TEST_UNTIL ?? '') - Date.now();
@@ -130,6 +142,12 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
         if (!r || r.db !== db || r.role !== role || r.sentinel !== sentinel || r.elevated !== false ||
           r.readonly !== false || r.public_access !== false || r.direct_access !== false) throw agentStateUnavailable();
         if(smoke)await assertSmokeLedger((statement)=>client.query(statement),path.resolve(__dirname,'../../../database/migrations'));
+        if(demo)await assertLocalDemoLedger((statement)=>client.query(statement),path.resolve(__dirname,'../../../database/migrations'));
+        if(gpuStage){
+          const {rows:[membership]}=await client.query("SELECT pg_has_role(session_user,'stage_2144_migrator','MEMBER') migrator_member,pg_has_role(session_user,'stage_2144_runtime','MEMBER') runtime_member,pg_has_role(session_user,'stage_2144_review_worker','MEMBER') worker_member,has_database_privilege(session_user,current_database(),'CREATE') database_create,has_schema_privilege(session_user,'public','CREATE') public_create,has_schema_privilege(session_user,'hotel_lock','USAGE') hotel_lock_usage");
+          assertGpuStageRow({...r,...membership,role:r.role},GPU_STAGE_IDENTITY.agentRole);
+          await assertGpuStageLedger((statement)=>client.query(statement),path.resolve(__dirname,'../../../database/migrations'));
+        }
         verified.add(client);
       }
       checkWindow();
@@ -139,5 +157,5 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
     } catch (e) { error=e; throw e; }
     finally { client.release(!!error); }
   };
-  return { limits:new PostgresAgentLimits(query, Buffer.from(key, 'hex')), close:() => pool.end() };
+   return { limits:new PostgresAgentLimits(query, Buffer.from(key, 'hex'),!!demo&&localDemoModelRequested(env)), close:() => pool.end() };
 }

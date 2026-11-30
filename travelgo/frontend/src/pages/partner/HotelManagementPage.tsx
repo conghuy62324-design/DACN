@@ -78,6 +78,7 @@ const ADMIN_SECTIONS = ADMIN_TABS.map((tab) => tab.key);
  * Dùng chung cho HotelManagementPage và PartnerHotelOnboardingPage để không có nơi thứ hai gọi API ghi.
  */
 export function useManagedHotel(admin = false) {
+  const stagingReadOnly = import.meta.env.VITE_GPU_STAGING_READ_ONLY === 'true';
   const base = `/${admin ? 'admin' : 'partner'}/hotels`;
   const [list, setList] = useState<any[]>([]);
   const [listLoading, setListLoading] = useState(true);
@@ -120,6 +121,7 @@ export function useManagedHotel(admin = false) {
   }, [base]);
 
   const write = useCallback(async (path: string, method = 'put', body: any = {}, options: WriteOptions = {}) => {
+    if (stagingReadOnly) throw new Error('GPU staging chỉ cho xem. Chức năng chỉnh sửa khách sạn chưa được cấp quyền.');
     const current = sRef.current;
     try {
       setError('');
@@ -134,7 +136,7 @@ export function useManagedHotel(admin = false) {
       if (isConflictError(e)) setConflict(true);
       throw e;
     }
-  }, [base, load, loadList, partnerHotels, toast]);
+  }, [base, load, loadList, partnerHotels, toast, stagingReadOnly]);
 
   const act = useCallback((path: string, method?: string, body?: any) => {
     void write(path, method, body).catch(() => {});
@@ -142,20 +144,22 @@ export function useManagedHotel(admin = false) {
 
   /** Tải 1 ảnh (octet-stream + If-Match) rồi load() để có revision mới trước ảnh kế tiếp. Lỗi ném ra cho hàng chờ hiển thị. */
   const uploadMedia = useCallback(async (file: File, meta: { rights: string; altText: string; roomTypeId?: string }) => {
+    if (stagingReadOnly) throw new Error('GPU staging chỉ cho xem. Tải ảnh lên chưa được cấp quyền.');
     const current = sRef.current;
     const params = new URLSearchParams({ rights: meta.rights, altText: meta.altText, ...(meta.roomTypeId ? { roomTypeId: meta.roomTypeId } : {}) });
     await api.post(base + '/' + current.identity.id + '/media?' + params, file, { headers: { 'Content-Type': 'application/octet-stream', 'If-Match': String(current.revision) } });
     await load(current.identity.id);
     await loadList();
-  }, [base, load, loadList]);
+  }, [base, load, loadList, stagingReadOnly]);
 
   /** Tạo bản nháp (POST /partner/hotels) như form "Tạo khách sạn nháp" cũ. */
   const createHotel = useCallback(async (v: any, clean: (a: any) => any) => {
+    if (stagingReadOnly) throw new Error('GPU staging chỉ cho xem. Tạo khách sạn chưa được cấp quyền.');
     const r: any = await api.post(base, { ...v, address: clean(v.address) });
     await loadList();
     partnerHotels?.reload();
     return load(r.data.identity.id);
-  }, [base, load, loadList, partnerHotels]);
+  }, [base, load, loadList, partnerHotels, stagingReadOnly]);
 
   return { base, list, listLoading, s, setS, error, setError, conflict, business, businessLoaded, load, loadList, write, act, uploadMedia, createHotel };
 }
@@ -216,6 +220,8 @@ function HotelManagementEnabled({ admin = false, embedded = false }: { admin?: b
 
   if (!hotelId) {
     return (
+      <>
+      {import.meta.env.VITE_GPU_STAGING_READ_ONLY === 'true' && <Alert tone="info" role="status">GPU staging chỉ cho xem khách sạn; tạo, chỉnh sửa và kiểm duyệt chưa được cấp quyền.</Alert>}
       <HotelListView
         admin={admin}
         embedded={embedded}
@@ -228,6 +234,7 @@ function HotelManagementEnabled({ admin = false, embedded = false }: { admin?: b
           void m.loadList().catch((e: any) => m.setError(e.message || 'Chưa tải được module'));
         }}
       />
+      </>
     );
   }
 
@@ -302,6 +309,7 @@ function HotelManagementEnabled({ admin = false, embedded = false }: { admin?: b
   return (
     <div className="hgp-page hgbo-stack" data-hotel-section={section}>
       {header}
+      {import.meta.env.VITE_GPU_STAGING_READ_ONLY === 'true' && <Alert tone="info" role="status">GPU staging chỉ cho xem khách sạn; đặt phòng, chỉnh sửa và kiểm duyệt chưa được cấp quyền.</Alert>}
       {body}
       {!admin && !current && !loading && loadError && (
         <EmptyState

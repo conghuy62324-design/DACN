@@ -4,13 +4,13 @@ import {uncertainTravelEdit} from './geographicEvidence.js';
 import type {CoreOperation} from './coreInput.js';
 import type {CatalogFilters} from '../services/registeredCatalogService.js';
 import type {QualityOverride} from './personalizedGrounding.js';
-import {naturalActionText} from './naturalIntent.js';
+import {naturalActionText,naturalIntentEvidence} from './naturalIntent.js';
 import type {DecisionSession} from './decisionIntelligence.js';
 import type {DialogueMemory} from './conversationSemantics.js';
 
 export type ConsultantMemory={decision?:DecisionSession;dialogue?:DialogueMemory;knowledgeLocationId?:string;needs:string[];pace?:'relaxed'|'balanced'|'packed';shown:{id:string;category:string}[];focus?:string;useSavedPreferences?:boolean;qualityOverride?:QualityOverride;pendingAdvisoryChoice?:boolean;pendingPreferenceQuestion?:boolean;advisoryPriority?:'quiet'|'price';category?:'hotel'|'restaurant'|'places';filters:Partial<Record<'hotel'|'restaurant'|'places',CatalogFilters>>};
 export const consultantMemory=():ConsultantMemory=>({needs:[],shown:[],filters:{}});
-type Advice={operation?:CoreOperation;filters?:CatalogFilters;preferences?:string[];needs?:string[];pace?:'relaxed'|'balanced'|'packed';question?:string;destinationAdvice?:boolean;reference?:{kind:'details'|'select'|'compare'|'cheaper'|'shortlist';indices?:number[];count?:number};attribute?:'children'|'hours'|'pool';nearHotel?:boolean};
+type Advice={operation?:CoreOperation;filters?:CatalogFilters;preferences?:string[];needs?:string[];pace?:'relaxed'|'balanced'|'packed';question?:string;destinationAdvice?:boolean;reference?:{kind:'details'|'select'|'compare'|'cheaper'|'shortlist';indices?:number[];count?:number};attribute?:'children'|'hours'|'pool'|'reviews';nearHotel?:boolean};
 export const CONSULTATION_CONCEPTS:[RegExp,string,string?][]=[[/\b(?:nghi duong|nghi ngoi|chill|thu gian|nhe nhang)\b/,'nghỉ ngơi, thư giãn','nghi-duong'],[/\b(?:gia dinh|be nho|tre em)\b/,'đi cùng gia đình'],[/\b(?:nhom ban|ban be|hoi ban)\b/,'nhóm bạn'],[/\b(?:cong tac|lam viec)\b/,'công tác'],[/\b(?:tiet kiem|ngon bo re|gia mem|gia re)\b/,'tiết kiệm'],[/\b(?:thien nhien|kham pha rung|cay xanh)\b/,'khám phá thiên nhiên','thien-nhien'],[/\b(?:van hoa|lich su|di san)\b/,'văn hóa, lịch sử','van-hoa'],[/\b(?:am thuc|an dac san)\b/,'ẩm thực','am-thuc'],[/\b(?:yen tinh|it dong|vang ve)\b/,'ưu tiên yên tĩnh'],[/\b(?:mat mat|mat me|khi hau)\b/,'ưu tiên khí hậu mát']];
 /** Compositional vocabulary, not sentence templates. Source IDs and claims never come from the NLU. */
 export function understandConsultation(message:string,memory:ConsultantMemory):Advice {
@@ -31,6 +31,7 @@ export function understandConsultation(message:string,memory:ConsultantMemory):A
  if(/\b(?:so sanh|tot hon|chon cai nao)\b/.test(s)||memory.shown.length>1&&/\b(?:yen tinh|sach se) hon\b/.test(s)){const count=s.match(/\b(?:so sanh|giua)\s+(hai|ba|tu|nam|[2-5])\s+(?:lua chon|khach san|nha hang|cho)\b/),n=count?({hai:2,ba:3,tu:4,nam:5} as Record<string,number>)[count[1]]||+count[1]:undefined;advice.reference={kind:'compare',indices:count&&!/\bthu\b/.test(s)?undefined:indices.length?indices:undefined,...(n?{count:n}:{})};}
  else if(/\b(?:re hon|gia thap hon)\b/.test(s))advice.reference={kind:'cheaper',indices:indices.length?indices:undefined};
  else if(indices.length||/\b(?:(?:cai|cho|phong|khach san|nha hang) (?:nay|do|ay)|khach san (?:toi|minh) chon)\b/.test(s)&&/\b(?:gia|co|chon|gio|mo cua)\b/.test(s))advice.reference={kind:/(?:^|[,;]\s*|toi |minh |thoi )(?:chon|lay)\b/.test(s)?'select':'details',indices:indices.length?indices:undefined};
+ if(naturalIntentEvidence(message).goal==='REVIEWS'&&!/\b(?:tim|kiem|goi y)\b/.test(s)){advice.reference={kind:'details',indices:indices.length?indices:undefined};advice.attribute='reviews';}
  if(/\b(?:phu hop|chinh sach|an toan).*(?:tre em|be nho)|\btre em.*(?:duoc|khong)\b/.test(s))advice.attribute='children';
  else if(/\b(?:mo cua|dong cua|gio hoat dong)\b/.test(s))advice.attribute='hours';
  else if(/\b(?:ho boi|be boi)\b/.test(s)&&/\b(?:nay|do|co .*khong)\b/.test(s))advice.attribute='pool';
@@ -61,6 +62,7 @@ export function catalogContextFilters(memory:ConsultantMemory,category:'hotel'|'
 }
 
 export function attributeAnswer(listing:any,attribute?:Advice['attribute']){
+ if(attribute==='reviews')return Number.isSafeInteger(listing.reviewCount)&&listing.reviewCount>=0?`TravelGo ghi nhận ${listing.reviewCount} đánh giá cho dịch vụ này. Tổng hợp AI theo đánh giá đã xác minh chưa bật trong demo; mình chưa đủ căn cứ để kết luận chất lượng hoặc gán nhận xét khách sạn cho một hạng phòng. Bạn có thể mở trang dịch vụ để xem đánh giá gốc.`:'TravelGo chưa có số đánh giá được xác minh cho lựa chọn này; mình chưa kết luận chất lượng hoặc tự tạo nhận xét.';
  if(attribute==='children')return 'TravelGo chưa có chính sách độ tuổi, giường phụ hoặc chứng nhận an toàn cho trẻ em của lựa chọn này. Những tiện ích trong catalog không đủ để xác nhận phù hợp với trẻ nhỏ; bạn cần hỏi trực tiếp cơ sở trước khi đặt.';
  if(attribute==='hours'){const hours=listing.openingHours;if(!hours||typeof hours!=='object'||!Object.keys(hours).length)return 'TravelGo chưa có giờ mở cửa được ghi nhận cho lựa chọn này; mình chưa thể xác nhận giờ hoạt động.';return 'Giờ hoạt động được ghi trong TravelGo: '+Object.entries(hours).map(([k,v])=>k+': '+(typeof v==='string'?v:JSON.stringify(v))).join('; ')+'. Đây không phải xác nhận cơ sở đang mở cửa ngay lúc này.';}
  if(attribute==='pool')return listing.amenities?.some((a:string)=>/^(?:ho boi|be boi)$/.test(normalizeVietnamese(a).normalized))?'Catalog TravelGo ghi nhận tiện ích hồ bơi. Bạn vẫn cần xác nhận giờ hoạt động và điều kiện sử dụng với cơ sở.':'TravelGo chưa ghi nhận hồ bơi cho lựa chọn này; thiếu dữ liệu không có nghĩa là cơ sở chắc chắn không có.';

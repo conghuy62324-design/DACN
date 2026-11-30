@@ -28,6 +28,7 @@ export function smokeManifest(env: NodeJS.ProcessEnv, now = Date.now()): SmokeMa
     if (env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE) throw Error('DEPLOYMENT_IDENTITY_MODE_REQUIRED');
     return null;
   }
+  if (mode === 'local-demo-2142' || mode === 'gpu-stage-2144') return null;
   if (mode !== SMOKE_IDENTITY.mode || env.NODE_ENV !== 'test') throw Error('DEPLOYMENT_IDENTITY_MODE_REJECTED');
   const filename = env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE;
   if (!filename || !path.isAbsolute(filename)) throw Error('DEPLOYMENT_IDENTITY_MANIFEST_REQUIRED');

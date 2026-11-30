@@ -1,0 +1,14 @@
+# Optional later trial only. Never combine without a separate model-cap/host approval.
+services:
+  ollama:
+    volumes:
+      - approved_models:/root/.ollama:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - {driver: nvidia, count: 1, capabilities: [gpu]}
+volumes:
+  approved_models:
+    external: true
+    name: ${HUGO_2144_MODEL_VOLUME:?reviewed existing model volume required}

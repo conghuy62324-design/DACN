@@ -9,9 +9,9 @@ export type ReadinessReason = 'unavailable' | 'invalid_metadata' | 'deadline' | 
   'not_resident' | 'context_mismatch' | 'expired';
 export type Emit = (event: ProviderEvent, operation?: Operation, reason?: ReadinessReason) => void;
 
-export function localOllamaUrl(raw: string): string {
+export function localOllamaUrl(raw: string, allowDockerHostGateway = false): string {
   const url = new URL(raw);
-  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) ||
+  if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost',...(allowDockerHostGateway?['host.docker.internal']:[])].includes(url.hostname) ||
     url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('Invalid Ollama endpoint');
   if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
   return url.origin;
@@ -29,9 +29,9 @@ const record = (value: any) => value && typeof value === 'object' && !Array.isAr
 /** Read-only control-plane signals, not a guarantee of subsequent inference or GPU cleanup.
  * No Promise.race here: a fetch/body ignoring abort must continue occupying the provider slot.
  * The existing outer API deadline returns independently while that work settles. */
-export async function assertOllamaReady(config: { baseUrl: string; model: string; modelDigest?: string },
+export async function assertOllamaReady(config: { baseUrl: string; model: string; modelDigest?: string; allowDockerHostGateway?: boolean },
   fetcher: typeof fetch, parent: AbortSignal, context: number, emit: Emit): Promise<void> {
-  const base = localOllamaUrl(config.baseUrl);
+  const base = localOllamaUrl(config.baseUrl,config.allowDockerHostGateway===true);
   const controller = new AbortController(), signal = controller.signal;
   let timedOut = false;
   const relay = () => controller.abort(parent.reason);

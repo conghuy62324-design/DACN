@@ -29,7 +29,7 @@ COPY backend/package*.json ./
 RUN npm ci
 COPY backend/tsconfig.json ./
 COPY backend/src ./src
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && rm -rf dist/tests dist/evaluation && npm prune --omit=dev
 
 FROM ${NODE_IMAGE} AS api
 ENV NODE_ENV=production
@@ -46,6 +46,8 @@ USER node
 CMD ["node", "dist/server.js"]
 
 FROM ${NODE_IMAGE} AS frontend-build
+ARG DEMO_HOTEL_UI=false
+ARG GPU_STAGING_READ_ONLY=false
 WORKDIR /build
 COPY frontend/package*.json ./
 RUN npm ci
@@ -53,11 +55,17 @@ COPY frontend/tsconfig*.json frontend/vite.config.* frontend/tailwind.config.js 
 COPY frontend/src ./src
 COPY frontend/public ./public
 ENV VITE_API_URL=/api
+ENV VITE_HOTEL_DOMAIN_ENABLED=${DEMO_HOTEL_UI}
+ENV VITE_GPU_STAGING_READ_ONLY=${GPU_STAGING_READ_ONLY}
 RUN npm run build
 
 FROM ${STATIC_IMAGE} AS gateway
 RUN apk upgrade --no-cache
 
 FROM gateway AS frontend
+ARG DEMO_HOTEL_UI=false
+ARG GPU_STAGING_READ_ONLY=false
+LABEL org.hugo.frontend.hotel_ui="${DEMO_HOTEL_UI}"
+LABEL org.hugo.frontend.staging_read_only="${GPU_STAGING_READ_ONLY}"
 COPY deploy/frontend.conf /etc/nginx/conf.d/default.conf
 COPY --from=frontend-build /build/dist /usr/share/nginx/html

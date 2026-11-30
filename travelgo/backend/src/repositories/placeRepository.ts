@@ -1,7 +1,7 @@
 import { Op, literal } from 'sequelize';
 import { Business, Place } from '../models/index.js';
 import { idOrSlug, PageQuery, pageOptions, paged, searchLike } from './query.js';
-import { catalogMetadataEnabled, demoCatalogEnabled } from '../services/catalogPolicy.js';
+import { catalogMetadataEnabled, demoCatalogEnabled, stageSyntheticCatalogEnabled } from '../services/catalogPolicy.js';
 import { validatePlaceQuery, type CatalogQuery } from '../services/catalogQuery.js';
 import {resolveLocation} from '../geography/vietnam.js';
 import {locationWhere} from '../geography/query.js';
@@ -9,11 +9,11 @@ import {locationWhere} from '../geography/query.js';
 export interface PlaceListQuery extends PageQuery, CatalogQuery {}
 function visibility(allowedTestIds?: ReadonlySet<string>){
  const parts:any[]=[{status:'APPROVED'},{[Op.or]:[{businessId:null},{'$business.status$':'ACTIVE'}]}];
- if(!demoCatalogEnabled()){
+ if(!demoCatalogEnabled()&&!stageSyntheticCatalogEnabled()){
   parts.push({name:{[Op.notIRegexp]:'\\mDEMO\\M'}},{slug:{[Op.notILike]:'demo-%'}});
   if(catalogMetadataEnabled())parts.push(literal(`NOT ("Place"."catalog_metadata" @> '{"source":"DEMO"}'::jsonb)`));
  }
- if(catalogMetadataEnabled()){
+ if(catalogMetadataEnabled()&&!stageSyntheticCatalogEnabled()){
   parts.push({[Op.or]:[
    {category:'hotel'},
    literal(`NOT ("Place"."catalog_metadata" @> '{"testOnly":true}'::jsonb)`),
