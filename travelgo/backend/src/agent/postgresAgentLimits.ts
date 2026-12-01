@@ -5,7 +5,7 @@ import { assertSmokeLedger, SMOKE_IDENTITY, smokeManifest } from '../config/depl
 import path from 'node:path';
 import { assertLocalDemoLedger, LOCAL_DEMO_IDENTITY, localDemoManifest } from '../config/localDemoIdentity.js';
 import {localDemoModelRequested} from '../config/localDemoModelActivation.js';
-import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest } from '../config/gpuStageIdentity.js';
+import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest, gpuStageModelRequested } from '../config/gpuStageIdentity.js';
 import type { AgentRequestIdentity, AgentRequestLimits } from './limits.js';
 
 export const agentStateUnavailable = () => new HttpError(503,
@@ -17,10 +17,14 @@ const methods = {
   consume: 'SELECT agent_reliability.consume($1::bytea,$2::bytea,$3::bytea) AS value',
   claim: 'SELECT agent_reliability.claim_provider($1::bytea,$2::uuid,$3::uuid) AS value',
   finish: 'SELECT agent_reliability.finish_provider($1::bytea,$2::smallint,$3::uuid,$4::uuid) AS value',
-  trial: 'SELECT agent_reliability.claim_local_model_trial($1::bytea,$2::uuid) AS value',
+  localTrial: 'SELECT agent_reliability.claim_local_model_trial($1::bytea,$2::uuid) AS value',
+  stageTrial: 'SELECT agent_reliability.claim_stage_model_trial($1::bytea,$2::uuid) AS value',
 };
 type PgValue = string | number | boolean | null;
 export type CoordinationQuery = (sql: string, values: readonly unknown[]) => Promise<PgValue>;
+export function modelTrialForEnvironment(env: NodeJS.ProcessEnv, gpuStage: boolean, demo: boolean): false | true | 'stage' {
+  return gpuStage && gpuStageModelRequested(env) ? 'stage' : !!demo && localDemoModelRequested(env);
+}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function agentRequestHeader(raw?: string) {
@@ -32,7 +36,8 @@ export function agentRequestHeader(raw?: string) {
 export class PostgresAgentLimits implements AgentRequestLimits {
   private readonly ownerToken = randomUUID();
   private readonly fingerprint: Buffer;
-  constructor(private readonly query: CoordinationQuery, private readonly key: Buffer, private readonly localModelTrial=false) {
+  constructor(private readonly query: CoordinationQuery, private readonly key: Buffer,
+    private readonly modelTrial: false | true | 'stage' = false) {
     if (key.length !== 32) throw agentStateUnavailable();
     this.fingerprint = createHash('sha256').update(key).digest();
   }
@@ -68,7 +73,16 @@ export class PostgresAgentLimits implements AgentRequestLimits {
     let result: T;
     try {
       signal.throwIfAborted();
-      if(this.localModelTrial){const admission=await this.call(methods.trial,token);if(admission!=='ACCEPTED')throw new HttpError(429,'Đã hết lượt thử model local được duyệt.','AGENT_LOCAL_MODEL_TRIAL_LIMIT');}
+      if(this.modelTrial){
+        const stage = this.modelTrial === 'stage';
+        const admission = await this.call(stage ? methods.stageTrial : methods.localTrial, token);
+        if (admission !== 'ACCEPTED') {
+          if (stage && admission === 'REPLAY') throw new HttpError(409,'Lượt thử model đã được tiếp nhận.','AGENT_STAGE_MODEL_TRIAL_REPLAY');
+          if (stage && admission !== 'LIMIT') throw agentStateUnavailable();
+          throw new HttpError(429,stage?'Đã hết lượt thử model staging được duyệt.':'Đã hết lượt thử model local được duyệt.',
+            stage?'AGENT_STAGE_MODEL_TRIAL_LIMIT':'AGENT_LOCAL_MODEL_TRIAL_LIMIT');
+        }
+      }
       signal.throwIfAborted();
       // Hold the lease until the underlying operation settles, even if the caller stops waiting.
       result = await work(signal);
@@ -157,5 +171,6 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
     } catch (e) { error=e; throw e; }
     finally { client.release(!!error); }
   };
-   return { limits:new PostgresAgentLimits(query, Buffer.from(key, 'hex'),!!demo&&localDemoModelRequested(env)), close:() => pool.end() };
+   const modelTrial = modelTrialForEnvironment(env, !!gpuStage, !!demo);
+   return { limits:new PostgresAgentLimits(query, Buffer.from(key, 'hex'),modelTrial), close:() => pool.end() };
 }

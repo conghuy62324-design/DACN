@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { CORE_DIGEST, CORE_MODEL } from '../agent/coreModelIdentity.js';
 
 /** A distinct, compiled staging identity. The private file must match every field. */
 export const GPU_STAGE_IDENTITY = Object.freeze({
@@ -25,6 +26,49 @@ const modelFlags = ['AGENT_CORE_LLM_ENABLED', 'LLM_LIVE_ENABLED', 'LLM_USAGE_APP
   'AI_NATIVE_CONSULTATION_MODEL_ENABLED'] as const;
 const advancedFlags = ['CONVERSATIONAL_INTELLIGENCE_ENABLED', 'PERSONALIZED_DECISION_ENABLED',
   'INTELLIGENT_PLANNING_ENABLED', 'TRAVEL_COST_INTELLIGENCE_ENABLED'] as const;
+export const gpuStageModelRequested = (env: NodeJS.ProcessEnv) => modelFlags.some(key => env[key] === 'true');
+
+/** Exact, time-bounded staging model authorization; no network or DB write. */
+export function assertGpuStageModelActivation(env: NodeJS.ProcessEnv, now = Date.now()): boolean {
+  if (!gpuStageModelRequested(env)) return false;
+  let stateUrl: URL;
+  try { stateUrl = new URL(env.AGENT_STATE_DATABASE_URL ?? ''); }
+  catch { throw Error('GPU_STAGE_MODEL_CONFIGURATION_REJECTED'); }
+  if (env.NODE_ENV !== 'production' || env.TRAVELGO_DEPLOYMENT_MODE !== GPU_STAGE_IDENTITY.mode ||
+      env.TRAVELGO_COMPOSE_PROJECT !== GPU_STAGE_IDENTITY.composeProject ||
+      env.DB_HOST !== GPU_STAGE_IDENTITY.host || Number(env.DB_PORT) !== GPU_STAGE_IDENTITY.port ||
+      env.DB_NAME !== GPU_STAGE_IDENTITY.database || env.DB_USER !== GPU_STAGE_IDENTITY.appRole ||
+      env.AGENT_SHARED_STATE_MODE !== 'postgres' ||
+      env.AGENT_STATE_DATABASE_NAME !== GPU_STAGE_IDENTITY.database ||
+      !/^[a-f0-9]{64}$/i.test(env.AGENT_STATE_HMAC_KEY_HEX ?? '') ||
+      !['postgres:', 'postgresql:'].includes(stateUrl.protocol) ||
+      stateUrl.hostname !== GPU_STAGE_IDENTITY.host || stateUrl.port !== String(GPU_STAGE_IDENTITY.port) ||
+      stateUrl.pathname !== '/' + GPU_STAGE_IDENTITY.database ||
+      stateUrl.username !== GPU_STAGE_IDENTITY.agentRole || !stateUrl.password ||
+      !!stateUrl.search || !!stateUrl.hash ||
+      modelFlags.some(key => env[key] !== 'true') ||
+      env.LLM_PROVIDER !== 'ollama' || env.OLLAMA_LOCAL_ONLY_CONFIRMED !== 'true' ||
+      env.OLLAMA_MODEL !== CORE_MODEL || env.OLLAMA_MODEL_DIGEST !== CORE_DIGEST ||
+      env.OLLAMA_BASE_URL !== 'http://127.0.0.1:11434' ||
+      env.REVIEW_PERSISTENT_WORKER_ENABLED === 'true' ||
+      env.REVIEW_WORKER_PRUNE_ENABLED === 'true') throw Error('GPU_STAGE_MODEL_CONFIGURATION_REJECTED');
+  const filename = env.GPU_STAGE_MODEL_APPROVAL_FILE;
+  if (!filename || !path.isAbsolute(filename)) throw Error('GPU_STAGE_MODEL_APPROVAL_REQUIRED');
+  let raw: Record<string, unknown>;
+  try { raw = JSON.parse(readFileSync(filename, 'utf8')); }
+  catch { throw Error('GPU_STAGE_MODEL_APPROVAL_INVALID'); }
+  const keys = ['id', 'project', 'database', 'sentinel', 'model', 'digest', 'maxCalls', 'expiresAt'];
+  const remaining = typeof raw?.expiresAt === 'string' ? Date.parse(raw.expiresAt) - now : NaN;
+  if (!raw || Array.isArray(raw) || JSON.stringify(Object.keys(raw).sort()) !== JSON.stringify(keys.sort()) ||
+      raw.id !== 'TASK21.48-A-GPU-STAGING-MODEL-TRIAL' ||
+      raw.project !== GPU_STAGE_IDENTITY.composeProject || raw.database !== GPU_STAGE_IDENTITY.database ||
+      raw.sentinel !== GPU_STAGE_IDENTITY.sentinel || raw.model !== CORE_MODEL ||
+      raw.digest !== CORE_DIGEST || raw.maxCalls !== 24 ||
+      !Number.isFinite(remaining) || remaining <= 0 || remaining > 2 * 60 * 60_000) {
+    throw Error('GPU_STAGE_MODEL_APPROVAL_INVALID');
+  }
+  return true;
+}
 
 export function gpuStageManifest(env: NodeJS.ProcessEnv, role: 'runtime' | 'migrator' | 'worker' = 'runtime'): Manifest | null {
   if (env.TRAVELGO_DEPLOYMENT_MODE !== GPU_STAGE_IDENTITY.mode) return null;
@@ -45,10 +89,15 @@ export function gpuStageManifest(env: NodeJS.ProcessEnv, role: 'runtime' | 'migr
       keys.some(key => parsed[key] !== GPU_STAGE_IDENTITY[key as keyof Manifest])) {
     throw Error('GPU_STAGE_MANIFEST_INVALID');
   }
+  const modelRequested = gpuStageModelRequested(env);
+  if (modelRequested) {
+    if (role !== 'runtime') throw Error('GPU_STAGE_FEATURE_REJECTED');
+    assertGpuStageModelActivation(env);
+  }
   if (env.HOTEL_STAY_BOOKING_ENABLED === 'true' || env.HOTEL_PRODUCTION_READ_APPROVED === 'true' ||
       !!env.HOTEL_PRODUCTION_READ_DATABASE || env.ALLOW_TEST_DB_WRITES === 'true' ||
       env.CATALOG_DEMO_ENABLED === 'true' || env.TRAVEL_WEB_WORKER_ENABLED === 'true' ||
-      modelFlags.some(key => env[key] === 'true') || advancedFlags.some(key => env[key] === 'true') ||
+      advancedFlags.some(key => env[key] === 'true') ||
       (role !== 'worker' && env.REVIEW_PERSISTENT_WORKER_ENABLED === 'true') ||
       env.REVIEW_WORKER_PRUNE_ENABLED === 'true' ||
       (role === 'runtime' && (env.AGENT_SHARED_STATE_MODE !== 'postgres' ||
