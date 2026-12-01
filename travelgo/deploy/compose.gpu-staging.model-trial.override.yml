@@ -1,5 +1,23 @@
-# Optional later trial only. Never combine without a separate model-cap/host approval.
+# Optional later trial only. Base Compose keeps Qwen OFF. Requires approved host,
+# applied and verified stage cap SQL, exact private approval, and model volume.
 services:
+  backend:
+    environment:
+      AGENT_CORE_LLM_ENABLED: "true"
+      LLM_LIVE_ENABLED: "true"
+      LLM_USAGE_APPROVED: "true"
+      AI_NATIVE_CONSULTATION_MODEL_ENABLED: "true"
+      LLM_PROVIDER: ollama
+      OLLAMA_LOCAL_ONLY_CONFIRMED: "true"
+      OLLAMA_MODEL: qwen3:4b-instruct-2507-q4_K_M
+      OLLAMA_MODEL_DIGEST: 0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0
+      GPU_STAGE_MODEL_APPROVAL_FILE: /run/identity/model-approval.json
+    volumes:
+      - type: bind
+        source: ${HUGO_2144_MODEL_APPROVAL_FILE:?private exact model approval file required}
+        target: /run/identity/model-approval.json
+        read_only: true
+        bind: {create_host_path: false}
   ollama:
     volumes:
       - approved_models:/root/.ollama:ro

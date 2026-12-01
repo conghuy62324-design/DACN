@@ -8,8 +8,9 @@ import { NATURAL_RESPONSE_SCHEMA } from './vietnameseConversation.js';
 import { GROUNDED_RESPONSE_SCHEMA } from './naturalGrounding.js';
 import {assertStructuredOutput} from './structuredOutput.js';
 import {assertLocalDemoModelActivation} from '../config/localDemoModelActivation.js';
-import {GPU_STAGE_IDENTITY} from '../config/gpuStageIdentity.js';
-export const CORE_MODEL = 'qwen3:4b-instruct-2507-q4_K_M', CORE_DIGEST = '0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0';
+import {assertGpuStageModelActivation, gpuStageManifest, GPU_STAGE_IDENTITY} from '../config/gpuStageIdentity.js';
+import {CORE_MODEL, CORE_DIGEST} from './coreModelIdentity.js';
+export {CORE_MODEL, CORE_DIGEST} from './coreModelIdentity.js';
 export const CORE_MODEL_OPTIONS = { temperature: 0, num_ctx: 16384, num_predict: 2048 };
 export const NATIVE_MODEL_OPTIONS = {...CORE_MODEL_OPTIONS, num_predict: 256};
 export type CoreModelMetrics = Partial<Record<'total_duration'|'load_duration'|'prompt_eval_count'|'prompt_eval_duration'|'eval_count'|'eval_duration',number>>;
@@ -64,8 +65,13 @@ export class CoreOllamaProvider implements LlmProvider {
     } }
 }
 export function configuredCoreProvider(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): LlmProvider {
-    // Staging has no approved model activation path until its native cap and lease gates pass.
-    if(env.TRAVELGO_DEPLOYMENT_MODE===GPU_STAGE_IDENTITY.mode)return new UnconfiguredLlmProvider();
+    if(env.TRAVELGO_DEPLOYMENT_MODE===GPU_STAGE_IDENTITY.mode){
+        try{
+            gpuStageManifest(env);
+            if(!assertGpuStageModelActivation(env))return new UnconfiguredLlmProvider();
+            return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL);
+        }catch{return new UnconfiguredLlmProvider();}
+    }
     if(env.AGENT_CORE_LLM_ENABLED==='true'&&env.LLM_LIVE_ENABLED==='true'&&env.LLM_USAGE_APPROVED==='true'&&
         env.LLM_PROVIDER==='ollama'&&env.OLLAMA_LOCAL_ONLY_CONFIRMED==='true'&&env.OLLAMA_MODEL===CORE_MODEL&&env.OLLAMA_MODEL_DIGEST===CORE_DIGEST){
         try{const demo=env.TRAVELGO_DEPLOYMENT_MODE==='local-demo-2142';if(demo)assertLocalDemoModelActivation(env);return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL,undefined,demo);}
