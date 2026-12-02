@@ -351,7 +351,7 @@ export class AgentCoreService {
                     catalog_hotels:this.nativeHotels?async plan=>{
                         const locationId=await scopeFor(plan);if(!locationId)throw new HttpError(422,'Bạn muốn tìm ở khu vực nào?','AGENT_LOCATION_REQUIRED');
                         const load=()=>read(()=>this.nativeHotels!.search(user,{locationId}));const output=await load();current();const stamp=nativeItemsStamp(output.items);
-                        return{facts:Object.fromEntries(output.items.slice(0,3).map((p:any,i:number)=>[`hotel.${i}`,`${p.name}. Giá và tồn phòng cần kiểm theo ngày; thông tin phòng từ TravelGo.`])),cards:output.items.slice(0,5).map((p:any)=>({placeId:p.placeId,name:p.name,availability:p.availability,priceBasis:p.priceBasis,selected:p.selected})),
+                        return{facts:Object.fromEntries(output.items.slice(0,3).map((p:any,i:number)=>[`hotel.${i}`,`${p.name}. Giá và tồn phòng cần kiểm theo ngày; thông tin phòng từ TravelGo.`])),cards:output.items.slice(0,5).map((p:any)=>({placeId:p.placeId,name:p.name,address:p.address?.fullAddress??null,propertyAmenities:p.propertyAmenities,availability:p.availability,priceBasis:p.priceBasis,selected:p.selected,asOf:p.asOf,validUntil:p.validUntil,sourceVersion:p.sourceVersion,isDemo:p.isDemo})),
                             validateFresh:async()=>{if(nativeItemsStamp((await load()).items)!==stamp)throw new HttpError(409,'Khách sạn vừa thay đổi.','AGENT_CATALOG_CHANGED');}};
                     }:catalogAdapter('hotel'),catalog_restaurants:catalogAdapter('restaurant'),catalog_places:catalogAdapter('places'),
                     approved_knowledge:async plan=>{
@@ -417,7 +417,7 @@ export class AgentCoreService {
                     const load=()=>read(()=>this.catalog.bookingPreview(id,party!.adults as number,party!.children as number));
                     const preview=await load(),stamp=hash(preview);
                     return{facts:{'booking.0':`${preview.reply} Tình trạng còn chỗ: chưa xác minh. Dự tính này không giữ chỗ hoặc tạo Booking.`},
-                        cards:[{type:'BOOKING_PREVIEW',...preview}],
+                        cards:[{...preview,type:'BOOKING_PREVIEW'}],
                         validateFresh:async()=>{if(hash(await load())!==stamp)throw new HttpError(409,'Nguồn Booking preview vừa thay đổi.','AGENT_CATALOG_CHANGED');}};
                 };
                 adapters.plan_itinerary=async()=>{
@@ -461,7 +461,7 @@ export class AgentCoreService {
                     const radius=explicitRadius(body.message);
                     const load=()=>read(()=>this.nativeHotels!.search(user,{locationId},[],{spatialLookup:(radiusMeters,offset)=>spatialHotelPage(source,radiusMeters,offset),requestedRadiusMeters:radius}));
                     const output=await load();current();const stamp=nativeItemsStamp(output.items);
-                    return{facts:Object.fromEntries(output.items.slice(0,3).map((p:any,i:number)=>[`nearby.${i}`,`${p.name}; khoảng cách chim bay ${p.distanceMeters??'chưa rõ'} m; tọa độ khách sạn ${p.coordinateStatus||'chưa rõ'}. Giá và tồn phòng cần kiểm theo ngày.`])),cards:output.items.slice(0,5).map((p:any)=>({placeId:p.placeId,name:p.name,distanceMeters:p.distanceMeters,coordinateStatus:p.coordinateStatus,availability:p.availability,priceBasis:p.priceBasis,selected:p.selected})),
+                    return{facts:Object.fromEntries(output.items.slice(0,3).map((p:any,i:number)=>[`nearby.${i}`,`${p.name}; khoảng cách chim bay ${p.distanceMeters??'chưa rõ'} m; tọa độ khách sạn ${p.coordinateStatus||'chưa rõ'}. Giá và tồn phòng cần kiểm theo ngày.`])),cards:output.items.slice(0,5).map((p:any)=>({placeId:p.placeId,name:p.name,address:p.address?.fullAddress??null,propertyAmenities:p.propertyAmenities,distanceMeters:p.distanceMeters,coordinateStatus:p.coordinateStatus,distanceBasis:p.distanceMeters===undefined||p.distanceMeters===null?null:'AERIAL_GEO_METERS',relation:p.relation,boundaryDistanceMeters:p.boundaryDistanceMeters,availability:p.availability,priceBasis:p.priceBasis,selected:p.selected,asOf:p.asOf,validUntil:p.validUntil,sourceVersion:p.sourceVersion,isDemo:p.isDemo})),
                         validateFresh:async()=>{if(nativeItemsStamp((await load()).items)!==stamp)throw new HttpError(409,'Khách sạn hoặc vị trí vừa thay đổi.','AGENT_CATALOG_CHANGED');}};
                 };
                 const allowed=new Set(READ_TOOLS.filter(name=>!!adapters[name]));
@@ -469,7 +469,7 @@ export class AgentCoreService {
                     invoke:async(input,phase,ms)=>{serializeCoreRequest(input);modelRole=phase==='plan'?'tool_plan':'grounded_response';return modelWithin(signal=>askModel(input,signal),ms,requestSignal,{principal:user.id,sessionId:meta.id,requestId:req.requestId,ordinal:phase==='plan'?1:2});},
                     adapters,allowed,check:current,signal:requestSignal,getModelCalls:()=>modelCallCount});
                 current();if(proposedPreview&&result.status==='completed')s.aiPreview=proposedPreview;
-                return reply(result.status,result.text,{orchestration:{mode:'BOUNDED_LLM_FIRST_CANDIDATE',modelCalls:result.modelCalls,toolCalls:result.toolCalls,synthesis:result.synthesis,evidenceRefs:result.evidenceRefs,mutationAuthority:false},...(result.cards.length?{result:{type:'registered_options',items:result.cards}}:{})});
+                return reply(result.status,result.text,{orchestration:{mode:'BOUNDED_LLM_FIRST_CANDIDATE',modelCalls:result.modelCalls,toolCalls:result.toolCalls,synthesis:result.synthesis,evidenceRefs:result.evidenceRefs,mutationAuthority:false},...(result.cards.length?{result:{type:'bounded_tool_cards',items:result.cards}}:{})});
             }
             if(natural&&!body.language&&!body.selection&&!body.selectedIds&&!body.tripId){
                 const recall=verifiedTravelQuestion(body.message);
