@@ -6,7 +6,7 @@ import path from 'node:path';
 import { assertLocalDemoLedger, LOCAL_DEMO_IDENTITY, localDemoManifest } from '../config/localDemoIdentity.js';
 import {localDemoModelRequested} from '../config/localDemoModelActivation.js';
 import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest, gpuStageModelRequested } from '../config/gpuStageIdentity.js';
-import type { AgentRequestIdentity, AgentRequestLimits } from './limits.js';
+import type { AgentRequestIdentity, AgentRequestLimits,ModelInvocationIdentity } from './limits.js';
 
 export const agentStateUnavailable = () => new HttpError(503,
   'Giới hạn Agent tạm thời không khả dụng. Vui lòng thử lại sau.', 'AGENT_STATE_UNAVAILABLE');
@@ -19,6 +19,7 @@ const methods = {
   finish: 'SELECT agent_reliability.finish_provider($1::bytea,$2::smallint,$3::uuid,$4::uuid) AS value',
   localTrial: 'SELECT agent_reliability.claim_local_model_trial($1::bytea,$2::uuid) AS value',
   stageTrial: 'SELECT agent_reliability.claim_stage_model_trial($1::bytea,$2::uuid) AS value',
+  stageTrialV2: 'SELECT agent_reliability.claim_stage_model_trial_v2($1::bytea,$2::uuid,$3::bytea,$4::smallint) AS value',
 };
 type PgValue = string | number | boolean | null;
 export type CoordinationQuery = (sql: string, values: readonly unknown[]) => Promise<PgValue>;
@@ -62,8 +63,9 @@ export class PostgresAgentLimits implements AgentRequestLimits {
     throw agentStateUnavailable();
   }
   async providerCall<T>(work: (signal: AbortSignal) => Promise<T>,
-    caller = new AbortController().signal): Promise<T> {
+    caller = new AbortController().signal,invocation?:ModelInvocationIdentity): Promise<T> {
     caller.throwIfAborted();
+    if(invocation&&(!invocation.principal||!uuid.test(invocation.sessionId)||!uuid.test(invocation.requestId)||![1,2].includes(invocation.ordinal)||this.modelTrial!=='stage'))throw agentStateUnavailable();
     const safetyDeadline = AbortSignal.timeout(30000);
     const signal = AbortSignal.any([caller, safetyDeadline]);
     const token = randomUUID();
@@ -75,7 +77,8 @@ export class PostgresAgentLimits implements AgentRequestLimits {
       signal.throwIfAborted();
       if(this.modelTrial){
         const stage = this.modelTrial === 'stage';
-        const admission = await this.call(stage ? methods.stageTrial : methods.localTrial, token);
+        const requestKey=invocation?this.keyFor('agent-model-turn-v2',[invocation.principal.toLowerCase(),invocation.sessionId.toLowerCase(),invocation.requestId.toLowerCase()]):undefined;
+        const admission = await this.call(stage?(invocation?methods.stageTrialV2:methods.stageTrial):methods.localTrial,...(invocation?[token,requestKey,invocation.ordinal]:[token]));
         if (admission !== 'ACCEPTED') {
           if (stage && admission === 'REPLAY') throw new HttpError(409,'Lượt thử model đã được tiếp nhận.','AGENT_STAGE_MODEL_TRIAL_REPLAY');
           if (stage && admission !== 'LIMIT') throw agentStateUnavailable();

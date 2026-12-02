@@ -25,6 +25,8 @@ export function knowledgeDraft(raw:any){
 /** No shared cache. Every retrieval sees current approval, expiry and source eligibility. */
 export class TravelKnowledgeService {
  async approved(locationId:string,transaction?:Transaction):Promise<KnowledgeItem[]>{return this.approvedQuery([locationId],transaction);}
+ /** Approved cross-destination read for bounded discovery; the same approval and source fences apply. */
+ async approvedDiscovery():Promise<KnowledgeItem[]>{return this.approvedQuery();}
  async approvedBatch(locationIds:string[],transaction?:Transaction){if(!Array.isArray(locationIds)||!locationIds.length||locationIds.length>3||locationIds.some(id=>resolveLocation(id)?.id!==id||id==='all'))throw bad();return this.approvedQuery(locationIds,transaction);}
  async costDestinations(){return[...new Set((await this.approvedQuery()).filter(k=>k.topic==='cost'&&Array.isArray((k.provenance.external as any)?.costs)).map(k=>k.locationId))].slice(0,3);}
  async approvedForMaintenance(actor:{roles:string[]}){if(!actor?.roles?.includes('SUPER_ADMIN'))throw new HttpError(403,'Chỉ quản trị viên được xem coverage.','FORBIDDEN');return this.approvedQuery();}

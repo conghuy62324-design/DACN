@@ -11,10 +11,11 @@ import {HttpError} from '../utils/httpError.js';
 import {withinDeadline} from './provider.js';
 import type {AuthUser} from '../types/auth.js';
 import type {StayRequest} from '../hotels/contracts.js';
+import {chooseRadius,type SpatialHit} from '../hotels/locationIntelligence.js';
 
 const ID={type:'string',pattern:'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'};
 const STAY={type:'object',additionalProperties:false,required:['checkIn','checkOut','rooms'],properties:{checkIn:{type:'string'},checkOut:{type:'string'},promotionId:ID,rooms:{type:'array',minItems:1,maxItems:10,items:{type:'object',additionalProperties:false,required:['adults','childAges'],properties:{adults:{type:'integer',minimum:1},childAges:{type:'array',items:{type:'integer',minimum:0,maximum:17}}}}}}};
-const SEARCH_OUTPUT={type:'object',additionalProperties:false,required:['contract','tool','criteria','items','total','asOf','validUntil','sourceVersion','scope','mutationAuthority','bookingAuthority'],properties:{contract:{const:'AGENT_NATIVE_HOTEL_READ_V1'},tool:{const:'native_hotel_search'},criteria:{type:'object'},items:{type:'array',maxItems:5,items:{type:'object'}},total:{type:'integer',minimum:0},asOf:{type:'string'},validUntil:{type:'string'},sourceVersion:{type:'string'},scope:{enum:['ISOLATED_SYNTHETIC_PREVIEW','PUBLIC']},mutationAuthority:{const:false},bookingAuthority:{const:false}}};
+const SEARCH_OUTPUT={type:'object',additionalProperties:false,required:['contract','tool','criteria','items','total','asOf','validUntil','sourceVersion','scope','mutationAuthority','bookingAuthority'],properties:{contract:{const:'AGENT_NATIVE_HOTEL_READ_V1'},tool:{const:'native_hotel_search'},criteria:{type:'object'},items:{type:'array',maxItems:5,items:{type:'object'}},total:{type:'integer',minimum:0},asOf:{type:'string'},validUntil:{type:'string'},sourceVersion:{type:'string'},scope:{enum:['ISOLATED_SYNTHETIC_PREVIEW','PUBLIC']},location:{type:'object'},mutationAuthority:{const:false},bookingAuthority:{const:false}}};
 const DETAIL_OUTPUT={type:'object',additionalProperties:false,required:['status','executed','placeId','rooms','sourceVersion','asOf','validUntil','mutationAuthority','bookingAuthority'],properties:{status:{const:'READ'},executed:{const:true},placeId:ID,name:{type:'string'},dataClass:{enum:['DEMO','AUTHORIZED_BUSINESS_SNAPSHOT']},address:{type:['object','null']},services:{type:'array'},propertyAmenities:{type:'array'},rooms:{type:'array'},stay:{type:'object',additionalProperties:false,required:['checkIn','checkOut','rooms'],properties:{checkIn:{type:'string'},checkOut:{type:'string'},rooms:{type:'array',items:{type:'object',additionalProperties:false,required:['adults','childAges'],properties:{adults:{type:'integer'},childAges:{type:'array',items:{type:'integer'}}}}}}},reviewEvidence:{type:['object','null']},roomReviewEvidence:{type:'object'},asOf:{type:'string'},validUntil:{type:'string'},sourceVersion:{type:'string'},mutationAuthority:{const:false},bookingAuthority:{const:false},caveats:{type:'array'}}};
 const QUOTE_OUTPUT={type:'object',additionalProperties:false,required:['contract','tool','placeId','roomTypeId','ratePlanId','offer','asOf','validUntil','sourceVersion','mutationAuthority','bookingAuthority'],properties:{contract:{const:'AGENT_NATIVE_HOTEL_QUOTE_V1'},tool:{const:'native_hotel_quote'},placeId:ID,roomTypeId:ID,ratePlanId:ID,offer:{type:'object'},dataClass:{type:'string'},sourceVersion:{type:'string'},asOf:{type:'string'},validUntil:{type:'string'},mutationAuthority:{const:false},bookingAuthority:{const:false}}};
 const searchProperties:any={};
@@ -28,25 +29,45 @@ export const NATIVE_HOTEL_TOOLS={
  native_hotel_detail:{input:{type:'object',additionalProperties:false,required:['placeId'],properties:{placeId:ID,stay:STAY}},output:DETAIL_OUTPUT,readOnly:true},
  native_hotel_quote:{input:{type:'object',additionalProperties:false,required:['placeId','roomTypeId','ratePlanId','stay'],properties:{placeId:ID,roomTypeId:ID,ratePlanId:ID,stay:STAY}},output:QUOTE_OUTPUT,readOnly:true}
 } as const;
-type HotelSearchScope={placeIds?:readonly string[];tripLimit?:number;includeReviews?:boolean};
+type HotelSearchScope={placeIds?:readonly string[];tripLimit?:number;includeReviews?:boolean;spatialHits?:readonly SpatialHit[];spatialLookup?:(radiusMeters:number,offset:number)=>Promise<{hits:SpatialHit[];hasMore:boolean}>;requestedRadiusMeters?:number};
 
 /** Same domain readers as /api/hotels. No cache, SQL interpreter or mutation port. */
 export class NativeHotelTools {
  readonly registry=NATIVE_HOTEL_TOOLS;
- constructor(private readonly allowSynthetic=false,private readonly clock=Date.now){}
+ constructor(private readonly allowSynthetic=false,private readonly clock=Date.now,private readonly searchReader:typeof searchHotels=searchHotels){}
  private authorize(user:AuthUser){if(!user?.id||!Array.isArray(user.roles)||!user.roles.includes('CUSTOMER'))throw new HttpError(403,'Cần tài khoản khách hàng.','AGENT_NATIVE_HOTEL_FORBIDDEN');}
  async search(user:AuthUser,criteria:HotelSearch,preferences:string[]=[],scope:HotelSearchScope={}){
-  const {placeIds,tripLimit,includeReviews=true}=scope;
+  const {placeIds,tripLimit,includeReviews=true,spatialLookup,requestedRadiusMeters}=scope;
+  let spatialHits=scope.spatialHits;
   if(preferences.some(p=>!validReviewPreference(p))||preferences.length>11)throw new HttpError(400,'Tiêu chí review chưa hợp lệ.','REVIEW_PREFERENCE_INVALID');
   this.authorize(user);assertStructuredOutput(NATIVE_HOTEL_TOOLS.native_hotel_search.input,criteria);validateHotelSearch(criteria);const q={...criteria,limit:Math.min(criteria.limit??5,5)};
   if(q.checkIn&&!q.rooms?.length)throw new HttpError(400,'Cần cơ cấu khách mỗi phòng để báo giá.','AGENT_NATIVE_STAY_REQUIRED');
   if(placeIds){if(!placeIds.length||placeIds.length>5)throw new HttpError(400,'Chọn tối đa năm khách sạn để đối chiếu.','AGENT_NATIVE_HOTEL_SCOPE');placeIds.forEach(id=>uuid(id));}
   const effective=q.checkIn&&tripLimit!==undefined?{...q,maxPrice:Math.min(tripLimit,q.maxPrice??Infinity),priceBasis:'STAY_TOTAL' as const}:q;
-  const d=await withinDeadline(()=>searchHotels(effective,this.allowSynthetic,placeIds),7000);this.fresh(d);
-  const items=await withinDeadline(()=>Promise.all(d.items.map(async p=>({placeId:p.identity.id,name:p.identity.name,address:p.address,propertyAmenities:p.identity.amenities,services:p.profile.services,isDemo:p.isDemo,selected:p.selected,availability:p.availability,priceBasis:p.priceBasis,asOf:p.asOf,validUntil:p.validUntil,sourceVersion:p.sourceVersion,provenance:p.provenance,caveats:p.caveats,...(includeReviews&&persistentReviewsEnabled()?{reviewEvidence:await ReviewInsightService.scoped(p.identity.id,p.selected?.room.id)}:{})}))),7000);
+  let radius=spatialHits||spatialLookup?chooseRadius([...(spatialHits??[])],requestedRadiusMeters):undefined;
+  const levels=(spatialHits||spatialLookup)&&requestedRadiusMeters===undefined?[500,1000,2000,3000]:[radius?.radiusMeters];
+  let d:Awaited<ReturnType<typeof searchHotels>>|undefined;
+  let candidateOffset=0;
+  for(const level of levels){
+   candidateOffset=0;
+   for(;;){
+    const page=spatialLookup?await withinDeadline(()=>spatialLookup(level!,candidateOffset),7000):undefined;
+    if(page)spatialHits=page.hits;
+    const ids=spatialHits?spatialHits.filter(h=>h.distanceMeters<=level!&&(!placeIds||placeIds.includes(h.placeId))).sort((a,b)=>a.distanceMeters-b.distanceMeters||a.placeId.localeCompare(b.placeId)).map(h=>h.placeId):placeIds;
+    d=await withinDeadline(()=>this.searchReader(effective,this.allowSynthetic,ids,spatialHits?ids:undefined),7000);this.fresh(d);
+    if(!page?.hasMore||d.items.length||placeIds?.length)break;
+    if(candidateOffset>=120)throw new HttpError(422,'Có quá nhiều khách sạn trong vùng; hãy thu hẹp bán kính.','LOCATION_SCOPE_LIMIT');
+    candidateOffset+=60;
+   }
+   if(!spatialHits||d!.items.length||level===levels.at(-1)){if(spatialHits)radius=chooseRadius([...spatialHits],level);break;}
+  }
+  if(!d)throw new HttpError(503,'Không đọc được danh sách khách sạn.','AGENT_NATIVE_UNBOUND');
+  const distanceById=new Map(spatialHits?.map(h=>[h.placeId,h])??[]);
+  const items=await withinDeadline(()=>Promise.all(d.items.map(async p=>({placeId:p.identity.id,name:p.identity.name,address:p.address,propertyAmenities:p.identity.amenities,services:p.profile.services,isDemo:p.isDemo,selected:p.selected,availability:p.availability,priceBasis:p.priceBasis,asOf:p.asOf,validUntil:p.validUntil,sourceVersion:p.sourceVersion,provenance:p.provenance,caveats:p.caveats,...(spatialHits?{distanceMeters:distanceById.get(p.identity.id)?.distanceMeters,coordinateStatus:distanceById.get(p.identity.id)?.coordinateStatus,relation:distanceById.get(p.identity.id)?.relation,boundaryDistanceMeters:distanceById.get(p.identity.id)?.boundaryDistanceMeters}:{}),...(includeReviews&&persistentReviewsEnabled()?{reviewEvidence:await ReviewInsightService.scoped(p.identity.id,p.selected?.room.id)}:{})}))),7000);
+  if(spatialHits)items.sort((a,b)=>(a.distanceMeters??Infinity)-(b.distanceMeters??Infinity)||a.placeId.localeCompare(b.placeId));
   if(preferences.length&&!criteria.sort)items.sort((a,b)=>reviewPreferenceScore(b.reviewEvidence,preferences)-reviewPreferenceScore(a.reviewEvidence,preferences));
   for(const p of items){this.fresh(p);const s=p.selected;if(!s)continue;const {room,rate,quote}=s;if(room.placeId!==p.placeId||quote&&(quote.roomTypeId!==room.id||quote.ratePlanId!==rate.id||quote.placeId!==p.placeId||quote.isDemo!==p.isDemo))throw new HttpError(409,'Room/rate không cùng phạm vi.','AGENT_NATIVE_HOTEL_SCOPE');if(quote&&Date.parse(quote.expiresAt)<=this.clock())throw new HttpError(409,'Báo giá đã hết hạn.','AGENT_NATIVE_QUOTE_EXPIRED');}
-  const result={contract:'AGENT_NATIVE_HOTEL_READ_V1' as const,tool:'native_hotel_search' as const,criteria:q,items,total:d.total,asOf:d.asOf,validUntil:d.validUntil,sourceVersion:d.sourceVersion,scope:d.scope,mutationAuthority:false,bookingAuthority:false};assertStructuredOutput(SEARCH_OUTPUT,result);return result;
+  const result={contract:'AGENT_NATIVE_HOTEL_READ_V1' as const,tool:'native_hotel_search' as const,criteria:q,items,total:d.total,asOf:d.asOf,validUntil:d.validUntil,sourceVersion:d.sourceVersion,scope:d.scope,...(radius?{location:{radiusMeters:radius.radiusMeters,explicit:requestedRadiusMeters!==undefined,distanceBasis:radius.distanceBasis,candidateOffset}}:{}),mutationAuthority:false,bookingAuthority:false};assertStructuredOutput(SEARCH_OUTPUT,result);return result;
  }
  async detail(user:AuthUser,input:{placeId:string;stay?:StayRequest},quote=false,compareRooms=false){
   this.authorize(user);assertStructuredOutput(NATIVE_HOTEL_TOOLS.native_hotel_detail.input,input);objectOnly(input,['placeId','stay']);uuid(input.placeId);if(quote&&!input.stay)throw new HttpError(400,'Cần ngày và khách từng phòng.','AGENT_NATIVE_STAY_REQUIRED');
@@ -108,6 +129,6 @@ export function renderNativeHotel(d:NativeHotelSearchResult,now=Date.now(),price
   const stay=q&&quoteCurrent?` (${d.criteria.checkIn} đến ${d.criteria.checkOut}; ${guests||'cơ cấu khách chưa xác minh'})`:'';
   const price=quoteCurrent&&q?`Tổng kỳ lưu trú ${q.totalVnd.toLocaleString('vi-VN')} VND / ${q.nights} đêm / ${q.roomCount} phòng${stay}. Đây là tổng tiền kỳ lưu trú, không phải giá mỗi đêm. Thuế ${q.taxVnd.toLocaleString('vi-VN')}, phí ${q.feesVnd.toLocaleString('vi-VN')} VND; giảm ${q.discountVnd.toLocaleString('vi-VN')} VND. Tồn phòng snapshot tối thiểu ${q.minimumAvailableRooms} phòng; chỉ hợp lệ đến ${q.expiresAt}.`:q?'Báo giá kỳ lưu trú vừa hết hiệu lực; cần tra lại.':s?.referenceVnd!==null&&s?.referenceVnd!==undefined?`Giá tham khảo ${s.referenceVnd.toLocaleString('vi-VN')} VND/phòng/đêm, chưa có ngày, chưa xác nhận còn phòng.`:'Giá và tồn phòng chưa xác minh.';
   if(priceOnly)return p.name+(s?' · '+s.room.name:'')+(p.isDemo?' · SYNTHETIC':'')+'\n'+price+' Nguồn HotelReadService, đọc lúc '+p.asOf+'.';
-  return `${i+1}. ${p.name}${p.isDemo?' — SYNTHETIC, không phải cơ sở/giá kinh doanh thật':''}\n${p.address?.fullAddress||'Địa chỉ chưa xác minh'}.\n${s?'Hạng phòng: '+s.room.name+'; hướng '+s.room.view+'; sức chứa '+(s.room.maxOccupancy??'chưa rõ')+' khách; tiện nghi phòng: '+(s.room.amenities.join(', ')||'chưa có dữ liệu')+'.'+(p.propertyAmenities?.length?' Tiện nghi khách sạn: '+p.propertyAmenities.join(', ')+'.':''):'Thông tin hạng phòng chưa có.'}\n${price}\n${quoteCurrent&&s?.promotion?'Ưu đãi: '+s.promotion.name+'. ':''}Nguồn: HotelReadService/pricing TravelGo, đọc lúc ${p.asOf}. Không giữ phòng hoặc tạo Booking; phải kiểm tra lại khi đặt.`;
+  return `${i+1}. ${p.name}${p.isDemo?' — SYNTHETIC, không phải cơ sở/giá kinh doanh thật':''}\n${p.address?.fullAddress||'Địa chỉ chưa xác minh'}.\n${p.distanceMeters!==undefined?(p.relation==='INSIDE'?'Nằm trong khu vực đã xác minh; cách ranh giới '+((p.boundaryDistanceMeters??0)/1000).toFixed(2)+' km theo tọa độ.\n':'Đường chim bay theo tọa độ '+(p.distanceMeters/1000).toFixed(2)+' km từ mốc đã xác minh'+(p.relation==='NEAR'?' (đo đến khu vực/ranh giới)':'')+'; không phải quãng đường đi thực tế.\n')+(p.coordinateStatus==='PARTNER_PROVIDED'?'Tọa độ khách sạn do đối tác cung cấp, chưa được xác minh.\n':''):''}${s?'Hạng phòng: '+s.room.name+'; hướng '+s.room.view+'; sức chứa '+(s.room.maxOccupancy??'chưa rõ')+' khách; tiện nghi phòng: '+(s.room.amenities.join(', ')||'chưa có dữ liệu')+'.'+(p.propertyAmenities?.length?' Tiện nghi khách sạn: '+p.propertyAmenities.join(', ')+'.':''):'Thông tin hạng phòng chưa có.'}\n${price}\n${quoteCurrent&&s?.promotion?'Ưu đãi: '+s.promotion.name+'. ':''}Nguồn: HotelReadService/pricing TravelGo, đọc lúc ${p.asOf}. Không giữ phòng hoặc tạo Booking; phải kiểm tra lại khi đặt.`;
  }).join('\n\n')+(priceOnly?'':'\n'+d.items.map(p=>p.name+': '+(renderScopedReview(p.reviewEvidence,p.selected?.room.name)||'Chưa có dữ liệu đánh giá được phép dùng.')).join('\n'));
 }

@@ -5,10 +5,11 @@ export type AgentRequestIdentity = {
   sessionId?: string;
   requestId: string;
 };
+export type ModelInvocationIdentity={principal:string;sessionId:string;requestId:string;ordinal:1|2};
 
 export interface AgentRequestLimits {
   consume(principal: string, request?: AgentRequestIdentity): void | Promise<void>;
-  providerCall<T>(work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T>;
+  providerCall<T>(work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal, invocation?:ModelInvocationIdentity): Promise<T>;
 }
 
 /** Per-process MVP controls. Bounded memory; no raw messages or credentials stored. */

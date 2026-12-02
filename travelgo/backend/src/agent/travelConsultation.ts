@@ -15,6 +15,7 @@ import {HttpError} from '../utils/httpError.js';
 import type {AuthUser} from '../types/auth.js';
 import {nativeEvidence,nativeHighlights,nativeSelectionRequest,persistedReviewStamp} from './nativeConsultationGrounding.js';
 import {ReviewProcessingService,type ScopedReviewEvidence} from '../services/reviewProcessingService.js';
+import {resolveInternalAnchor,spatialHotelPage,type SpatialHit,type LocationAnchor} from '../hotels/locationIntelligence.js';
 
 type Detail=Extract<NativeHotelDetailResult,{status:'READ'}>;
 type HotelHit=NativeHotelSearchResult['items'][number];
@@ -168,6 +169,24 @@ export async function runTravelConsultation(
 ){
     const state=decision.state,goals=decision.goals??state.goals??[];
     const locationId=state.query.locationId!;
+    let locationAnchor:LocationAnchor|undefined,spatialHits:SpatialHit[]|undefined,spatialHasMore=false;
+    if(state.locationMention){
+        const resolution=await withinDeadline(()=>resolveInternalAnchor(state.locationMention!,locationId),5000);
+        active.throwIfAborted();
+        if(resolution.status==='RESOLVED'){
+            locationAnchor=resolution.anchor;
+            if(locationAnchor.precision==='GEOMETRY'&&state.locationMention.kind==='STREET'){
+                delete state.query.streetName;delete state.criteria.streetName;
+                if(decision.search)delete decision.search.streetName;
+            }
+        }else if(resolution.status!=='STREET_GEOMETRY_UNAVAILABLE'||state.radiusMeters!==undefined||state.strictProximity||!state.query.streetName){
+            const reason=resolution.status==='AMBIGUOUS'?'Có nhiều địa điểm cùng tên. Bạn cho mình tên khu vực hoặc địa chỉ cụ thể hơn nhé.':
+                resolution.status==='UNVERIFIED'?'TravelGo có tên địa điểm này nhưng chưa có tọa độ được xác minh để đo khoảng cách.':
+                resolution.status==='STREET_GEOMETRY_UNAVAILABLE'?'TravelGo chưa có hình học của cả con đường để kiểm bán kính. Mình chỉ có thể tìm đúng tên đường, chưa khẳng định khoảng cách.':
+                'TravelGo chưa xác minh được mốc này trong dữ liệu nội bộ. Dịch vụ định vị ngoài chưa được bật cho Agent Core.';
+            return{status:'needs_input',text:reason,extra:{travelConsultation:{contract:'TRAVEL_CONSULTATION_V1',locationId,locationResolution:resolution.status,candidates:resolution.candidates??[],mutationAuthority:false,bookingAuthority:false}}};
+        }
+    }
     const plannerRequested=goals.includes('planner');
     const dining=(goals.includes('restaurant')||plannerRequested)&&!state.avoidSeafood,places=goals.includes('places')||plannerRequested;
     const interestsRelevant=(dining||places)&&state.interests===undefined;
@@ -198,7 +217,8 @@ export async function runTravelConsultation(
     const catalogOptions={eligibleCatalog:scoped},filters={locationId,preferences:interests};
     let [search,hotelDetail,restaurants,attractions]=await Promise.all([
         decision.search?hotels.search(user,decision.search,preferences,
-            {placeIds:decision.scopeIds,tripLimit:state.criteria.tripTotalMaxVnd,includeReviews:!decision.hotelPriceOnly}):Promise.resolve(undefined),
+            {placeIds:decision.scopeIds,tripLimit:state.criteria.tripTotalMaxVnd,includeReviews:!decision.hotelPriceOnly,
+                ...(locationAnchor?{spatialLookup:async(radius:number,offset:number)=>{const page=await spatialHotelPage(locationAnchor!,radius,offset);let hits=page.hits;if(state.closerThanMeters!==undefined)hits=hits.filter(hit=>hit.distanceMeters<state.closerThanMeters!);spatialHits=hits;spatialHasMore=page.hasMore;return{hits,hasMore:page.hasMore};}}:{}),requestedRadiusMeters:state.radiusMeters}):Promise.resolve(undefined),
         decision.detail?hotels.detail(user,decision.detail,false,!!decision.compareRooms):Promise.resolve(undefined),
         dining&&!catalogQuestion?catalog.search('restaurant',{...filters,...(cuisine?{restaurantCuisine:cuisine}:{})},catalogOptions):Promise.resolve(undefined),
         places&&!catalogQuestion?catalog.search('places',filters,catalogOptions):Promise.resolve(undefined),
@@ -206,7 +226,7 @@ export async function runTravelConsultation(
     active.throwIfAborted();
     if(search){
         tools.push('native_hotel_search');
-        if(!state.focus)state.listed=search.items.map(p=>({id:p.placeId,name:p.name,roomTypeId:p.selected?.room.id}));
+        if(!state.focus)state.listed=search.items.map(p=>({id:p.placeId,name:p.name,roomTypeId:p.selected?.room.id,distanceMeters:p.distanceMeters}));
         else if(search.items[0]?.selected)state.focus.roomTypeId=search.items[0].selected.room.id;
     }
     if(hotelDetail)tools.push('native_hotel_detail');
@@ -296,15 +316,29 @@ export async function runTravelConsultation(
         throw new HttpError(409,'Sở thích hoặc quyền ghi nhớ vừa thay đổi. Bạn gửi lại yêu cầu nhé.','AGENT_MEMORY_CHANGED');
     active.throwIfAborted();
     const view=snapshot(),{now,detail,budget}=view;
+    if(locationAnchor&&state.locationMention){
+        const currentAnchor=await withinDeadline(()=>resolveInternalAnchor(state.locationMention!,locationId),5000);
+        if(currentAnchor.status!=='RESOLVED'||JSON.stringify(currentAnchor.anchor)!==JSON.stringify(locationAnchor))
+            throw new HttpError(409,'Vị trí mốc vừa thay đổi. Bạn gửi lại yêu cầu để tra dữ liệu mới nhé.','LOCATION_SOURCE_CHANGED');
+        if(spatialHits){const currentPage=await withinDeadline(()=>spatialHotelPage(currentAnchor.anchor,search?.location?.radiusMeters??state.radiusMeters??3000,search?.location?.candidateOffset??0),7000);let currentHits=currentPage.hits;
+            if(state.closerThanMeters!==undefined)currentHits=currentHits.filter(hit=>hit.distanceMeters<state.closerThanMeters!);
+            if(currentPage.hasMore!==spatialHasMore||JSON.stringify(currentHits)!==JSON.stringify(spatialHits))
+                throw new HttpError(409,'Vị trí khách sạn vừa thay đổi. Bạn gửi lại yêu cầu để tra dữ liệu mới nhé.','LOCATION_SOURCE_CHANGED');}
+    }
     const highlights=before&&selection?.length?nativeHighlights(selection,before,evidence(view)):undefined;
     if(selection?.length&&!highlights)reasoner?.sourceChanged();
     const visibleSearch=search?{...search,items:search.items.map(p=>p.selected?.quote&&!currentHotelQuote(search,p,now)?
         {...p,selected:{...p.selected,quote:null,promotion:null},availability:'UNKNOWN'}:p)}:undefined;
     const planDays=plan?formatDays(plan):undefined;
+    const missingForHotel=[
+        state.criteria.tripTotalMaxVnd===undefined&&state.criteria.stayTotalMaxVnd===undefined&&state.criteria.perRoomNightMaxVnd===undefined?'ngân sách (cả chuyến, cả kỳ lưu trú hay mỗi phòng/đêm)':undefined,
+        state.criteria.partySize===undefined?'số người':undefined,
+        state.criteria.nights===undefined&&state.criteria.durationDays===undefined?'số ngày hoặc số đêm':undefined,
+    ].filter(Boolean);
     const text=[
         decision.hotelQuestion,
         highlights,
-        search?[renderNativeHotel(search,now,decision.hotelPriceOnly),decision.hotelPriceOnly?'':hotelTradeoffs(search,preferences,now)].filter(Boolean).join('\n'):undefined,
+        search?[locationAnchor?'Mốc '+locationAnchor.name+' · bán kính '+((search.location?.radiusMeters??3000)/1000).toFixed(2)+' km'+(state.radiusMeters!==undefined?' theo giới hạn bạn đặt':' tự chọn trong các mức 0,5/1/2/3 km')+'; khoảng cách đường chim bay, không phải đường đi.':'',renderNativeHotel(search,now,decision.hotelPriceOnly),decision.hotelPriceOnly?'':hotelTradeoffs(search,preferences,now)].filter(Boolean).join('\n'):undefined,
         detail?renderDetail(detail,decision,preferences,now):undefined,
         restaurants?cardsText('Chỗ ăn · '+resolveLocation(locationId)?.catalogName,restaurantCards,'Chưa tìm thấy nhà hàng công khai khớp điều kiện ở khu vực này.'):undefined,
         state.avoidSeafood&&(goals.includes('restaurant')||plannerRequested)?'Danh mục chưa có thành phần món ăn đủ để lọc quán theo yêu cầu tránh hải sản. Bạn có thể xác nhận thực đơn và thành phần trực tiếp với quán.':undefined,
@@ -312,6 +346,7 @@ export async function runTravelConsultation(
         state.proximity?'Khoảng cách tới biển, chỗ ăn hoặc nơi ở chưa được xác minh. Các tên trong danh sách chỉ khớp khu vực đã nêu.':undefined,
         planDays?'Lịch dự kiến, chưa lưu chuyến\n'+planDays.map(day=>'Ngày '+day.dayNumber+' ('+day.date+') · '+(day.activities.join(' → ')||'Chưa có điểm trong catalog khớp khung giờ.')).join('\n')+
             '\nGiờ xếp lịch là dự kiến. Planner chưa tính chi phí đi lại hoặc xác nhận dịch vụ còn chỗ.':undefined,
+        decision.search&&!state.query.checkIn?(missingForHotel.length?'Bạn cho mình thêm '+missingForHotel.join(', ')+'. ':'')+'Giá và tồn chính xác cần ngày nhận/trả phòng cùng cơ cấu khách từng phòng.':undefined,
         catalogQuestion,planQuestion,...notes,budget?renderBudget(budget):undefined,
     ].filter(Boolean).join('\n\n');
     const completed=!!(search?.items.length||detail?.rooms.length||restaurantCards.length||attractionCards.length||plan||goals.includes('budget')&&budget?.subtotalVnd!==undefined);
@@ -319,6 +354,7 @@ export async function runTravelConsultation(
     return {status,text: text||'Chưa có dữ liệu phù hợp để tư vấn cho yêu cầu này.',
         extra:{tool:tools[0],...(visibleSearch||detail?{nativeHotel:visibleSearch??detail}:{}),
             travelConsultation:{contract:'TRAVEL_CONSULTATION_V1',tools,locationId,goals,restaurants:restaurantCards,attractions:attractionCards,
+                ...(locationAnchor?{locationAnchor:{id:locationAnchor.id,name:locationAnchor.name,source:locationAnchor.source,verification:locationAnchor.verification,precision:locationAnchor.precision,...(locationAnchor.precision==='GEOMETRY'?{geometryType:locationAnchor.geometryType,sourceVersion:locationAnchor.sourceVersion,attribution:locationAnchor.attribution}:{})},radiusMeters:search?.location?.radiusMeters,distanceBasis:'POSTGIS_AERIAL_METERS'}:{}),
                 ...(budget?{budget}:{}),...(planDays?{itinerary:{days:planDays,transportation:plan!.transportation,pacing:plan!.pacing,source:'EXISTING_TRAVELGO_PLANNER'}}:{}),
                 ...(planQuestion?{plannerQuestion:planQuestion}:{}),mutationAuthority:false,bookingAuthority:false,
                 personalMemoryUsed:qualityRelevant&&preferences.length>0||interestsRelevant&&interests.length>0}}};

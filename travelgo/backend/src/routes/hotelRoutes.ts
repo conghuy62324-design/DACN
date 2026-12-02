@@ -51,6 +51,7 @@ export function managementHotels(admin = false) {
         hotelError('HOTEL_SCOPE_NOT_FOUND', 'Ảnh không cùng khách sạn.', 404); res.set('Cache-Control', 'no-store'); await new Promise<void>((resolve, reject) => res.sendFile(mediaPath(rows[0].storage_key), (e: any) => e ? reject(e) : resolve())); }));
     const write = (op: (req: any, t: any) => Promise<any>) => wrap(async (req: any) => { const s = await m.mutation(req.user.id, uuid(req.params.id), req.headers['if-match'], t => op(req, t), admin); return { ...s, revision: s!.authority.contentVersion + s!.authority.commercialVersion }; });
     if (admin) {
+        r.post('/:id/verify-coordinate', write((req,t)=>m.verifyCoordinate(req.user.id,req.params.id,req.body,t)));
         r.post('/:id/moderate', write((req, t) => m.moderate(req.user.id, req.params.id, req.body, t)));
         r.post('/:id/media/:mediaId/review', write(async (req, t) => { objectOnly(req.body, ['decision', 'reason']); text(req.body.reason, 1000); if (!['APPROVED', 'REJECTED'].includes(req.body.decision))
             hotelError('HOTEL_MEDIA_REVIEW', 'Quyết định không hợp lệ.'); const rows = await query('UPDATE hotel_media SET status=$3 WHERE id=$1 AND place_id=$2 RETURNING id', [uuid(req.params.mediaId), req.params.id, req.body.decision], t); if (!rows.length)
