@@ -1,6 +1,7 @@
 import {readWebRetrieval,readCostAdvice} from '../utils/webSourceCards';
 import { api } from './api';
 import { parseAgentResponse } from '../utils/agentContract';
+import { parseBoundedToolCards } from '../utils/boundedToolCards';
 export const CORE_CONSENT = 'TRAVELGO_CORE_SLOTS_V1';
 export const CORE_INTENT_V2 = 'CORE_INTENT_V2';
 export const NATURAL_CHAT_V3 = 'NATURAL_CHAT_V3';
@@ -43,35 +44,38 @@ export function readCoreResponse(r: any, request: any, previous?: CoreMetadata) 
         throw Error('Gợi ý tác vụ chưa hợp lệ; chưa gửi yêu cầu công cụ.');
     if(d.webRetrieval)readWebRetrieval(d.webRetrieval);
     if(d.costIntelligence)readCostAdvice(d.costIntelligence);
-    const v = d.result;
+    let result = d.result;
     if(d.knowledge){const k=d.knowledge;if(k.mutationAuthority!==false||!Array.isArray(k.sources)||k.sources.length>3||k.sources.some((s:any)=>{
         if(!s||typeof s.title!=='string'||!s.title.trim()||s.title.length>160||!Number.isFinite(Date.parse(s.reviewedAt))||!Number.isSafeInteger(s.version)||s.version<1||typeof s.href!=='string')return true;
         if(/^\/places\/[0-9a-f-]{36}$/i.test(s.href))return false;
         try{const u=new URL(s.href);return u.protocol!=='https:'||!!u.username||!!u.password||!!u.search||!!u.hash;}catch{return true;}
     }))throw Error('Knowledge sources invalid');}
-    if (v) {
-        switch (v.type) {
+    if (result) {
+        switch (result.type) {
+            case 'bounded_tool_cards':
+                result = parseBoundedToolCards(result);
+                break;
             case 'knowledge_options':
-                if(!Array.isArray(v.items)||v.items.length>3||v.items.some((p:any)=>!p||!uuid(p.id)||typeof p.name!=='string'||!p.name.trim()||p.name.length>160||!['attraction','tour'].includes(p.category)||p.href!=='/places/'+p.id||typeof p.isDemo!=='boolean'||!Array.isArray(p.amenities)||p.amenities.length>4||p.amenities.some((a:any)=>typeof a!=='string'||a.length>80)||!Number.isFinite(Date.parse(p.retrievedAt))))throw Error('Knowledge catalog invalid');
+                if(!Array.isArray(result.items)||result.items.length>3||result.items.some((p:any)=>!p||!uuid(p.id)||typeof p.name!=='string'||!p.name.trim()||p.name.length>160||!['attraction','tour'].includes(p.category)||p.href!=='/places/'+p.id||typeof p.isDemo!=='boolean'||!Array.isArray(p.amenities)||p.amenities.length>4||p.amenities.some((a:any)=>typeof a!=='string'||a.length>80)||!Number.isFinite(Date.parse(p.retrievedAt))))throw Error('Knowledge catalog invalid');
                 if(d.confirmation)throw Error('Knowledge cannot authorize mutation');
                 break;
             case 'registered_options':
             case 'comparison':
-                if (!Array.isArray(v.items) || v.items.length > 5 || !v.items.every(listing))
+                if (!Array.isArray(result.items) || result.items.length > 5 || !result.items.every(listing))
                     throw Error('Catalog response invalid');
                 break;
             case 'listing_details':
             case 'booking_preview':
-                if (!listing(v.listing))
+                if (!listing(result.listing))
                     throw Error('Listing response invalid');
-                if (v.pricing && !['unitPrice', 'quantity', 'discountAmount', 'totalAmount'].every(k => typeof v.pricing[k] === 'number' && Number.isFinite(v.pricing[k]) && v.pricing[k] >= 0))
+                if (result.pricing && !['unitPrice', 'quantity', 'discountAmount', 'totalAmount'].every(k => typeof result.pricing[k] === 'number' && Number.isFinite(result.pricing[k]) && result.pricing[k] >= 0))
                     throw Error('Booking price invalid');
                 break;
             case 'itinerary':
-                parseAgentResponse({ success: true, data: { status: 'completed', reply: d.reply, history: [], historyTruncated: false, context: { mode: 'STATELESS', personalizationEnabled: false, behavioralDataUsed: false, persisted: false }, result: v } });
+                parseAgentResponse({ success: true, data: { status: 'completed', reply: d.reply, history: [], historyTruncated: false, context: { mode: 'STATELESS', personalizationEnabled: false, behavioralDataUsed: false, persisted: false }, result } });
                 break;
             case 'trip':
-                if (typeof v.trip?.id !== 'string' || typeof v.trip?.title !== 'string')
+                if (typeof result.trip?.id !== 'string' || typeof result.trip?.title !== 'string')
                     throw Error('Trip response invalid');
                 break;
             default: throw Error('Unknown Core result');
@@ -82,7 +86,7 @@ export function readCoreResponse(r: any, request: any, previous?: CoreMetadata) 
         if (typeof c.id !== 'string' || typeof c.payloadHash !== 'string' || !/^[a-f0-9]{64}$/.test(c.payloadHash) || !['CREATE', 'UPDATE'].includes(c.operation) || !Array.isArray(c.plan?.days) || !Number.isFinite(c.plan.totalEstimatedCostVND) || !Number.isFinite(Date.parse(c.expiresAt)))
             throw Error('Bản xem trước không hợp lệ.');
     }
-    return { ...d, conversation };
+    return { ...d, ...(result !== undefined ? { result } : {}), conversation };
 }
 export function agentCoreClient(token: string, intentVersion: typeof CORE_INTENT_V2 | typeof NATURAL_CHAT_V3 = CORE_INTENT_V2) { const config = (signal?: AbortSignal) => ({ signal, timeout: 25000, headers: { Authorization: `Bearer ${token}` } }); return { privacy: async (signal: AbortSignal) => { const r: any = await api.get('/agent/core/privacy', config(signal)); if (r?.success !== true || r.data?.version !== CORE_CONSENT || r.data?.mode !== 'CORE_VERIFIED' || r.data.ttlSeconds !== 900 || typeof r.data.text !== 'string')
         throw Error('Chưa lấy được thông báo Core.'); return r.data; }, chat: (body: any, signal: AbortSignal) => api.post('/agent/core/chat', { ...body, intentVersion }, config(signal)), confirm: (body: any, signal: AbortSignal) => api.post('/agent/core/confirm', body, config(signal)), cancelPreview: (body:any,signal:AbortSignal) => api.post('/agent/core/preview/cancel',body,config(signal)), revoke: () => api.delete('/agent/core/sessions', { ...config(), timeout: 5000 }) }; }

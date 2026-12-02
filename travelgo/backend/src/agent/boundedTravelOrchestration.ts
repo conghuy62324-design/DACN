@@ -15,7 +15,8 @@ export const TRAVEL_PLAN_SCHEMA={type:'object',additionalProperties:false,requir
 export type TravelPlan={kind:'travel_plan';mode:'direct'|'tools'|'clarify';tools:ReadTool[];locationText:string|null;anchorText:string|null;anchorKind:'STREET'|'ADDRESS'|'PLACE'|null;knowledgeTopic:string|null;knowledgeQuery?:string|null;question:string|null;directAdvice:string|null};
 export type ReadEvidence={facts:Record<string,string>;cards?:unknown[];stamp?:string;validateFresh?:()=>Promise<void>};
 export type ReadAdapter=(plan:TravelPlan,prior:Readonly<Record<string,ReadEvidence>>,signal:AbortSignal)=>Promise<ReadEvidence>;
-export type OrchestrationResult={status:'completed'|'needs_input';text:string;modelCalls:number;toolCalls:number;synthesis:'MODEL'|'SERVER_FALLBACK'|'DIRECT';cards:unknown[];evidenceRefs:string[]};
+export type BoundedToolCard={tool:ReadTool;card:unknown};
+export type OrchestrationResult={status:'completed'|'needs_input';text:string;modelCalls:number;toolCalls:number;synthesis:'MODEL'|'SERVER_FALLBACK'|'DIRECT';cards:BoundedToolCard[];evidenceRefs:string[]};
 export const llmFirstOrchestrationEnabled=(env:NodeJS.ProcessEnv=process.env)=>env.LLM_FIRST_ORCHESTRATION_ENABLED==='true'&&env.TRAVELGO_DEPLOYMENT_MODE==='gpu-stage-2144';
 
 const problem=(code:string,message:string,status=422)=>new HttpError(status,message,code);
@@ -52,7 +53,7 @@ export async function runBoundedTravelOrchestration(input:{
  check();const plan=validateTravelPlan(raw,input.message,input.allowed);
  if(plan.mode==='clarify')return{status:'needs_input',text:plan.question!,modelCalls:1,toolCalls:0,synthesis:'DIRECT',cards:[],evidenceRefs:[]};
  if(plan.mode==='direct')return{status:'completed',text:'Gợi ý chung từ AI, chưa xác minh dữ liệu địa phương: '+plan.directAdvice,modelCalls:1,toolCalls:0,synthesis:'DIRECT',cards:[],evidenceRefs:[]};
- const results:Record<string,ReadEvidence>={},facts:Record<string,string>={},cards:unknown[]=[];
+ const results:Record<string,ReadEvidence>={},facts:Record<string,string>={},cards:BoundedToolCard[]=[];
  let calls=0;
  for(const name of ordered(plan.tools)){
   check();const adapter=input.adapters[name];if(!adapter)throw problem('AGENT_TOOL_FORBIDDEN','Công cụ chưa được cấp quyền thực thi.',403);
@@ -62,7 +63,7 @@ export async function runBoundedTravelOrchestration(input:{
   check();calls++;
   if(!result||typeof result!=='object'||!result.facts||Object.keys(result.facts).length>8||Buffer.byteLength(JSON.stringify(result.facts))>6500||Buffer.byteLength(JSON.stringify(result.cards??[]))>16000)throw problem('AGENT_TOOL_OUTPUT_INVALID','Dữ liệu công cụ vượt giới hạn.',502);
   for(const[id,value]of Object.entries(result.facts)){if(!/^[a-z][a-z0-9.]{1,40}$/i.test(id)||Object.hasOwn(facts,id)||typeof value!=='string'||value.length>900||!safeToolFact(value))throw problem('AGENT_TOOL_OUTPUT_INVALID','Dữ liệu công cụ chưa hợp lệ.',502);facts[id]=value;}
-  if(result.cards)cards.push(...result.cards.slice(0,5));results[name]=result;
+  if(result.cards)cards.push(...result.cards.slice(0,5).map(card=>({tool:name,card})));results[name]=result;
  }
  if(!Object.keys(facts).length)return{status:'needs_input',text:'TravelGo chưa có dữ liệu đã xác minh cho yêu cầu này. Bạn có thể nói rõ khu vực hoặc điều kiện ưu tiên?',modelCalls:1,toolCalls:calls,synthesis:'SERVER_FALLBACK',cards:[],evidenceRefs:[]};
  for(const result of Object.values(results)){check();await result.validateFresh?.();check();}
