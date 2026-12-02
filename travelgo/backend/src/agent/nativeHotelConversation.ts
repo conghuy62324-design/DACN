@@ -6,11 +6,14 @@ import type {StayRequest} from '../hotels/contracts.js';
 import type {HotelSearch} from '../hotels/commercialSearch.js';
 import {readHotelReviewPreferences} from './scopedReviewAdvice.js';
 import type {TravelPreference} from '../utils/travelPreferences.js';
+import {locationMention,explicitRadius,asksCloser,type LocationMention} from '../hotels/locationIntelligence.js';
+import type {GeoLocation} from '../geography/vietnam.js';
 
-type Option={id:string;name:string;roomTypeId?:string};
+type Option={id:string;name:string;roomTypeId?:string;distanceMeters?:number};
 type Goal='hotel'|'restaurant'|'places'|'planner'|'budget';
 export type NativeHotelState={
     criteria:HotelRequestConstraints;query:HotelSearch;focus?:Option;listed?:Option[];
+    locationMention?:LocationMention;radiusMeters?:number;closerThanMeters?:number;
     goals?:Goal[];pendingServiceChoice?:boolean;reviewPreferences?:string[];
     departure?:string;transportation?:'car'|'motorbike'|'unsupported';pace?:'relaxed'|'balanced'|'packed';
     amounts?:Partial<Record<ConsultationMoneyRole,number>>;pendingMoney?:boolean;
@@ -75,9 +78,13 @@ function parsedStreet(message:string){
 }
 
 /** Owned turn state contains criteria and identities only. Every commercial fact is fetched again. */
-export function readNativeHotelTurn(message:string,previous?:NativeHotelState,legacyLocation?:string):NativeHotelTurn{
+export function readNativeHotelTurn(message:string,previous?:NativeHotelState,legacyLocation?:string,dynamicLocations:readonly GeoLocation[]=[]):NativeHotelTurn{
     const s=hotelLanguage(message),state:NativeHotelState=structuredClone(previous??{criteria:{},query:{}});
-    const locations=travelLocations(s).filter(hit=>
+    const rawMention=locationMention(message,previous?.focus?.id);
+    const referential=rawMention&&/^(?:dia chi|cho|noi|khu|diem|do|nay)(?: (?:nay|do))?$/.test(hotelLanguage(rawMention.text));
+    const mention=referential?undefined:rawMention;
+    const radius=explicitRadius(message);
+    const locations=travelLocations(s,undefined,dynamicLocations).filter(hit=>
         !(s.slice(hit.start,hit.end)==='gia lai'&&/\b(?:bao|hoi|xem|tra|cap nhat)\s*$/.test(s.slice(0,hit.start)))),
         street=parsedStreet(message);
     const destinations=locations.filter(l=>l.role!=='departureCity');
@@ -90,13 +97,14 @@ export function readNativeHotelTurn(message:string,previous?:NativeHotelState,le
     if(RESTAURANT.test(s)&&!/\b(?:gan khu an uong|chi phi an uong|ngan sach an uong)\b/.test(s))explicit.push('restaurant');
     if(PLACES.test(s)&&!/\b(?:chi phi tham quan|ve tham quan)\b/.test(s))explicit.push('places');
     if(PLANNER.test(s))explicit.push('planner');
+    if(!explicit.length&&street&&/\b(?:muon di|muon o|tim cho o|tim noi o)\b/.test(s))explicit.push('hotel');
     const tripScope=/\b(?:ca chuyen|toan chuyen|ngan sach chuyen|toan bo chuyen)\b/.test(s);
     if(!explicit.length&&!previous&&tripScope&&/\b(?:ngan sach|chi phi|du tru|du phong)\b/.test(s))explicit.push('budget');
     const comparison=/\b(?:so sanh|doi chieu|re hon|sach hon|yen tinh hon)\b/.test(s);
     const roomComparison=/\b(?:hang phong|loai phong|cac phong|phong khac|phong re hon)\b/.test(s);
     const reference=/\b(?:thu (?:nhat|hai|ba|tu|nam|[1-5])|lua chon|phong do|khach san do|cho do|phuong an truoc|lua chon truoc)\b/.test(s);
     const onlyReference=reference&&/^(?:chon|giu|lay|xem|cai |lua chon|phuong an|phong do|khach san do)/.test(s);
-    const contextUpdate=!!previous&&(standaloneLocation||street||explicit.length||reference||comparison||
+    const contextUpdate=!!previous&&(standaloneLocation||street||rawMention||radius!==undefined||asksCloser(message)||explicit.length||reference||comparison||
         previous.pendingServiceChoice&&/\b(?:tim|kiem|goi y|cho minh)\b/.test(s)||
         /\b(?:ngan sach|doi ngay|doi sang|chuyen sang|hoi lai gia|gia|con phong|ngay|dem|nguoi|khach|view|huong|uu tien|du phong|xe may|o to|may bay|tau hoa|xe buyt|xe khach|mac dinh|so thich|tien nghi|bao gia|danh gia|nhuoc diem)\b/.test(s)||
         HOTEL_AMENITIES.some(([pattern])=>pattern.test(s)));
@@ -112,7 +120,17 @@ export function readNativeHotelTurn(message:string,previous?:NativeHotelState,le
     const sameProvince=distinct[0]&&resolveLocation(state.query.locationId)?.provinceCode===distinct[0]&&resolveLocation(state.query.locationId)?.kind==='destination';
     if(destination!==state.query.locationId&&!sameProvince){
         delete state.criteria.streetName; delete state.query.streetName; delete state.streetGoals; delete state.focus;
+        delete state.locationMention;delete state.radiusMeters;delete state.closerThanMeters;
         delete state.query.nameOrAddress; state.listed=[]; state.query.locationId=destination;
+    }
+    if(referential&&!state.locationMention)return ask('Bạn cho mình địa chỉ hoặc mốc cụ thể để kiểm tra khoảng cách nhé.');
+    if(mention){state.locationMention=mention;delete state.focus;state.listed=[];delete state.closerThanMeters;if(mention.kind!=='STREET'){delete state.query.streetName;delete state.criteria.streetName;}}
+    if(radius!==undefined)state.radiusMeters=radius;
+    if(asksCloser(message)&&!state.locationMention)return ask('Bạn muốn tìm gần địa điểm nào?');
+    if(asksCloser(message)){
+        const prior=previous?.focus?.distanceMeters??previous?.listed?.[0]?.distanceMeters;
+        if(prior===undefined||state.locationMention?.kind==='STREET')return ask('Mình chưa có khoảng cách đã xác minh để xác định lựa chọn gần hơn. Bạn cho mình một mốc có tọa độ được xác minh nhé.');
+        state.closerThanMeters=prior;delete state.focus;delete state.query.nameOrAddress;
     }
     if(street){
         state.criteria.streetName=street;
@@ -246,7 +264,7 @@ export function readNativeHotelTurn(message:string,previous?:NativeHotelState,le
         else return ask('Bạn muốn nói tới khách sạn nào trong danh sách?');
     }
     if(!state.query.locationId||!resolveLocation(state.query.locationId))return ask('Bạn muốn tìm dịch vụ ở điểm đến nào?');
-    if(state.strictProximity)return ask('Mình chưa xác minh được khoảng cách bạn yêu cầu. Bạn có thể cho mình tên đường hoặc khu vực cụ thể để tìm theo địa chỉ không?');
+    if(state.strictProximity&&!state.locationMention)return ask('Mình chưa xác minh được khoảng cách bạn yêu cầu. Bạn có thể cho mình tên đường hoặc khu vực cụ thể để tìm theo địa chỉ không?');
     if(state.pendingMoney)return ask('Bạn cho biết khoản tiền vừa nêu là ngân sách cả chuyến, tổng lưu trú hay mỗi phòng mỗi đêm nhé. Nếu có nhiều khoản, ghi rõ mục đích của từng khoản.');
     const compareRooms=comparison&&roomComparison||!!state.focus&&/\b(?:cac hang phong|cac loai phong)\b/.test(s);
     if(compareRooms&&!state.focus){
@@ -280,8 +298,10 @@ export function readNativeHotelTurn(message:string,previous?:NativeHotelState,le
         ...(state.query.checkIn&&/\b(?:re nhat|uu tien gia (?:re|thap)|sap xep theo gia)\b/.test(s)?{sort:'price_asc' as const}:{})};
     if(query.streetName===undefined)delete query.streetName;
     if(result.hotelQuestion){
-        if(goals.length===1)result.question=result.hotelQuestion;
-        return result;
+        const canPreview=!!state.locationMention&&!!state.query.locationId&&!state.pendingDates&&!state.pendingGuests&&
+            state.criteria.perRoomNightMaxVnd===undefined&&state.query.checkIn===undefined&&
+            (state.criteria.tripTotalMaxVnd!==undefined||state.criteria.stayTotalMaxVnd!==undefined);
+        if(!canPreview){if(goals.length===1)result.question=result.hotelQuestion;return result;}
     }
     if(query.checkIn&&query.rooms){
         try{normalizeStayRequest({checkIn:query.checkIn,checkOut:query.checkOut,rooms:query.rooms});}

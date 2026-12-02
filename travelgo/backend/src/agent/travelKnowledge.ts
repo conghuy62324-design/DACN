@@ -13,6 +13,16 @@ export function usableKnowledge(k:KnowledgeItem,now:number,eligibleIds:Set<strin
  !!k.reviewedAt&&Number.isFinite(Date.parse(k.reviewedAt))&&Date.parse(k.reviewedAt)<=now&&(!k.validFrom||Number.isFinite(Date.parse(k.validFrom))&&Date.parse(k.validFrom)<=now)&&(!k.expiresAt||Number.isFinite(Date.parse(k.expiresAt))&&Date.parse(k.expiresAt)>now)&&
  (k.sourceType==='INTERNAL_CATALOG'?typeof k.internalSourceId==='string'&&k.internalSourceId===k.placeId&&eligibleIds.has(k.internalSourceId):['OFFICIAL','PARTNER_VERIFIED','EXTERNAL_REVIEWED'].includes(k.sourceType)&&safeKnowledgeUrl(k.sourceUrl))&&!!k.provenance&&typeof k.provenance==='object'&&typeof k.provenance.evidenceHash==='string'&&/^[a-f0-9]{64}$/.test(k.provenance.evidenceHash);
 }
+/** Lexical relevance over approved records only. Model selects the query; this is not embeddings. */
+export function rankApprovedKnowledge(items:KnowledgeItem[],query:string,now:number,eligibleIds:Set<string>,topic?:KnowledgeTopic,limit=3){
+ const terms=[...new Set(normalizeVietnamese(query).normalized.split(/[^a-z0-9]+/).filter(w=>w.length>=4))].slice(0,12);
+ if(!terms.length)return[];
+ return items.filter(k=>usableKnowledge(k,now,eligibleIds)&&(!topic||k.topic===topic)).map(k=>{
+  const words=new Set(normalizeVietnamese(k.title+' '+k.content).normalized.split(/[^a-z0-9]+/));
+  const overlap=terms.filter(w=>words.has(w)).length;
+  return{k,score:overlap};
+ }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||Date.parse(b.k.reviewedAt!)-Date.parse(a.k.reviewedAt!)||a.k.id.localeCompare(b.k.id)).slice(0,Math.min(limit,5)).map(x=>x.k);
+}
 const rules:Array<[KnowledgeTopic,RegExp]>=[['cost',/\b(?:chi phi|gia ve|ve (?:vo|vao)|ton khoang|ton bao nhieu|het nhieu|ton them|gia mem|bao nhieu tien)\b/],['overview',/\b(?:tong quan|gioi thieu|dac diem|biet ve)\b/],['experience',/\b(?:hoat dong|trai nghiem|tham quan|co gi choi|co gi vui|choi gi|chill(?: chill)?|dac san|thien nhien)\b/],['culture',/\b(?:van hoa|lich su|di san)\b/],['family',/\b(?:gia dinh|tre em|be nho|nhom ban)\b/],['visit',/\b(?:luu y|kinh nghiem|tham quan)\b/],['preparation',/\b(?:chuan bi|hanh ly|mang theo)\b/],['hours',/\b(?:mo cua|dong cua|gio hoat dong|may gio)\b/],['rules',/\b(?:quy dinh|dieu kien|cam|cho phep)\b/]];
 export type KnowledgeRequest={requested:boolean;topics:KnowledgeTopic[];excluded:KnowledgeTopic[];locationId?:string;clarification?:string};
 /** Compositional topic vocabulary and the shared geography; this reader grants no tool/mutation authority. */

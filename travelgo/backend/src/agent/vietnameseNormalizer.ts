@@ -37,9 +37,10 @@ export function conversationalLocation(value:string,explicit:boolean):GeoLocatio
 
 // Derived once from the sole shared static geography; no mutable/private retrieval is cached.
 const locationCandidates=[...DESTINATIONS,...PROVINCES].flatMap(g=>[g.name,g.catalogName,...g.aliases,...(g.kind==='destination'?[geoFold(g.name).split(' ').map(w=>w[0]).join('')]:[])].map(n=>({g,key:geoFold(n),canonical:geoFold(n)===geoFold(g.name)||geoFold(n)===geoFold(g.catalogName)}))).sort((a,b)=>b.key.length-a.key.length);
-export function travelLocations(text:string,awaiting?:string){
+export function travelLocations(text:string,awaiting?:string,extraLocations:readonly GeoLocation[]=[]){
  const hits:{geo:GeoLocation;start:number;end:number;role?:'departureCity'|'destinationCity'}[]=[];
- for(const {g,key,canonical}of locationCandidates){if(!key||key.length<2)continue;let from=0,index:number;while((index=text.indexOf(key,from))>=0){from=index+key.length;if(index>0&&/[a-z0-9]/.test(text[index-1])||/[a-z0-9]/.test(text[from]||'')||hits.some(h=>index<h.end&&from>h.start))continue;
+ const dynamic=extraLocations.filter(g=>g.id.startsWith('area:')).flatMap(g=>[g.name,g.catalogName].map(n=>({g,key:geoFold(n),canonical:true})));
+ for(const {g,key,canonical}of [...locationCandidates,...dynamic].sort((a,b)=>b.key.length-a.key.length)){if(!key||key.length<2)continue;let from=0,index:number;while((index=text.indexOf(key,from))>=0){from=index+key.length;if(index>0&&/[a-z0-9]/.test(text[index-1])||/[a-z0-9]/.test(text[from]||'')||hits.some(h=>index<h.end&&from>h.start))continue;
    const prefix=text.slice(0,index),before=prefix.trim().split(/\s+/).at(-1),role=/\b(?:xuat phat|khoi hanh)(?:\s+tu)?\s*$/.test(prefix)||before==='tu'?'departureCity':/^(?:di|den|toi|len|ra|xuong|o|tai|qua|sang)$/.test(before||'')||/\b(?:du lich|kham pha|lich trinh|ke hoach)\s*$/.test(prefix)?'destinationCity':undefined;
    const contextual=!!role||awaiting==='departure'||awaiting==='destination'||/\b(?:du lich|chuyen di|kham pha)\b/.test(prefix)||/^\s+(?:di|den|ra|toi)\b/.test(text.slice(from));
    if(!canonical&&key.replace(/\s/g,'').length<=3&&!contextual)continue;
