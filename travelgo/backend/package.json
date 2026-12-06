@@ -1,0 +1,60 @@
+{
+  "name": "travelgo-backend",
+  "version": "1.0.0",
+  "description": "TravelGo REST API backend with Express, TypeScript, Sequelize, PostgreSQL/PostGIS",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "seed": "npm run build --silent && node dist/seed.js",
+    "db:migrate": "npm run build --silent && node dist/scripts/migrate.js",
+    "db:migrate:apply": "npm run build --silent && node dist/scripts/migrate.js --apply",
+    "db:verify": "npm run build --silent && node dist/scripts/verifyDatabase.js",
+    "ai:export": "npm run build --silent && node dist/scripts/exportAiDataset.js",
+    "test": "npm run build --silent && node dist/tests/rbac.test.js",
+    "test:algorithm": "npm run build --silent && node dist/tests/algorithm.test.js",
+    "test:integration": "npm run build --silent && node dist/tests/integration.postgres.test.js",
+    "test:intelligence": "npm run build --silent && node dist/tests/intelligence.postgres.test.js",
+    "test:telemetry": "npm run build --silent && node dist/tests/telemetry.test.js",
+    "test:recommendation:unit": "npm run build --silent && node dist/tests/recommendationExposure.test.js && node dist/tests/recommendationCorrectness.test.js && node dist/tests/recommendationRepositoryPagination.test.js",
+    "test:recommendation": "npm run test:recommendation:unit --silent && node dist/tests/recommendation.postgres.test.js",
+    "test:planner:mandatory": "npm run build --silent && node dist/tests/tourPlannerMandatory.test.js",
+    "test:planner:validation": "npm run build --silent && node dist/tests/plannerValidationCosts.test.js",
+    "test:planner:modes": "npm run build --silent && node dist/tests/plannerModes.test.js",
+    "test:trip:unit": "npm run build --silent && node dist/tests/tripSnapshot.test.js",
+    "test:trip:postgres": "npm run build --silent && node dist/tests/tripSnapshot.postgres.test.js",
+    "test:trip:lifecycle:unit": "npm run build --silent && node dist/tests/tripLifecycle.test.js",
+    "test:trip:lifecycle:postgres": "npm run build --silent && node dist/tests/tripLifecycle.postgres.test.js",
+    "telemetry:purge": "npm run build --silent && node dist/scripts/purgeExpiredTelemetry.js",
+    "test:favorite": "npm run build --silent && node dist/tests/favorite.postgres.test.js",
+    "test:review": "npm run build --silent && node dist/tests/review.postgres.test.js",
+    "test:model-off-isolation": "node scripts/model-off-isolation.test.cjs",
+    "test:agent:model-off": "node scripts/run-model-off-test.cjs"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "nodemailer": "^10.6.2",
+    "pg": "^8.13.1",
+    "pg-hstore": "^2.3.4",
+    "sequelize": "^6.37.5",
+    "sharp": "^0.35.5"
+  },
+  "overrides": {
+    "body-parser": "1.20.9",
+    "qs": "6.16.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.1",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.11.11",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}
