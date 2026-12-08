@@ -47,6 +47,8 @@ export function verifyAccessToken(token: string): AuthUser {
       email: payload.email,
       fullName: payload.fullName,
       roles: payload.roles,
+      authTime: payload.iat,
+      otpVerified: payload.otpVerified === true,
     };
   } catch (error) {
     if (error instanceof HttpError) throw error;

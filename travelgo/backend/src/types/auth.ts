@@ -1,4 +1,4 @@
-export const ROLES = ['CUSTOMER', 'PARTNER', 'SUPER_ADMIN'] as const;
+export const ROLES = ['CUSTOMER', 'PARTNER', 'ADMIN', 'SUPER_ADMIN'] as const;
 
 export type Role = (typeof ROLES)[number];
 
@@ -7,6 +7,8 @@ export interface AuthUser {
   email: string;
   fullName: string;
   roles: Role[];
+  authTime?: number;
+  otpVerified?: boolean;
 }
 
 export const LEGACY_ROLE_MAP: Record<string, Role> = {

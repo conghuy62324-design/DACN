@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { BookingController } from '../controllers/bookingController.js';
 import { validateSecureBookingRequest } from '../validators/validators.js';
-import { authenticate, requireRoles } from '../middlewares/authMiddleware.js';
+import { authenticate, hasAdminPermission, requireRoles, requireAdminPermission } from '../middlewares/authMiddleware.js';
 import {BookingService} from '../services/bookingService.js';
 import {objectOnly,uuid} from '../hotels/validation.js';
 import {HttpError} from '../utils/httpError.js';
@@ -17,9 +17,9 @@ router.post('/hotel/confirm',hotelEnabled,requireRoles('CUSTOMER'),hotelWrap(asy
 router.post('/hotel/intent-status',hotelEnabled,requireRoles('CUSTOMER'),hotelWrap(async(req:any,res:any)=>{objectOnly(req.body,['idempotencyKey']);res.set('Cache-Control','no-store');res.json({success:true,data:await BookingService.hotelIntentStatus(req.user.id,req.body.idempotencyKey)});}));
 router.post('/', requireRoles('CUSTOMER', 'PARTNER', 'SUPER_ADMIN'), validateSecureBookingRequest, BookingController.createBooking);
 router.get('/my', requireRoles('CUSTOMER', 'PARTNER', 'SUPER_ADMIN'), BookingController.getMyBookings);
-router.get('/', requireRoles('SUPER_ADMIN'), BookingController.getBookings);
+router.get('/', requireAdminPermission('MANAGE_BOOKINGS'), BookingController.getBookings);
 router.post('/:id/cancel', requireRoles('CUSTOMER', 'PARTNER', 'SUPER_ADMIN'), BookingController.cancel);
-router.get('/:code', requireRoles('CUSTOMER', 'PARTNER', 'SUPER_ADMIN'), BookingController.getBookingByCode);
-router.patch('/:id/status', requireRoles('SUPER_ADMIN'), BookingController.updateStatus);
+router.get('/:code', requireRoles('CUSTOMER', 'PARTNER', 'ADMIN', 'SUPER_ADMIN'), async (req:any,res,next)=>{try{if(await hasAdminPermission(req.user,'MANAGE_BOOKINGS')){res.json({success:true,data:await BookingService.getBookingByIdOrCode(String(req.params.code))});return;}await BookingController.getBookingByCode(req,res,next);}catch(e){next(e);}});
+router.patch('/:id/status', requireAdminPermission('MANAGE_BOOKINGS'), BookingController.updateStatus);
 
 export default router;

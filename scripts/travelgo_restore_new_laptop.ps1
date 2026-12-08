@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # TravelGo - Script Restore Trên Laptop Mới (TASK21.43)
 # Chạy TRÊN LAPTOP MỚI sau khi đã clone repository và copy backup bundle
 # ==============================================================================
@@ -10,8 +10,13 @@ param(
     [string]$ProjectDir = "",       # Auto-detect nếu để trống
     [string]$DBContainer = "travelgo_postgres",
     [string]$DBName = "travelgo_dev",
-    [string]$DBUser = "postgres"
+    [string]$DBUser = "postgres",
+    [string]$DemoAdminEmail = $env:TRAVELGO_DEMO_ADMIN_EMAIL
 )
+
+if ($DemoAdminEmail -and $DemoAdminEmail -notmatch '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$') {
+    throw 'DemoAdminEmail must be a valid email address.'
+}
 
 # Auto-detect project dir
 if (-not $ProjectDir) {
@@ -154,14 +159,16 @@ Write-Host ""
 Write-Host "[4/5] Xác minh SUPER_ADMIN và AI knowledge..." -ForegroundColor Cyan
 
 # Kiểm tra SUPER_ADMIN
-$adminResult = docker exec $DBContainer psql -U $DBUser -d $DBName -tAc `
-    "SELECT email || ' | ' || role FROM users WHERE email = 'conghuy62324@gmail.com';" 2>$null
-if ($adminResult -match "SUPER_ADMIN") {
-    Write-Host "  ✅ SUPER_ADMIN: $adminResult" -ForegroundColor Green
+if ($DemoAdminEmail) {
+    $adminResult = docker exec $DBContainer psql -U $DBUser -d $DBName -tAc "SELECT email || ' | ' || role FROM users WHERE email = '$DemoAdminEmail';" 2>$null
+    if ($adminResult -match 'SUPER_ADMIN') {
+        Write-Host '  SUPER_ADMIN found for configured demo email' -ForegroundColor Green
+    } else {
+        Write-Host '  SUPER_ADMIN not found for configured demo email' -ForegroundColor Yellow
+    }
 } else {
-    Write-Host "  ❌ SUPER_ADMIN không tìm thấy! Kết quả: '$adminResult'" -ForegroundColor Red
+    Write-Host '  Set TRAVELGO_DEMO_ADMIN_EMAIL privately to enable admin-email verification.' -ForegroundColor Yellow
 }
-
 # Kiểm tra AI tables
 $tables = @("adaptive_language", "customer_memory", "verified_travel_knowledge", "web_travel_intelligence", "review_insights")
 foreach ($t in $tables) {
@@ -207,6 +214,6 @@ Write-Host "     Backend:   http://localhost:5000" -ForegroundColor Yellow
 Write-Host "     pgAdmin:   http://localhost:5050" -ForegroundColor Yellow
 Write-Host ""
 Write-Host "  🔑 Đăng nhập SUPER_ADMIN:" -ForegroundColor Cyan
-Write-Host "     Email:  conghuy62324@gmail.com" -ForegroundColor Yellow
+Write-Host "     Email:  $DemoAdminEmail" -ForegroundColor Yellow
 Write-Host "     Mật khẩu: [dùng mật khẩu hiện tại - không đổi]" -ForegroundColor Yellow
 Write-Host "============================================================" -ForegroundColor Magenta

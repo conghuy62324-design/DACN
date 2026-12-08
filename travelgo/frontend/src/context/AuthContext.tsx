@@ -1,14 +1,15 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { User, UserRole } from '../types';
-import { AuthService } from '../services/authService';
+import { AuthService, pendingOtp, type PendingOtp } from '../services/authService';
 import { AgentService } from '../services/agentService';
 import { agentSessions } from '../utils/agentSessionLifecycle';
 
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<User>;
-  register: (input: { fullName: string; email: string; password: string; phone?: string }) => Promise<User>;
+  login: (email: string, password: string) => Promise<User | PendingOtp>;
+  verifyLogin: (challengeId: string, code: string) => Promise<User>;
+  register: (input: { fullName: string; email: string; password: string; phone?: string }) => Promise<User | PendingOtp>;
   logout: () => void;
   sessionGeneration: number;
   hasRole: (...roles: UserRole[]) => boolean;
@@ -94,18 +95,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (email: string, password: string) => {
     const version = sessionVersion.current;
-    return persistSession(await AuthService.login(email, password), version);
+    const result = await AuthService.login(email, password);
+    return pendingOtp(result) ? result : persistSession(result, version);
+  };
+  const verifyLogin = async (challengeId: string, code: string) => {
+    const version = sessionVersion.current;
+    return persistSession(await AuthService.verifyLogin(challengeId, code), version);
   };
   const register = async (input: { fullName: string; email: string; password: string; phone?: string }) => {
     const version = sessionVersion.current;
-    return persistSession(await AuthService.register(input), version);
+    const result = await AuthService.register(input);
+    return pendingOtp(result) ? result : persistSession(result, version);
   };
 
   const logout = () => { endAgentContext(); clearSession(); };
 
   const value = useMemo<AuthContextType>(() => {
     const hasRole = (...roles: UserRole[]) => !!user && roles.some((role) => user.roles.includes(role));
-    return { user, loading, login, register, logout, sessionGeneration, hasRole, isAdmin: hasRole('SUPER_ADMIN'), isPartner: hasRole('PARTNER') };
+    return { user, loading, login, verifyLogin, register, logout, sessionGeneration, hasRole, isAdmin: hasRole('SUPER_ADMIN'), isPartner: hasRole('PARTNER') };
   }, [user, loading, sessionGeneration]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

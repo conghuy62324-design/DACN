@@ -5,7 +5,11 @@ BEGIN;
 DO $$ BEGIN
  IF current_database()<>'hugo_2144_gpu_stage' OR current_user<>'stage_2144_migrator' OR
     (SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database())<>'hugotravel-2144-gpu-stage-v1' OR
-    (SELECT count(*) FROM public.schema_migrations)<>22 OR
+    (SELECT count(*) FROM public.schema_migrations)<>24 OR
+    (SELECT checksum FROM public.schema_migrations WHERE filename='20261202_23_auth_email_otp.sql')
+      <>'93564b02779c2c1323d7c97d4bf2820e668751fcfc0e32301a74ad7c5712bae4' OR
+    (SELECT checksum FROM public.schema_migrations WHERE filename='20261202_24_admin_team.sql')
+      <>'c9433cb2fde7938dc58f92cc7ad492fcc553c0298273dc1f6078f5873c1920a6' OR
     to_regclass('agent_reliability.stage_model_claims') IS NULL OR
     to_regprocedure('agent_reliability.claim_stage_model_trial_v2(bytea,uuid,bytea,smallint)') IS NOT NULL THEN
    RAISE EXCEPTION 'GPU_STAGE_MODEL_ORDINAL_TARGET_REJECTED'; END IF;

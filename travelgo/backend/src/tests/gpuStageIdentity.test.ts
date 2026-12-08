@@ -42,6 +42,7 @@ test('exact stage manifest is separate from smoke, demo and production', () => {
     { HOTEL_STAY_BOOKING_ENABLED: 'true' }, { HOTEL_PRODUCTION_READ_APPROVED: 'true', HOTEL_STAGE_READ_ENABLED: 'false' },
     { AGENT_CORE_LLM_ENABLED: 'true' }, { LLM_LIVE_ENABLED: 'true' },
     { CONVERSATIONAL_INTELLIGENCE_ENABLED: 'true' }, { REVIEW_PERSISTENT_WORKER_ENABLED: 'true' },
+    { AUTH_EMAIL_OTP_ENABLED: 'true' },
     { ALLOW_TEST_DB_WRITES: 'true' },
   ]) assert.throws(() => gpuStageManifest({ ...base, ...patch }));
   writeFileSync(file, JSON.stringify({ ...GPU_STAGE_IDENTITY, sentinel: 'hugotravel-production-v1' }));
@@ -52,28 +53,29 @@ test('exact stage manifest is separate from smoke, demo and production', () => {
 test('database row rejects wrong sentinel, role, protected target and elevated membership', () => {
   const row = { db: GPU_STAGE_IDENTITY.database, role: GPU_STAGE_IDENTITY.appRole,
     sentinel: GPU_STAGE_IDENTITY.sentinel, rolsuper: false, rolcreatedb: false,
-    rolcreaterole: false, rolbypassrls: false, migrator_member: false,
+    rolcreaterole: false, rolbypassrls: false, rolinherit: false, auth_member: true, migrator_member: false,
     agent_member: false, worker_member: false, database_create: false,
     public_create: false, hotel_lock_usage: false };
   assert.doesNotThrow(() => assertGpuStageRow(row, GPU_STAGE_IDENTITY.appRole));
   for (const patch of [{ db: 'hugo_2142_local_demo' }, { sentinel: 'hugotravel-production-v1' },
     { role: GPU_STAGE_IDENTITY.workerRole }, { rolsuper: true }, { rolcreaterole: true },
     { migrator_member: true }, { worker_member: true }, { agent_member: true },
+    { auth_member: false }, { rolinherit: true },
     { database_create: true }, { public_create: true }, { hotel_lock_usage: true }]) {
     assert.throws(() => assertGpuStageRow({ ...row, ...patch }, GPU_STAGE_IDENTITY.appRole));
   }
   assert.throws(() => assertGpuStageRow(undefined, GPU_STAGE_IDENTITY.appRole));
 });
 
-test('stage ledger requires all 22 exact source checksums', async () => {
+test('stage ledger requires all 24 exact source checksums', async () => {
   const migrations = path.resolve(__dirname, '../../../database/migrations');
-  const rows = readdirSync(migrations).filter(name => name.endsWith('.sql')).sort().map(filename => ({
+  const rows = readdirSync(migrations).filter(name => name.endsWith('.sql') && name !== '20261204_25_auth_recovery_jobs.sql').sort().map(filename => ({
     filename, checksum: createHash('sha256').update(readFileSync(path.join(migrations, filename))).digest('hex'),
   }));
-  assert.equal(rows.length, 22);
+  assert.equal(rows.length, 24);
   await assert.doesNotReject(assertGpuStageLedger(async () => ({ rows }), migrations));
   await assert.rejects(assertGpuStageLedger(async () => ({ rows: rows.slice(1) }), migrations));
-  await assert.rejects(assertGpuStageLedger(async () => ({ rows: rows.map((r, i) => i === 21 ? { ...r, checksum: '0'.repeat(64) } : r) }), migrations));
+  await assert.rejects(assertGpuStageLedger(async () => ({ rows: rows.map((r, i) => i === 22 ? { ...r, checksum: '0'.repeat(64) } : r) }), migrations));
 });
 
 test('model and HotelStay remain OFF even with stage identity', () => {
@@ -111,7 +113,7 @@ test('migration apply and worker activation require exact short-lived separate a
   const approval = path.join(dir, 'migration-approval.json');
   writeFileSync(approval, JSON.stringify({ id: 'TASK21.45-GPU-STAGING-MIGRATION-APPLY',
     project: GPU_STAGE_IDENTITY.composeProject, database: GPU_STAGE_IDENTITY.database,
-    sentinel: GPU_STAGE_IDENTITY.sentinel, purpose: 'MIGRATIONS_01_22',
+    sentinel: GPU_STAGE_IDENTITY.sentinel, purpose: 'MIGRATIONS_01_24',
     expiresAt: new Date(now + 60_000).toISOString() }));
   assert.doesNotThrow(() => assertGpuStageMigrationApproval({ ...migrator, GPU_STAGE_MIGRATION_APPROVAL_FILE: approval }, now));
   assert.throws(() => assertGpuStageMigrationApproval({ ...migrator, GPU_STAGE_MIGRATION_APPROVAL_FILE: approval }, now + 60_001));

@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { AuthLayout } from '../components/account/AuthLayout';
 import { AccountField, PasswordField } from '../components/account/AccountField';
 import { EMAIL_PATTERN, friendlyError, serverFieldErrors } from '../components/account/accountErrors';
+import { AuthService, pendingOtp, type PendingOtp } from '../services/authService';
+import { OtpChallengeForm } from '../components/account/OtpChallengeForm';
 
 type RegisterField = 'fullName' | 'email' | 'phone' | 'password';
 type RegisterErrors = Partial<Record<RegisterField, string>>;
@@ -37,6 +39,7 @@ export const RegisterPage: React.FC = () => {
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<RegisterErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const [pending, setPending] = useState<PendingOtp | null>(null);
   const refs = {
     fullName: useRef<HTMLInputElement>(null),
     email: useRef<HTMLInputElement>(null),
@@ -61,7 +64,9 @@ export const RegisterPage: React.FC = () => {
     }
     setSubmitting(true);
     try {
-      await register({ fullName, email, phone, password });
+      const result = await register({ fullName, email, phone, password });
+      setPassword('');
+      if (pendingOtp(result)) { setPending(result); return; }
       navigate('/', { replace: true });
     } catch (requestError: any) {
       const { fields, rest } = serverFieldErrors<RegisterField>(requestError, {
@@ -103,6 +108,10 @@ export const RegisterPage: React.FC = () => {
         </>
       }
     >
+      {pending ? <OtpChallengeForm challenge={pending} onVerify={async code => {
+        await AuthService.verifyRegistration(pending.challengeId, code);
+        navigate('/login', { replace: true });
+      }} onResend={async () => setPending(await AuthService.resendOtp(pending.challengeId, 'registration'))} /> :
       <form onSubmit={handleSubmit} className="hg-auth__form" noValidate aria-busy={submitting}>
         {error && (
           <div role="alert" className="hg-acc-notice hg-acc-notice--error">
@@ -183,7 +192,7 @@ export const RegisterPage: React.FC = () => {
           {submitting && <Loader2 size={18} className="hg-acc-spin" aria-hidden="true" />}
           <span>{submitting ? 'Đang tạo tài khoản…' : 'Đăng ký tài khoản'}</span>
         </button>
-      </form>
+      </form>}
     </AuthLayout>
   );
 };

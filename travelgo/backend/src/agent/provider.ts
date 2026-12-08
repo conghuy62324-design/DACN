@@ -2,6 +2,8 @@ import type { ChatMessage } from './conversation.js';
 import { HttpError } from '../utils/httpError.js';
 
 export interface ProviderRequest {
+  /** Server-authenticated TravelGo owner; never forwarded as model content. */
+  ownerId?: string;
   system: string;
   messages: ChatMessage[];
   tools: readonly unknown[];
@@ -12,6 +14,7 @@ export interface ProviderRequest {
 /** SDK-specific credentials/HTTP belong inside a future transport, never this request. */
 export interface LlmProvider {
   readonly configured: boolean;
+  configuredFor?(ownerId: string): boolean;
   readonly external?: boolean;
   generate(input: ProviderRequest, signal: AbortSignal): Promise<unknown>;
 }

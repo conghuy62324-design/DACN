@@ -14,11 +14,14 @@ export const GPU_STAGE_IDENTITY = Object.freeze({
   port: 5432,
   migratorRole: 'stage_2144_migrator',
   appRole: 'stage_2144_runtime',
+  authRole: 'stage_2144_auth',
   agentRole: 'stage_2144_agent_state',
   workerRole: 'stage_2144_review_worker',
-  migrationCount: 22,
-  migrationLedgerSha256: 'c0831cd8a990aa60ef3aa7a98e8ddc612f88f86b1f78f86e36abfeb959b833b2',
+  migrationCount: 24,
+  migrationLedgerSha256: '25b2e53f01f1adc525188a4000da7e03dbb39b177176673a139009ec737e6578',
   migration22Sha256: '915f18550888e8ea2e43bf6875318114027dc84437f5e70df58095cf87070d7f',
+  migration23Sha256: '93564b02779c2c1323d7c97d4bf2820e668751fcfc0e32301a74ad7c5712bae4',
+  migration24Sha256: 'c9433cb2fde7938dc58f92cc7ad492fcc553c0298273dc1f6078f5873c1920a6',
 });
 
 type Manifest = typeof GPU_STAGE_IDENTITY;
@@ -95,6 +98,7 @@ export function gpuStageManifest(env: NodeJS.ProcessEnv, role: 'runtime' | 'migr
     assertGpuStageModelActivation(env);
   }
   if (env.HOTEL_STAY_BOOKING_ENABLED === 'true' || env.HOTEL_PRODUCTION_READ_APPROVED === 'true' ||
+      (env.AUTH_EMAIL_OTP_ENABLED === 'true' && env.WEB_ACCOUNT_SECURITY_ENABLED !== 'true') ||
       !!env.HOTEL_PRODUCTION_READ_DATABASE || env.ALLOW_TEST_DB_WRITES === 'true' ||
       env.CATALOG_DEMO_ENABLED === 'true' || env.TRAVEL_WEB_WORKER_ENABLED === 'true' ||
       advancedFlags.some(key => env[key] === 'true') ||
@@ -132,14 +136,16 @@ export function assertGpuStageWorkerActivation(env: NodeJS.ProcessEnv, now = Dat
 }
 
 export type GpuStageRow = { db?: string; role?: string; sentinel?: string;
-  rolsuper?: boolean; rolcreatedb?: boolean; rolcreaterole?: boolean; rolbypassrls?: boolean;
-  migrator_member?: boolean; runtime_member?: boolean; worker_member?: boolean; agent_member?: boolean;
+  rolsuper?: boolean; rolcreatedb?: boolean; rolcreaterole?: boolean; rolbypassrls?: boolean; rolinherit?: boolean;
+  migrator_member?: boolean; runtime_member?: boolean; worker_member?: boolean; agent_member?: boolean; auth_member?: boolean;
   database_create?: boolean; public_create?: boolean; hotel_lock_usage?: boolean };
 export function assertGpuStageRow(row: GpuStageRow | undefined, role: string, allowCreateRole = false): void {
   if (!row || row.db !== GPU_STAGE_IDENTITY.database || row.sentinel !== GPU_STAGE_IDENTITY.sentinel ||
       row.role !== role || row.rolsuper || row.rolcreatedb || (!allowCreateRole && row.rolcreaterole) || row.rolbypassrls ||
       (role !== GPU_STAGE_IDENTITY.migratorRole && row.migrator_member) ||
       (role !== GPU_STAGE_IDENTITY.appRole && row.runtime_member) ||
+      (role === GPU_STAGE_IDENTITY.appRole && (row.rolinherit !== false || row.auth_member !== true)) ||
+      (role !== GPU_STAGE_IDENTITY.appRole && row.auth_member) ||
       (role !== GPU_STAGE_IDENTITY.workerRole && row.worker_member) ||
       (role !== GPU_STAGE_IDENTITY.agentRole && row.agent_member) ||
       (role !== GPU_STAGE_IDENTITY.migratorRole &&
@@ -167,7 +173,7 @@ export function assertGpuStageMigrationApproval(env: NodeJS.ProcessEnv, now = Da
   if (!raw || Array.isArray(raw) || JSON.stringify(Object.keys(raw).sort()) !== JSON.stringify(keys.sort()) ||
       raw.id !== 'TASK21.45-GPU-STAGING-MIGRATION-APPLY' ||
       raw.project !== GPU_STAGE_IDENTITY.composeProject || raw.database !== GPU_STAGE_IDENTITY.database ||
-      raw.sentinel !== GPU_STAGE_IDENTITY.sentinel || raw.purpose !== 'MIGRATIONS_01_22' ||
+      raw.sentinel !== GPU_STAGE_IDENTITY.sentinel || raw.purpose !== 'MIGRATIONS_01_24' ||
       !Number.isFinite(remaining) || remaining <= 0 || remaining > 2 * 60 * 60_000) {
     throw Error('GPU_STAGE_MIGRATION_APPROVAL_INVALID');
   }
@@ -178,20 +184,22 @@ export async function assertGpuStageLedger(
 ): Promise<void> {
   assertGpuStageSourceMigrations(dir);
   const { rows } = await query('SELECT filename, checksum FROM public.schema_migrations ORDER BY filename');
-  const names = readdirSync(dir).filter(name => name.endsWith('.sql')).sort();
+  const names = readdirSync(dir).filter(name => name.endsWith('.sql') && name !== '20261204_25_auth_recovery_jobs.sql').sort();
   if (names.length !== GPU_STAGE_IDENTITY.migrationCount || rows.length !== names.length ||
       rows.some((row, i) => row.filename !== names[i])) throw Error('GPU_STAGE_LEDGER_REJECTED');
   for (const row of rows) {
     const digest = createHash('sha256').update(readFileSync(path.join(dir, row.filename))).digest('hex');
     if (row.checksum.trim() !== digest ||
-        (row.filename === '20261128_22_hotelstay_lock_pilot.sql' && digest !== GPU_STAGE_IDENTITY.migration22Sha256)) {
+        (row.filename === '20261128_22_hotelstay_lock_pilot.sql' && digest !== GPU_STAGE_IDENTITY.migration22Sha256) ||
+        (row.filename === '20261202_23_auth_email_otp.sql' && digest !== GPU_STAGE_IDENTITY.migration23Sha256) ||
+        (row.filename === '20261202_24_admin_team.sql' && digest !== GPU_STAGE_IDENTITY.migration24Sha256)) {
       throw Error('GPU_STAGE_LEDGER_REJECTED');
     }
   }
 }
 
 export function assertGpuStageSourceMigrations(dir: string): void {
-  const names = readdirSync(dir).filter(name => name.endsWith('.sql')).sort();
+  const names = readdirSync(dir).filter(name => name.endsWith('.sql') && name !== '20261204_25_auth_recovery_jobs.sql').sort();
   if (names.length !== GPU_STAGE_IDENTITY.migrationCount) throw Error('GPU_STAGE_SOURCE_MIGRATIONS_REJECTED');
   const lines = names.map(name => `${name} ${createHash('sha256').update(readFileSync(path.join(dir, name))).digest('hex')}`);
   const ledger = createHash('sha256').update(lines.join('\n') + '\n').digest('hex');

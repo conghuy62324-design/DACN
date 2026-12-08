@@ -24,7 +24,7 @@ UserRole.init(
   {
     id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
     userId: { type: DataTypes.UUID, allowNull: false },
-    role: { type: DataTypes.ENUM('CUSTOMER', 'PARTNER', 'SUPER_ADMIN'), allowNull: false },
+    role: { type: DataTypes.ENUM('CUSTOMER', 'PARTNER', 'ADMIN', 'SUPER_ADMIN'), allowNull: false },
     grantedBy: { type: DataTypes.UUID, allowNull: true },
   },
   { sequelize, tableName: 'user_roles', timestamps: true, updatedAt: false, underscored: true }

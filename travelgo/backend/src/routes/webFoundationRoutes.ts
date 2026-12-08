@@ -1,6 +1,6 @@
 import express,{ Router } from 'express';
 import { sequelize } from '../config/database.js';
-import { authenticate, requireRoles } from '../middlewares/authMiddleware.js';
+import { authenticate, hasAdminPermission, requireRoles, requireWebAdminPermission } from '../middlewares/authMiddleware.js';
 import * as c from '../web/cms.js';
 import * as a from '../web/accountSecurity.js';
 import * as b from '../web/business.js';
@@ -14,7 +14,7 @@ const gate=(_req:any,_res:any,next:any)=>enabled()?next():next(Object.assign(new
 const wrap=(fn:any)=>(req:any,res:any,next:any)=>Promise.resolve().then(()=>fn(req,res)).then(data=>{if(!res.headersSent)res.json({success:true,data});}).catch((e:any)=>{
   if(['23503','23505','23514'].includes(e.parent?.code||e.code))return next(Object.assign(new Error('Dữ liệu xung đột hoặc không hợp lệ. Hãy tải lại.'),{statusCode:409,code:'WEB_DATA_CONFLICT'}));next(e);
 });
-const auth=[gate,authenticate],admin=[...auth,requireRoles('SUPER_ADMIN')],partner=[...auth,requireRoles('PARTNER')];
+const auth=[gate,authenticate],admin=[...auth,requireWebAdminPermission],partner=[...auth,requireRoles('PARTNER')];
 router.get('/cms/home',gate,wrap(async(_req:any,res:any)=>{res.set('Cache-Control','no-store');return c.publicHome();}));
 router.get('/settings/public',gate,wrap(async(_req:any,res:any)=>{res.set('Cache-Control','no-store');const home=await c.publicHome();return{...(home.settings??{}),asOf:home.asOf,source:home.source};}));
 router.get('/admin/users',...admin,wrap((r:any)=>a.listUsers(r.query)));
@@ -47,9 +47,9 @@ router.post('/admin/settings',...admin,wrap((r:any)=>c.createDocument(r.user.id,
 router.patch('/admin/settings',...admin,wrap((r:any)=>c.editDocument(r.user.id,'SETTINGS','public',r.body)));
 router.post('/admin/settings/publish',...admin,wrap((r:any)=>c.publication(r.user.id,'SETTINGS','public','publish',r.body)));
 
-router.post('/web-media',...auth,express.raw({type:'application/octet-stream',limit:'10mb'}),wrap((r:any)=>m.upload(r.user.id,r.user.roles.includes('SUPER_ADMIN'),r.body,r.query,r.headers['content-type'])));
+router.post('/web-media',...auth,express.raw({type:'application/octet-stream',limit:'10mb'}),wrap(async(r:any)=>m.upload(r.user.id,await hasAdminPermission(r.user,'MANAGE_WEBSITE_CONTENT'),r.body,r.query,r.headers['content-type'])));
 router.get('/web-media/:id',gate,wrap(async(r:any,res:any)=>{res.set('Cache-Control','no-store');await new Promise<void>((resolve,reject)=>{m.publicMedia(r.params.id).then(file=>res.type('image/webp').sendFile(file,(e:any)=>e?reject(e):resolve())).catch(reject);});}));
-router.get('/web-media/:id/preview',...auth,wrap(async(r:any,res:any)=>{res.set('Cache-Control','no-store');const file=await m.privateMedia(r.user.id,r.user.roles.includes('SUPER_ADMIN'),r.params.id);await new Promise<void>((resolve,reject)=>res.type('image/webp').sendFile(file,(e:any)=>e?reject(e):resolve()));}));
+router.get('/web-media/:id/preview',...auth,wrap(async(r:any,res:any)=>{res.set('Cache-Control','no-store');const file=await m.privateMedia(r.user.id,await hasAdminPermission(r.user,'MANAGE_WEBSITE_CONTENT'),r.params.id);await new Promise<void>((resolve,reject)=>res.type('image/webp').sendFile(file,(e:any)=>e?reject(e):resolve()));}));
 
 router.get('/notifications',...auth,wrap(async(r:any)=>{only(r.query,['page','limit','unread']);if(r.query.unread!==undefined&&!['true','false'].includes(r.query.unread))fail('NOTIFICATION_FILTER','Bộ lọc không hợp lệ.');const p=page(r.query),unread=r.query.unread===undefined?null:r.query.unread==='true';return sequelize.transaction({readOnly:true},async t=>{
   const total=(await sql('SELECT count(*)::int n FROM web_notifications WHERE user_id=$1 AND ($2::boolean IS NULL OR (read_at IS NULL)=$2)',[r.user.id,unread],t))[0].n;

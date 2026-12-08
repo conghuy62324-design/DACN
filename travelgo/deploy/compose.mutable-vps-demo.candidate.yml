@@ -1,0 +1,155 @@
+# TASK21.48-AUTH-C source candidate. Private VPS only; do not run before ACL/image/runtime approval.
+name: hugo_2148_mutable_vps_demo
+x-logs: &logs
+  driver: local
+  options: {max-size: "10m", max-file: "3"}
+services:
+  gateway:
+    image: ${HUGO_MUTABLE_GATEWAY_IMAGE:?reviewed gateway digest required}
+    platform: linux/amd64
+    environment:
+      TRAVELGO_DOMAIN: ${HUGO_MUTABLE_HOSTNAME:?private hostname required}
+      TRAVELGO_HTTPS_AUTHORITY: ${HUGO_MUTABLE_HOSTNAME:?private hostname required}
+      TRAVELGO_API_UPSTREAM: backend
+      NGINX_ENVSUBST_FILTER: ^TRAVELGO_(DOMAIN|HTTPS_AUTHORITY|API_UPSTREAM)$
+    volumes:
+      - type: bind
+        source: ./gateway.conf.template
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HUGO_MUTABLE_TLS_DIR:?private TLS directory required}
+        target: /run/tls
+        read_only: true
+        bind: {create_host_path: false}
+    ports: ["127.0.0.1:18447:443"]
+    depends_on:
+      backend: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+    networks: [edge,app]
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  frontend:
+    image: ${HUGO_MUTABLE_FRONTEND_IMAGE:?reviewed frontend digest required}
+    platform: linux/amd64
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/']
+      interval: 30s
+      timeout: 4s
+      retries: 3
+    networks: [app]
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  backend:
+    image: ${HUGO_MUTABLE_API_IMAGE:?reviewed API digest required}
+    platform: linux/amd64
+    env_file: ${HUGO_MUTABLE_API_ENV_FILE:?private API environment required}
+    environment:
+      NODE_ENV: production
+      TRAVELGO_DEPLOYMENT_MODE: mutable-vps-demo-2148
+      TRAVELGO_COMPOSE_PROJECT: hugo_2148_mutable_vps_demo
+      TRAVELGO_DEPLOYMENT_IDENTITY_FILE: /run/identity/mutable.json
+      TRAVELGO_PRIVATE_PROXY_ENABLED: "true"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: hugo_2148_mutable_vps_demo
+      PORT: "5000"
+      WEB_FOUNDATION_ENABLED: "true"
+      WEB_ACCOUNT_SECURITY_ENABLED: "true"
+      AUTH_EMAIL_OTP_ENABLED: ${HUGO_MUTABLE_AUTH_ENABLED:-false}
+      ADMIN_TEAM_ENABLED: ${HUGO_MUTABLE_ADMIN_TEAM_ENABLED:-false}
+      HOTEL_DOMAIN_ENABLED: "true"
+      HOTEL_STAY_BOOKING_ENABLED: "false"
+      AGENT_SHARED_STATE_MODE: postgres
+      AGENT_CORE_LLM_ENABLED: "false"
+      AI_NATIVE_CONSULTATION_MODEL_ENABLED: "false"
+      LLM_LIVE_ENABLED: "false"
+      REVIEW_PERSISTENT_WORKER_ENABLED: "false"
+      TRAVEL_WEB_WORKER_ENABLED: "false"
+      ALLOW_TEST_DB_WRITES: "false"
+    volumes:
+      - media:/var/lib/travelgo/media
+      - type: bind
+        source: ${HUGO_MUTABLE_IDENTITY_FILE:?private exact identity manifest required}
+        target: /run/identity/mutable.json
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD,node,-e,"fetch('http://127.0.0.1:5000/api/health',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [app,data]
+    mem_limit: 1536m
+    stop_grace_period: 40s
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  auth_recovery_worker:
+    image: ${HUGO_MUTABLE_API_IMAGE:?reviewed API digest required}
+    platform: linux/amd64
+    profiles: [auth-recovery]
+    command: [node,dist/workers/authRecoveryWorker.js]
+    env_file: ${HUGO_MUTABLE_AUTH_WORKER_ENV_FILE:?private Auth worker environment required}
+    environment:
+      NODE_ENV: production
+      TRAVELGO_DEPLOYMENT_MODE: mutable-vps-demo-2148
+      TRAVELGO_COMPOSE_PROJECT: hugo_2148_mutable_vps_demo
+      TRAVELGO_DEPLOYMENT_IDENTITY_FILE: /run/identity/mutable.json
+      TRAVELGO_PRIVATE_PROXY_ENABLED: "true"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: hugo_2148_mutable_vps_demo
+      DB_USER: vps_demo_auth_worker
+      AUTH_EMAIL_OTP_ENABLED: "true"
+      WEB_FOUNDATION_ENABLED: "true"
+      WEB_ACCOUNT_SECURITY_ENABLED: "true"
+      AUTH_RECOVERY_WORKER_ENABLED: "true"
+      HOTEL_DOMAIN_ENABLED: "false"
+      REVIEW_PERSISTENT_WORKER_ENABLED: "false"
+      TRAVEL_WEB_WORKER_ENABLED: "false"
+      AGENT_CORE_LLM_ENABLED: "false"
+      AI_NATIVE_CONSULTATION_MODEL_ENABLED: "false"
+      LLM_LIVE_ENABLED: "false"
+    volumes:
+      - type: bind
+        source: ${HUGO_MUTABLE_IDENTITY_FILE:?private exact identity manifest required}
+        target: /run/identity/mutable.json
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [data]
+    mem_limit: 384m
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+  postgres:
+    image: ${HUGO_MUTABLE_POSTGIS_IMAGE:?reviewed PostGIS digest required}
+    platform: linux/amd64
+    env_file: ${HUGO_MUTABLE_DB_ENV_FILE:?private database environment required}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 15s
+      timeout: 4s
+      retries: 5
+    networks: [data]
+    mem_limit: 4g
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logs
+networks:
+  edge: {}
+  app: {internal: true}
+  data: {internal: true}
+volumes:
+  postgres_data: {}
+  media: {}

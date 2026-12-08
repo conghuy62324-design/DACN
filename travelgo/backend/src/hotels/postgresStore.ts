@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { assertSmokeHotelPrivileges, assertSmokeLedger, assertSmokeRow, SMOKE_IDENTITY, smokeManifest } from '../config/deploymentIdentity.js';
 import { assertLocalDemoLedger, assertLocalDemoRow, LOCAL_DEMO_IDENTITY, localDemoManifest } from '../config/localDemoIdentity.js';
 import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest } from '../config/gpuStageIdentity.js';
+import { assertMutableVpsLedger, assertMutableVpsRow, MUTABLE_VPS_IDENTITY, mutableVpsManifest } from '../config/mutableVpsIdentity.js';
 export const query = async (sql: string, bind: any[] = [], transaction?: Transaction): Promise<any[]> => sequelize.query(sql, { bind, transaction, type: QueryTypes.SELECT });
 export const camel = (r: any): Record<string, any> => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]));
 const numeric = (r: any, fields: string[]) => { const v = camel(r); for (const f of fields)
@@ -19,6 +20,13 @@ export async function assertHotelDatabase(client: any) {
     const smoke=smokeManifest(process.env);
     const demo=localDemoManifest(process.env);
     const gpuStage=gpuStageManifest(process.env);
+    const mutable=mutableVpsManifest(process.env);
+    if(mutable){
+        const [access]=(await client.query("SELECT r.rolinherit,has_database_privilege(current_user,current_database(),'CREATE') database_create,has_schema_privilege(current_user,'public','CREATE') public_create,pg_has_role(current_user,'vps_demo_migrator','MEMBER') migrator_member,pg_has_role(current_user,'vps_demo_auth','MEMBER') auth_member,pg_has_role(current_user,'vps_demo_team','MEMBER') team_member,current_setting('default_transaction_read_only') readonly,has_table_privilege('public.bookings','INSERT,UPDATE') booking_write,has_schema_privilege(current_user,'agent_reliability','USAGE') agent_schema_usage,pg_has_role(current_user,'hotel_lock_owner','MEMBER') lock_member FROM pg_roles r WHERE r.rolname=current_user")).rows;
+        assertMutableVpsRow({...r,...access},MUTABLE_VPS_IDENTITY.appRole);
+        if(access?.rolinherit!==false||access.migrator_member!==false||access.auth_member!==true||access.team_member!==true||access.readonly!=='off'||access.booking_write!==true||access.agent_schema_usage!==false||access.lock_member!==false)
+            throw Error('HOTEL_MUTABLE_PRIVILEGES_REJECTED');
+    }
     if(smoke)assertSmokeRow(r,SMOKE_IDENTITY.hotelRole);
     if(demo)assertLocalDemoRow(r,LOCAL_DEMO_IDENTITY.appRole);
     if(gpuStage){
@@ -47,7 +55,7 @@ export async function assertHotelDatabase(client: any) {
         process.env.HOTEL_PRODUCTION_READ_APPROVED!=='true'&&process.env.HOTEL_STAY_BOOKING_ENABLED!=='true';
     const isolated=process.env.NODE_ENV==='test'&&/(^|_)test(_|$)/.test(r.db)&&
         (r.role==='hotel_runtime'||scopedAcceptance||scopedReview||scopedBusiness||scopedLock)&&r.sentinel==='hugotravel-isolated-test-database-v1';
-    if((!productionRead&&!isolated&&!smoke&&!demo&&!stageRead)||r.db!==process.env.DB_NAME||r.rolsuper||r.rolcreatedb||r.rolcreaterole||r.rolbypassrls)
+    if((!productionRead&&!isolated&&!smoke&&!demo&&!stageRead&&!mutable)||r.db!==process.env.DB_NAME||r.rolsuper||r.rolcreatedb||r.rolcreaterole||r.rolbypassrls)
         throw Error('HOTEL_ISOLATED_RUNTIME_REQUIRED');
     if(smoke){
         const [access]=(await client.query("SELECT current_setting('default_transaction_read_only') readonly,EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','agent_reliability','hotel_lock') AND c.relkind IN ('r','p') AND (has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(c.oid,'UPDATE'))) writable")).rows;
@@ -68,12 +76,14 @@ export async function assertHotelDatabase(client: any) {
     const counts = (await client.query("SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='public')::int tables,(SELECT count(*) FROM schema_migrations)::int migrations")).rows[0];
     const reviewSchema=process.env.WEB_FOUNDATION_ENABLED==='true'&&counts.tables===61&&
         (counts.migrations===20||counts.migrations===21||counts.migrations===22);
+    const mutableSchema=!!mutable&&process.env.WEB_FOUNDATION_ENABLED==='true'&&counts.tables===69&&counts.migrations===25;
+    if(mutable&&!mutableSchema)throw Error('HOTEL_MUTABLE_SCHEMA_REQUIRED');
     if(smoke&&(counts.tables!==61||counts.migrations!==22))throw Error('HOTEL_SMOKE_SCHEMA_REQUIRED');
     if(demo&&(counts.tables!==61||counts.migrations!==22))throw Error('HOTEL_LOCAL_DEMO_SCHEMA_REQUIRED');
     if(stageRead&&(counts.tables!==61||counts.migrations!==22))throw Error('HOTEL_GPU_STAGE_SCHEMA_REQUIRED');
     if(scopedLock&&counts.migrations!==22)throw Error('HOTEL_LOCK_MIGRATION_REQUIRED');
     if(productionRead&&!reviewSchema)throw Error('HOTEL_PRODUCTION_SCHEMA_REQUIRED');
-    const webSchema = process.env.WEB_FOUNDATION_ENABLED === 'true' && counts.tables === 59 && counts.migrations === 19||reviewSchema;
+    const webSchema = process.env.WEB_FOUNDATION_ENABLED === 'true' && counts.tables === 59 && counts.migrations === 19||reviewSchema||mutableSchema;
     if (!webSchema && (counts.tables !== 52 || counts.migrations !== 18))
         throw Error('HOTEL_SCHEMA_52_18_REQUIRED');
     if (webSchema) {
@@ -101,6 +111,7 @@ export async function assertHotelDatabase(client: any) {
     if(smoke)await assertSmokeLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
     if(demo)await assertLocalDemoLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
     if(stageRead)await assertGpuStageLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
+    if(mutable)await assertMutableVpsLedger((sql)=>client.query(sql),path.resolve(__dirname,'../../../database/migrations'));
 }
 export async function hotelSnapshots(placeIds: string[], t: Transaction, stay?: import('./contracts.js').StayRequest): Promise<HotelReadSnapshot[]> {
     if (!placeIds.length) return [];

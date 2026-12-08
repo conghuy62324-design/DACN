@@ -5,6 +5,7 @@ import apiRouter from './routes/api.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { ENV } from './config/env.js';
 import {startReviewInsightWorker} from './services/reviewInsightService.js';
+import {siwcCallback} from './agent/siwcLocal.js';
 
 const app = express();
 startReviewInsightWorker();
@@ -34,6 +35,7 @@ app.use((req, res, next) => {
 });
 
 // Root welcome route
+app.get('/auth/callback', (req,res) => { void siwcCallback(req,res); });
 app.get('/', (req, res) => {
   res.json({
     message: 'Chào mừng đến với HuGo Travel Backend API! (MVC Architecture)',

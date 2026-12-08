@@ -4,7 +4,6 @@ import { AuditLog } from '../models/AuditLog.js';
 import { Business, BusinessType } from '../models/Business.js';
 import { BusinessMember } from '../models/BusinessMember.js';
 import { PartnerApplication, PartnerApplicationStatus } from '../models/PartnerApplication.js';
-import { UserRole } from '../models/UserRole.js';
 import { HttpError } from '../utils/httpError.js';
 
 export interface PartnerApplicationInput {
@@ -103,11 +102,11 @@ export class PartnerApplicationService {
           { businessId: business.id, userId: application.userId, permissions: ['MANAGE_BUSINESS', 'MANAGE_BOOKINGS'] },
           { transaction }
         );
-        await UserRole.findOrCreate({
-          where: { userId: application.userId, role: 'PARTNER' },
-          defaults: { userId: application.userId, role: 'PARTNER', grantedBy: actorUserId },
-          transaction,
-        });
+        // Sequelize findOrCreate creates a pg_temp function on PostgreSQL. Runtime has no TEMP grant.
+        await sequelize.query(
+          "INSERT INTO user_roles(user_id,role,granted_by) VALUES($1,'PARTNER',$2) ON CONFLICT(user_id,role) DO NOTHING",
+          { bind: [application.userId, actorUserId], transaction }
+        );
       }
 
       await AuditLog.create(

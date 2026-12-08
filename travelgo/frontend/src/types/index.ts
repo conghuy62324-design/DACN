@@ -137,7 +137,7 @@ export interface User {
   phone?: string;
 }
 
-export type UserRole = 'CUSTOMER' | 'PARTNER' | 'SUPER_ADMIN';
+export type UserRole = 'CUSTOMER' | 'PARTNER' | 'ADMIN' | 'SUPER_ADMIN';
 
 export type BusinessType = 'HOTEL' | 'HOMESTAY' | 'RESORT' | 'RESTAURANT' | 'TOUR_OPERATOR';
 

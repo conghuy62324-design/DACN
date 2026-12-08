@@ -1,16 +1,24 @@
-# ==============================================================================
+﻿# ==============================================================================
 # TravelGo - Script Backup Toàn Bộ Dự Án (TASK21.43)
 # Chạy trên máy HIỆN TẠI trước khi chuyển sang laptop mới
 # KHÔNG xóa, KHÔNG thay đổi dữ liệu gốc
 # ==============================================================================
 
 param(
-    [string]$BackupRoot = "C:\Users\Danh\Downloads\travelgo_migration",
-    [string]$ProjectDir = "C:\Users\Danh\Downloads\HCH\DACN\travelgo",
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'Downloads\travelgo_migration'),
+    [string]$ProjectDir = "",
     [string]$DBContainer = "travelgo_postgres",
     [string]$DBName = "travelgo_dev",
-    [string]$DBUser = "postgres"
+    [string]$DBUser = "postgres",
+    [string]$DemoAdminEmail = $env:TRAVELGO_DEMO_ADMIN_EMAIL
 )
+
+if ($DemoAdminEmail -and $DemoAdminEmail -notmatch '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$') {
+    throw 'DemoAdminEmail must be a valid email address.'
+}
+if (-not $ProjectDir) {
+    $ProjectDir = (Resolve-Path (Join-Path $PSScriptRoot '..\travelgo')).Path
+}
 
 $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $backupDir = Join-Path $BackupRoot $timestamp
@@ -77,14 +85,16 @@ if ($LASTEXITCODE -eq 0) {
 # --- Xác minh SUPER_ADMIN trong dump ---
 Write-Host ""
 Write-Host "[4/5] Xác minh SUPER_ADMIN trong database..." -ForegroundColor Cyan
-$adminCheck = docker exec $DBContainer psql -U $DBUser -d $DBName -tAc "SELECT email, role FROM users WHERE email = 'conghuy62324@gmail.com';" 2>$null
-if ($adminCheck -match "SUPER_ADMIN") {
-    Write-Host "  ✅ SUPER_ADMIN tồn tại: $adminCheck" -ForegroundColor Green
+if ($DemoAdminEmail) {
+    $adminCheck = docker exec $DBContainer psql -U $DBUser -d $DBName -tAc "SELECT email, role FROM users WHERE email = '$DemoAdminEmail';" 2>$null
+    if ($adminCheck -match 'SUPER_ADMIN') {
+        Write-Host '  SUPER_ADMIN found for configured demo email' -ForegroundColor Green
+    } else {
+        Write-Host '  SUPER_ADMIN not found for configured demo email' -ForegroundColor Yellow
+    }
 } else {
-    Write-Host "  ⚠️  CANH BAO: Không tìm thấy SUPER_ADMIN hoặc query lỗi." -ForegroundColor Yellow
-    Write-Host "  Kết quả query: '$adminCheck'" -ForegroundColor Gray
+    Write-Host '  Set TRAVELGO_DEMO_ADMIN_EMAIL privately to enable admin-email verification.' -ForegroundColor Yellow
 }
-
 # Kiểm tra AI data tables
 Write-Host "  Kiểm tra AI knowledge tables..." -ForegroundColor Gray
 $aiCheck = docker exec $DBContainer psql -U $DBUser -d $DBName -tAc "
@@ -147,11 +157,11 @@ docker exec travelgo_postgres pg_restore -U postgres -d travelgo_dev --no-owner 
 
 ### 3. Xác minh SUPER_ADMIN
 ```powershell
-docker exec travelgo_postgres psql -U postgres -d travelgo_dev -c "SELECT email, role FROM users WHERE email = 'conghuy62324@gmail.com';"
+docker exec travelgo_postgres psql -U postgres -d travelgo_dev -c "SELECT email, role FROM users WHERE email = '$DemoAdminEmail';"
 ```
 
 ## Tài khoản SUPER_ADMIN:
-- Email: conghuy62324@gmail.com
+- Email: $DemoAdminEmail
 - Mật khẩu: KHÔNG ĐỔI (dùng mật khẩu hiện tại)
 - Role: SUPER_ADMIN
 "@

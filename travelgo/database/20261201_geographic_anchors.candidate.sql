@@ -6,8 +6,10 @@ SET LOCAL search_path=public,pg_catalog;
 DO $$ BEGIN
  IF current_database()<>'hugo_2144_gpu_stage' OR current_user<>'stage_2144_migrator' OR
     (SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database())<>'hugotravel-2144-gpu-stage-v1' OR
-    (SELECT count(*) FROM public.schema_migrations)<>22 OR
+    (SELECT count(*) FROM public.schema_migrations)<>24 OR
     (SELECT checksum FROM public.schema_migrations WHERE filename='20261128_22_hotelstay_lock_pilot.sql')<>'915f18550888e8ea2e43bf6875318114027dc84437f5e70df58095cf87070d7f' OR
+    (SELECT checksum FROM public.schema_migrations WHERE filename='20261202_23_auth_email_otp.sql')<>'93564b02779c2c1323d7c97d4bf2820e668751fcfc0e32301a74ad7c5712bae4' OR
+    (SELECT checksum FROM public.schema_migrations WHERE filename='20261202_24_admin_team.sql')<>'c9433cb2fde7938dc58f92cc7ad492fcc553c0298273dc1f6078f5873c1920a6' OR
     to_regclass('public.geographic_anchors') IS NOT NULL OR
     to_regprocedure('public.hotel_normalize_vi(text)') IS NULL OR
     NOT EXISTS(SELECT 1 FROM pg_extension WHERE extname='postgis') THEN

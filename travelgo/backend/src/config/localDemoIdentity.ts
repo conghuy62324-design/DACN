@@ -18,11 +18,13 @@ export const LOCAL_DEMO_IDENTITY = Object.freeze({
   migrationCount: 22,
   migration22Sha256: '915f18550888e8ea2e43bf6875318114027dc84437f5e70df58095cf87070d7f',
 });
+const authMigration23 = '20261202_23_auth_email_otp.sql';
+const adminMigration24 = '20261202_24_admin_team.sql';
 
 type Manifest = typeof LOCAL_DEMO_IDENTITY;
 export function localDemoManifest(env: NodeJS.ProcessEnv): Manifest | null {
   const mode = env.TRAVELGO_DEPLOYMENT_MODE;
-  if (mode === undefined || mode === '' || mode === 'isolated-smoke-2142a' || mode === 'gpu-stage-2144') return null;
+  if (mode === undefined || mode === '' || mode === 'isolated-smoke-2142a' || mode === 'gpu-stage-2144' || mode === 'mutable-vps-demo-2148') return null;
   if (mode !== LOCAL_DEMO_IDENTITY.mode || env.NODE_ENV !== 'test') throw Error('LOCAL_DEMO_MODE_REJECTED');
   const filename = env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE;
   if (!filename || !path.isAbsolute(filename)) throw Error('LOCAL_DEMO_MANIFEST_REQUIRED');
@@ -53,8 +55,10 @@ export function assertLocalDemoRow(row: any, role: string, allowCreateRole = fal
 
 export async function assertLocalDemoLedger(query: (sql: string) => Promise<{rows: any[]}>, dir: string): Promise<void> {
   const { rows } = await query('SELECT filename, checksum FROM public.schema_migrations ORDER BY filename');
-  const names = readdirSync(dir).filter(n => n.endsWith('.sql')).sort();
-  if (rows.length !== 22 || names.length !== 22 || rows.some((r, i) => r.filename !== names[i])) throw Error('LOCAL_DEMO_LEDGER_REJECTED');
+  const source = readdirSync(dir).filter(n => n.endsWith('.sql') && n !== '20261204_25_auth_recovery_jobs.sql').sort();
+  const names = source.filter(n => n !== authMigration23 && n !== adminMigration24);
+  if (source.length !== 24 || source.at(-1) !== adminMigration24 || !source.includes(authMigration23) || rows.length !== 22 ||
+      names.length !== 22 || rows.some((r, i) => r.filename !== names[i])) throw Error('LOCAL_DEMO_LEDGER_REJECTED');
   for (const r of rows) {
     const hash = createHash('sha256').update(readFileSync(path.join(dir, r.filename))).digest('hex');
     if (hash !== r.checksum.trim() ||

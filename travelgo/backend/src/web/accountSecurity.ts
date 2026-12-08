@@ -4,6 +4,7 @@ import { AuthUser } from '../types/auth.js';
 import { User } from '../models/User.js';
 import { hashPassword, verifyPassword } from '../services/passwordService.js';
 import { AuthService } from '../services/authService.js';
+import { otpEnabled } from '../services/authOtpService.js';
 import { audit, fail, integer, notify, only, page, securityEnabled, sql, text, uuid, version } from './common.js';
 
 /** Only called AFTER the existing token signature/expiry validator. */
@@ -13,12 +14,15 @@ export const validatedWebSessionVersion=(user:AuthUser)=>validatedVersions.get(u
 export async function validateWebSession(user: AuthUser, signedToken: string): Promise<AuthUser> {
   if (!securityEnabled()) return user;
   const payload = JSON.parse(Buffer.from(signedToken.split('.')[0], 'base64url').toString('utf8'));
-  const rows = await sql(`SELECT u.id,u.full_name,u.email,u.role,COALESCE(s.status,'ACTIVE') status,COALESCE(s.token_version,0)::int token_version,
+  const rows = await sql(`SELECT u.id,u.full_name,u.email,u.role,${otpEnabled()?'u.email_verified_at,':''}COALESCE(s.status,'ACTIVE') status,COALESCE(s.token_version,0)::int token_version,
     COALESCE((SELECT jsonb_agg(role) FROM user_roles WHERE user_id=u.id),jsonb_build_array(CASE u.role WHEN 'admin' THEN 'SUPER_ADMIN' WHEN 'partner' THEN 'PARTNER' ELSE 'CUSTOMER' END)) roles
     FROM users u LEFT JOIN web_account_security s ON s.user_id=u.id WHERE u.id=$1`, [user.id]);
   const row = rows[0];
-  if (!row || row.status !== 'ACTIVE' || !Number.isSafeInteger(payload.sessionVersion ?? 0) || (payload.sessionVersion ?? 0) !== row.token_version) fail('SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.', 401);
-  const verified:AuthUser={id:row.id,email:row.email,fullName:row.full_name,roles:row.roles};
+  if (!row || row.status !== 'ACTIVE' || otpEnabled() && !row.email_verified_at ||
+      !Number.isSafeInteger(payload.sessionVersion ?? 0) || (payload.sessionVersion ?? 0) !== row.token_version)
+    fail('SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.', 401);
+  const verified:AuthUser={id:row.id,email:row.email,fullName:row.full_name,roles:row.roles,
+    authTime:user.authTime,otpVerified:user.otpVerified===true};
   validatedVersions.set(verified,row.token_version);
   return verified;
 }
@@ -34,7 +38,7 @@ const publicColumns = `u.id,u.full_name "fullName",u.email,u.phone,u.avatar_url 
  (SELECT count(*)::int FROM business_members WHERE user_id=u.id) "businessCount",(SELECT count(*)::int FROM bookings WHERE user_id=u.id) "bookingCount"`;
 export async function listUsers(q: any) {
   only(q, ['page','limit','search','role','status']); const p = page(q), search = q.search === undefined ? '' : text(q.search, 120, 0);
-  if (q.role !== undefined && !['CUSTOMER','PARTNER','SUPER_ADMIN'].includes(q.role) || q.status !== undefined && !['ACTIVE','SUSPENDED'].includes(q.status)) fail('WEB_USER_FILTER', 'Bộ lọc không hợp lệ.');
+  if (q.role !== undefined && !['CUSTOMER','PARTNER','ADMIN','SUPER_ADMIN'].includes(q.role) || q.status !== undefined && !['ACTIVE','SUSPENDED'].includes(q.status)) fail('WEB_USER_FILTER', 'Bộ lọc không hợp lệ.');
   const where = `WHERE ($1='' OR u.full_name ILIKE $1 OR u.email ILIKE $1) AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM user_roles WHERE user_id=u.id AND role=$2)) AND ($3::text IS NULL OR COALESCE(s.status,'ACTIVE')=$3)`;
   const bind = [search ? '%' + search.replace(/[\\%_]/g, '\\$&') + '%' : '', q.role || null, q.status || null];
   const total = (await sql(`SELECT count(*)::int n FROM users u LEFT JOIN web_account_security s ON s.user_id=u.id ${where}`, bind))[0].n;
@@ -54,7 +58,7 @@ export async function manageUser(actor: string, id: string, body: any, kind: 'st
     const user = (await sql('SELECT id,role FROM users WHERE id=$1 FOR UPDATE',[id],t))[0]; if (!user) fail('USER_NOT_FOUND','Không tìm thấy tài khoản.',404);
     const roles = await sql('SELECT role FROM user_roles WHERE user_id=$1',[id],t);
     const protectedIds = (process.env.WEB_PROTECTED_USER_IDS || '').split(',');
-    if (id === actor || id === 'bae330d6-c3cb-462e-839e-cf07d73a64d2' || protectedIds.includes(id) || user.role === 'admin' || roles.some(r=>r.role==='SUPER_ADMIN')) fail('PROTECTED_ACCOUNT','Không được thay đổi tài khoản được bảo vệ hoặc chính mình.',403);
+    if (id === actor || id === 'bae330d6-c3cb-462e-839e-cf07d73a64d2' || protectedIds.includes(id) || user.role === 'admin' || roles.some(r=>r.role==='ADMIN'||r.role==='SUPER_ADMIN')) fail('PROTECTED_ACCOUNT','Không được thay đổi tài khoản được bảo vệ hoặc chính mình.',403);
     await sql('INSERT INTO web_account_security(user_id) VALUES($1) ON CONFLICT DO NOTHING',[id],t);
     const old = (await sql('SELECT status,status_reason,version::int FROM web_account_security WHERE user_id=$1 FOR UPDATE',[id],t))[0]; version(old.version,body.version);
     if (kind === 'roles') {

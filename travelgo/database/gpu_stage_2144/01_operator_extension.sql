@@ -1,4 +1,4 @@
--- TASK21.45 PREPARED ONLY. Approved operator, new DB only, before migrations 01-22.
+-- TASK21.48-AUTH-C candidate. Approved operator, new DB only, before migrations 01-24.
 DO $$ BEGIN
   IF current_database()<>'hugo_2144_gpu_stage' OR
      (SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database())

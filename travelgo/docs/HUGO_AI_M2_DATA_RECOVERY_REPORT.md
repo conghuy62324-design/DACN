@@ -233,7 +233,7 @@ Lưu consent receipt/version tách khỏi text; dataset chỉ mang pseudonymous 
 
 Người dùng cần thực hiện:
 
-1. Gửi email từ tài khoản trường tới `kietnv@uit.edu.vn`, kèm DOI/bài báo và hỏi bằng văn bản:
+1. Gửi email từ tài khoản trường tới `[private university email]`, kèm DOI/bài báo và hỏi bằng văn bản:
    - quyền academic/non-commercial training;
    - có được upload snapshot lên **private Kaggle** không;
    - có được lưu/chia sẻ model artifact, metrics và thesis excerpts không;
@@ -241,7 +241,7 @@ Người dùng cần thực hiện:
    - consent/anonymization của student feedback;
    - xác nhận version 1.0 và hashes hoặc chấp nhận nine-file hashes ở mục 3.
 2. Trên Hugging Face, đăng nhập và gửi access request cho `vanhai123/vietnamese-social-comments`; lưu nguyên văn điều kiện được hiển thị, thời điểm accept và approval email.
-3. Email `vanhai11203@gmail.com` hỏi source-by-source rights, platform collection permission, author consent, annotation protocol, PII removal, private Kaggle/model-artifact permissions và commercial restriction.
+3. Email `[private email]` hỏi source-by-source rights, platform collection permission, author consent, annotation protocol, PII removal, private Kaggle/model-artifact permissions và commercial restriction.
 4. Không tải HAMOS mirror. Với M2-B, dừng HAMOS; chỉ liên hệ contributor nếu muốn nghiên cứu M7 aspect sau này.
 
 ### H4–H12: chuẩn bị first-party pilot

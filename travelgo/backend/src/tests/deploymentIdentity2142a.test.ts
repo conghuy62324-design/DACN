@@ -55,7 +55,7 @@ test('G06 wrong host, port and environment rejected', () => {
   }
 });
 test('G07 exact 22 migration checksums required', async () => {
-  const files = readdirSync(migrations).filter(name => name.endsWith('.sql')).sort();
+  const files = readdirSync(migrations).filter(name => name.endsWith('.sql') && !['20261202_23_auth_email_otp.sql','20261202_24_admin_team.sql','20261204_25_auth_recovery_jobs.sql'].includes(name)).sort();
   const rows = files.map(filename => ({ filename, checksum: createHash('sha256').update(readFileSync(path.join(migrations, filename))).digest('hex') }));
   assert.equal(rows.length, 22);
   assert.equal(rows.at(-1)?.checksum, SMOKE_IDENTITY.migration22Sha256);
@@ -99,7 +99,8 @@ test('G12 shared coordination is mandatory in smoke', () => {
 });
 test('G14 raw SQL source pin remains 22/22', () => {
   const files = readdirSync(migrations).filter(name => name.endsWith('.sql'));
-  assert.equal(files.length, 22);
+  assert.equal(files.length, 25);
+  assert.equal(files.filter(name => !['20261202_23_auth_email_otp.sql','20261202_24_admin_team.sql','20261204_25_auth_recovery_jobs.sql'].includes(name)).length, 22);
   const digest = createHash('sha256').update(readFileSync(path.join(migrations, '20261128_22_hotelstay_lock_pilot.sql'))).digest('hex');
   assert.equal(digest, SMOKE_IDENTITY.migration22Sha256);
 });

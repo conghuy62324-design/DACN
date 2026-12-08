@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { AuthLayout } from '../components/account/AuthLayout';
 import { AccountField, PasswordField } from '../components/account/AccountField';
 import { EMAIL_PATTERN, friendlyError, serverFieldErrors } from '../components/account/accountErrors';
+import { AuthService, pendingOtp, type PendingOtp } from '../services/authService';
+import { OtpChallengeForm } from '../components/account/OtpChallengeForm';
 
 type LoginField = 'email' | 'password';
 
@@ -21,12 +23,14 @@ function validate(email: string, password: string): Partial<Record<LoginField, s
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login } = useAuth();
+  const { login, verifyLogin } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<LoginField, string>>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [pending, setPending] = useState<PendingOtp | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
@@ -48,7 +52,8 @@ export const LoginPage: React.FC = () => {
     setSubmitting(true);
     try {
       const signedInUser = await login(email, password);
-      const fallback = signedInUser.roles.includes('SUPER_ADMIN')
+      if (pendingOtp(signedInUser)) { setPending(signedInUser); setPassword(''); return; }
+      const fallback = signedInUser.roles.includes('SUPER_ADMIN') || signedInUser.roles.includes('ADMIN')
         ? '/admin'
         : signedInUser.roles.includes('PARTNER')
           ? '/partner'
@@ -59,6 +64,7 @@ export const LoginPage: React.FC = () => {
         : fallback;
       navigate(destination, { replace: true });
     } catch (requestError: any) {
+      if (requestError?.code === 'EMAIL_UNVERIFIED') setNeedsVerification(true);
       const { fields, rest } = serverFieldErrors<LoginField>(requestError, { email: /^Email/i, password: /^Mật khẩu/i });
       setFieldErrors(fields);
       if (Object.keys(fields).length) {
@@ -70,6 +76,18 @@ export const LoginPage: React.FC = () => {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const finishLogin = async (code: string) => {
+    if (!pending) return;
+    if (pending.purpose === 'registration') {
+      await AuthService.verifyRegistration(pending.challengeId, code);
+      setPending(null); setNeedsVerification(false); setError('Email đã xác minh. Hãy đăng nhập để nhận mã đăng nhập.'); return;
+    }
+    const signedInUser = await verifyLogin(pending.challengeId, code);
+    const fallback = signedInUser.roles.includes('SUPER_ADMIN') || signedInUser.roles.includes('ADMIN') ? '/admin' : signedInUser.roles.includes('PARTNER') ? '/partner' : '/';
+    const requested = (location.state as { from?: string } | null)?.from;
+    navigate(requested?.startsWith('/') && !requested.startsWith('//') && !requested.includes('\\') ? requested : fallback, { replace: true });
   };
 
   const clearFieldError = (field: LoginField) => {
@@ -90,7 +108,8 @@ export const LoginPage: React.FC = () => {
         </>
       }
     >
-      <form onSubmit={handleSubmit} className="hg-auth__form" noValidate aria-busy={submitting}>
+      {pending ? <OtpChallengeForm challenge={pending} onVerify={finishLogin}
+        onResend={async () => setPending(await AuthService.resendOtp(pending.challengeId, pending.purpose))} /> : <form onSubmit={handleSubmit} className="hg-auth__form" noValidate aria-busy={submitting}>
         {error && (
           <div role="alert" className="hg-acc-notice hg-acc-notice--error">
             <AlertCircle size={18} aria-hidden="true" />
@@ -135,7 +154,12 @@ export const LoginPage: React.FC = () => {
           {submitting && <Loader2 size={18} className="hg-acc-spin" aria-hidden="true" />}
           <span>{submitting ? 'Đang đăng nhập…' : 'Đăng nhập ngay'}</span>
         </button>
-      </form>
+        {needsVerification && <button type="button" className="underline" disabled={submitting} onClick={async () => {
+          setSubmitting(true); setError(''); try { setPending(await AuthService.requestRegistrationVerification(email, password)); setPassword(''); }
+          catch (e) { setError(friendlyError(e, 'Chưa gửi được mã xác minh.')); } finally { setSubmitting(false); }
+        }}>Gửi mã xác minh email</button>}
+        <Link to="/forgot-password" className="underline">Quên mật khẩu?</Link>
+      </form>}
     </AuthLayout>
   );
 };

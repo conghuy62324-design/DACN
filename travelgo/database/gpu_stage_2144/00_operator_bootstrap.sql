@@ -22,4 +22,4 @@ REVOKE ALL ON DATABASE hugo_2144_gpu_stage FROM PUBLIC;
 GRANT CONNECT ON DATABASE hugo_2144_gpu_stage TO stage_2144_runtime,stage_2144_agent_state,stage_2144_review_worker;
 
 -- Stop this file here. The approved operator installs PostGIS in the new database
--- with 01_operator_extension.sql before the migrator is allowed to run 01-22.
+-- with 01_operator_extension.sql before the migrator is allowed to run 01-24.

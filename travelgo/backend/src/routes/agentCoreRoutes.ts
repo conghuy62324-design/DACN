@@ -2,10 +2,14 @@ import { Router, type ErrorRequestHandler } from 'express';
 import { authenticate, requireRoles, type AuthenticatedRequest } from '../middlewares/authMiddleware.js';
 import { AgentCoreService } from '../services/agentCoreService.js';
 import { HttpError } from '../utils/httpError.js';
+import {siwcStart,siwcStatus,siwcDisconnect} from '../agent/siwcLocal.js';
 export function createAgentCoreRouter(service = new AgentCoreService()) {
     const r = Router();
     r.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
     r.use(authenticate, requireRoles('CUSTOMER'));
+    r.get('/chatgpt/status',async(req:AuthenticatedRequest,res,next)=>{try{res.json({success:true,data:await siwcStatus(req.user!.id)});}catch(e){next(e);}});
+    r.post('/chatgpt/start',(req:AuthenticatedRequest,res,next)=>{try{res.json({success:true,data:siwcStart(req.user!.id)});}catch(e){next(e);}});
+    r.post('/chatgpt/disconnect',async(req:AuthenticatedRequest,res,next)=>{try{res.json({success:true,data:await siwcDisconnect(req.user!.id)});}catch(e){next(e);}});
     r.get('/privacy', (req: AuthenticatedRequest, res) => res.json({ success: true, data: service.privacy(req.user) }));
     r.post('/chat', async (req: AuthenticatedRequest, res, next) => { const abort = new AbortController(), close = () => { if (!res.writableEnded)
         abort.abort(); }; res.on('close', close); try {

@@ -8,6 +8,7 @@ import '../../styles/hg-account.css';
 export const roleLabels: Record<UserRole, string> = {
   CUSTOMER: 'Khách hàng',
   PARTNER: 'Đối tác',
+  ADMIN: 'Quản trị viên',
   SUPER_ADMIN: 'Quản trị viên',
 };
 

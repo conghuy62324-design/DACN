@@ -19,6 +19,8 @@ export const SMOKE_IDENTITY = Object.freeze({
 });
 
 export type SmokeManifest = typeof SMOKE_IDENTITY & { expiresAt: string };
+const authMigration23 = '20261202_23_auth_email_otp.sql';
+const adminMigration24 = '20261202_24_admin_team.sql';
 const fixedKeys = Object.keys(SMOKE_IDENTITY);
 const allKeys = [...fixedKeys, 'expiresAt'].sort();
 
@@ -28,7 +30,7 @@ export function smokeManifest(env: NodeJS.ProcessEnv, now = Date.now()): SmokeMa
     if (env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE) throw Error('DEPLOYMENT_IDENTITY_MODE_REQUIRED');
     return null;
   }
-  if (mode === 'local-demo-2142' || mode === 'gpu-stage-2144') return null;
+  if (mode === 'local-demo-2142' || mode === 'gpu-stage-2144' || mode === 'mutable-vps-demo-2148') return null;
   if (mode !== SMOKE_IDENTITY.mode || env.NODE_ENV !== 'test') throw Error('DEPLOYMENT_IDENTITY_MODE_REJECTED');
   const filename = env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE;
   if (!filename || !path.isAbsolute(filename)) throw Error('DEPLOYMENT_IDENTITY_MANIFEST_REQUIRED');
@@ -87,8 +89,10 @@ export async function assertSmokeLedger(
   migrationDirectory: string,
 ): Promise<void> {
   const { rows } = await query('SELECT filename, checksum FROM public.schema_migrations ORDER BY filename');
-  const expectedFiles = readdirSync(migrationDirectory).filter(name => name.endsWith('.sql')).sort();
-  if (rows.length !== SMOKE_IDENTITY.migrationCount || expectedFiles.length !== SMOKE_IDENTITY.migrationCount ||
+  const sourceFiles = readdirSync(migrationDirectory).filter(name => name.endsWith('.sql') && name !== '20261204_25_auth_recovery_jobs.sql').sort();
+  const expectedFiles = sourceFiles.filter(name => name !== authMigration23 && name !== adminMigration24);
+  if (sourceFiles.length !== 24 || sourceFiles.at(-1) !== adminMigration24 || !sourceFiles.includes(authMigration23) ||
+      rows.length !== SMOKE_IDENTITY.migrationCount || expectedFiles.length !== SMOKE_IDENTITY.migrationCount ||
       rows.some((entry, index) => entry.filename !== expectedFiles[index])) {
     throw Error('DEPLOYMENT_IDENTITY_LEDGER_REJECTED');
   }

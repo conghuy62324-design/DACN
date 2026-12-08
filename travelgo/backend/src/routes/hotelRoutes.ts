@@ -1,6 +1,6 @@
 import express, { Router } from 'express';
 import { sequelize } from '../config/database.js';
-import { authenticate, requireRoles } from '../middlewares/authMiddleware.js';
+import { authenticate, requireRoles, requireAdminPermission } from '../middlewares/authMiddleware.js';
 import { query, PostgresHotelStore } from '../hotels/postgresStore.js';
 import { HotelReadService } from '../services/hotelReadService.js';
 import { hotelIdentitySearchQuery } from '../hotels/readModel.js';
@@ -41,7 +41,7 @@ hotelMedia.get('/:id', wrap(async (req: any, res: any) => { const rows = await q
     hotelError('HOTEL_MEDIA_NOT_FOUND', 'Không tìm thấy ảnh công khai.', 404); res.set('Cache-Control', 'no-store'); await new Promise<void>((resolve, reject) => res.sendFile(mediaPath(rows[0].storage_key), (e: any) => e ? reject(e) : resolve())); }));
 export function managementHotels(admin = false) {
     const r = Router();
-    r.use(enabled, authenticate, requireRoles(admin ? 'SUPER_ADMIN' : 'PARTNER'));
+    r.use(enabled, authenticate, admin ? requireAdminPermission('APPROVE_HOTELS') : requireRoles('PARTNER'));
     r.get('/', wrap((req: any) => m.listManaged(req.user.id, admin)));
     if (!admin)
         r.post('/', wrap((req: any) => m.createHotel(req.user.id, req.body)));

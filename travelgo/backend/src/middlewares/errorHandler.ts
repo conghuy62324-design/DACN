@@ -12,6 +12,6 @@ export function errorHandler(err: any, req: Request, res: Response, next: NextFu
     success: false,
     message,
     code: err.code,
-    stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
+    stack: process.env.NODE_ENV === 'development' && !req.originalUrl.startsWith('/api/auth') ? err.stack : undefined,
   });
 }
