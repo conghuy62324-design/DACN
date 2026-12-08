@@ -65,7 +65,7 @@ const startServer = async () => {
   if (process.env.AUTH_EMAIL_OTP_ENABLED === 'true') await assertOtpDatabaseReady();
   const privateProxy=ENV.NODE_ENV==='production'&&process.env.TRAVELGO_PRIVATE_PROXY_ENABLED==='true';
   // The smoke API has no published port; its gateway reaches it over the private app network.
-  const bindHost=smoke||demo||gpuStage||mutableVps?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
+  const bindHost=process.env.SIWC_LOCAL_ENABLED==='true'?'127.0.0.1':smoke||demo||gpuStage||mutableVps?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
   const server = app.listen(ENV.PORT, bindHost, () => {
     console.log(`=======================================================`);
     console.log(`🚀 HuGo Travel API Server đang chạy tại: http://localhost:${ENV.PORT}`);

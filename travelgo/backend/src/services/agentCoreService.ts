@@ -139,7 +139,7 @@ export class AgentCoreService {
     private nativeModelCounters:Partial<Record<ReturnType<typeof nativeFallbackReason>|'source_changed'|'service_suggested'|'selection_validated',number>>={};
     nativeModelMetrics(){return {...this.nativeModelCounters};}
     constructor(d: Dependencies = {}) { this.webRetrieval=d.webRetrieval||this.webRetrieval; this.knowledge=d.knowledge || this.knowledge; this.language=d.language || this.language; this.catalog = d.catalog || new RegisteredCatalogService(); this.provider = d.provider || configuredCoreProvider(); this.limits = d.limits || agentRequestLimits; this.store = d.store || new LocalVerifiedHistoryStore(); this.now = d.now || Date.now; this.planner = d.planner || TourPlannerService.generatePersonalizedItinerary.bind(TourPlannerService); this.trips = d.trips || TripSessionService; this.guard = d.writeGuard || assertPublicStagingWrite; this.timer = setInterval(() => this.sweep(), 60000); this.timer.unref(); }
-    privacy(user?: AuthUser) { return { ...CORE_NOTICE, modelConfigured: this.provider.configured, greeting: accountGreeting(user?.fullName), languageStatus: this.provider.configured ? 'configured_not_health_checked' : 'disabled' }; }
+    privacy(user?: AuthUser) { const configured=this.provider.configuredFor?.(user?.id||'')??this.provider.configured;return { ...CORE_NOTICE, modelConfigured: configured, greeting: accountGreeting(user?.fullName), languageStatus: configured ? 'configured_not_health_checked' : 'disabled' }; }
     dispose() { clearInterval(this.timer); this.store.dispose(); this.states.clear(); }
     private sweep() { for (const [id, s] of this.states)
         if (s.expires <= this.now())
@@ -152,6 +152,7 @@ export class AgentCoreService {
         return withVietnameseNormalizationScope(()=>this.chatTurn(user,body,signal));
     }
     private async chatTurn(user: AuthUser, body: any, outer: AbortSignal) {
+        const providerConfigured=()=>this.provider.configuredFor?.(user.id)??this.provider.configured;
         if (!user?.id)
             throw new HttpError(401, 'Cần đăng nhập.', 'AUTH_REQUIRED');
         if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['message', 'language', 'conversation', 'consentVersion', 'intentVersion', 'filters', 'selection', 'selectedIds', 'tripId', 'useTripContext', 'adults', 'children'].includes(k)) || body.intentVersion !== undefined && ![CORE_INTENT_V2,NATURAL_CHAT_V3].includes(body.intentVersion) || body.useTripContext !== undefined && typeof body.useTripContext !== 'boolean' || typeof body.message !== 'string' || !body.message.trim() || body.message.length > 2000)
@@ -187,9 +188,9 @@ export class AgentCoreService {
         const immutableScenario=s.intentVersion===NATURAL_CHAT_V3&&intelligentPlanningEnabled()&&planningHypothesis(body.message)&&!body.selection&&!body.selectedIds&&!body.tripId;
         s.ticket=immutableScenario&&pendingTicket&&!pendingTicket.used&&pendingTicket.expires>this.now()?pendingTicket:undefined;
         if(s.ticket)s.ticket.revision=s.revision;
-        let modelInvoked = false,modelCallCount=0,allowSecondModelCall=false;
+        let modelInvoked = false,modelCallCount=0,allowSecondModelCall=process.env.SIWC_LOCAL_ENABLED==='true'&&this.provider.external===true;
         const privacy=projectModelMessage(body.message);
-        const askModel=(input:import('../agent/provider.js').ProviderRequest,signal:AbortSignal)=>{if(modelCallCount>=(allowSecondModelCall?2:1))throw new HttpError(409,'Đã hết số lượt model cho turn này.','AGENT_MODEL_CALL_LIMIT');serializeCoreRequest(input);modelCallCount++;modelInvoked=true;return this.provider.generate(input,signal);};
+        const askModel=(input:import('../agent/provider.js').ProviderRequest,signal:AbortSignal)=>{if(modelCallCount>=(allowSecondModelCall?2:1))throw new HttpError(409,'Đã hết số lượt model cho turn này.','AGENT_MODEL_CALL_LIMIT');serializeCoreRequest(input);modelCallCount++;modelInvoked=true;return this.provider.generate({...input,ownerId:user.id},signal);};
         let allowedPreferences:any[]=[];
         let preferenceFollowUp=false;
         let languageSnapshot:LanguageSnapshot|undefined,languageResolution:LanguageResolution={status:'NONE',evidence:[]},adaptiveRead:ReturnType<typeof languageInterpretation>;
@@ -221,7 +222,7 @@ export class AgentCoreService {
                 Promise.resolve().then(()=>{requestSignal.throwIfAborted();return work();}).then(value=>{cleanup();try{current();resolve(value);}catch(e){reject(e);}},error=>{cleanup();reject(error);});
             });
         };
-        const reply = (status: string, text: string, extra: any = {}) => { current();if(natural)text=text.replace(/(?:destination:[a-z0-9-]+|area:\d{2}:[a-z0-9-]+)/g,id=>resolveLocation(id)?.catalogName||'địa điểm chưa xác minh').replace(/priceFrom/g,'giá tham khảo').replace(/planner T11-B/g,'lập kế hoạch TravelGo').replace(/GROUP_VND_V1/g,'dự toán VND cho cả nhóm').replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g,(_,year,month,day)=>day+'/'+month+'/'+year).replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi,'mã đã ẩn'); const languageExtra:any={};if(natural&&adaptiveLanguageEnabled()){const l=s.language||={session:[]};l.feedback={id:randomUUID(),revision:s.revision,expires:s.expires,used:false};languageExtra.languageFeedback={id:l.feedback.id,revision:s.revision};if(l.confirmed&&l.confirmed.revision===s.revision&&!l.confirmed.used)languageExtra.languageLearning={candidateId:l.confirmed.id,expression:l.confirmed.expression,conceptId:l.confirmed.conceptId,label:languageConcept(l.confirmed.conceptId)!.label,purpose:'SAVE_PERSONAL',expiresAt:new Date(l.confirmed.expires).toISOString(),policyVersion:LANGUAGE_POLICY};if(languageResolution.evidence.length)languageExtra.languageUnderstanding={status:languageResolution.status,evidence:controlledLanguageEvidence(languageResolution)};}return { status, reply: text, ...extra,...(s.hotelConstraints?{hotelConstraints:structuredClone(s.hotelConstraints)}:{}),...(pendingMemoryOffer?{memoryCandidates:pendingMemoryOffer}:{}),...(s.boundTrip?{editingTrip:{id:s.boundTrip.id,title:s.boundTrip.title}}:{}),...languageExtra,...(advanced&&s.consultant?.dialogue?{dialogue:dialogueSummary(s.consultant.dialogue)}:{}), conversation: { ...turn.metadata(), mode: 'CORE_VERIFIED' }, model: { invoked: modelInvoked, role:modelRole, rawNlu: modelInvoked && (!natural || modelRole==='nlu_proposal') ? 'REQUIRES_INDEPENDENT_SCORING' : 'NOT_EVALUATED' }, ...(s.intentVersion ? { intent: { version: s.intentVersion, authority: modelInvoked && (!natural || modelRole==='nlu_proposal') ? 'MODEL_SUGGESTION_ONLY' : 'SERVER_VERIFIED' } } : {}), ...(natural?{languageStatus:this.provider.configured?'configured_not_health_checked':'disabled',verifiedTravel:Object.fromEntries([...Object.entries(s.proof?.values||{}).filter(([k])=>s.proof?.states[k]==='SET'),...Object.entries(s.proof?.optionalValues||{}).filter(([k])=>s.proof?.optionalStates?.[k]==='SET')])}:{}) }; };
+        const reply = (status: string, text: string, extra: any = {}) => { current();if(natural)text=text.replace(/(?:destination:[a-z0-9-]+|area:\d{2}:[a-z0-9-]+)/g,id=>resolveLocation(id)?.catalogName||'địa điểm chưa xác minh').replace(/priceFrom/g,'giá tham khảo').replace(/planner T11-B/g,'lập kế hoạch TravelGo').replace(/GROUP_VND_V1/g,'dự toán VND cho cả nhóm').replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g,(_,year,month,day)=>day+'/'+month+'/'+year).replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi,'mã đã ẩn'); const languageExtra:any={};if(natural&&adaptiveLanguageEnabled()){const l=s.language||={session:[]};l.feedback={id:randomUUID(),revision:s.revision,expires:s.expires,used:false};languageExtra.languageFeedback={id:l.feedback.id,revision:s.revision};if(l.confirmed&&l.confirmed.revision===s.revision&&!l.confirmed.used)languageExtra.languageLearning={candidateId:l.confirmed.id,expression:l.confirmed.expression,conceptId:l.confirmed.conceptId,label:languageConcept(l.confirmed.conceptId)!.label,purpose:'SAVE_PERSONAL',expiresAt:new Date(l.confirmed.expires).toISOString(),policyVersion:LANGUAGE_POLICY};if(languageResolution.evidence.length)languageExtra.languageUnderstanding={status:languageResolution.status,evidence:controlledLanguageEvidence(languageResolution)};}return { status, reply: text, ...extra,...(s.hotelConstraints?{hotelConstraints:structuredClone(s.hotelConstraints)}:{}),...(pendingMemoryOffer?{memoryCandidates:pendingMemoryOffer}:{}),...(s.boundTrip?{editingTrip:{id:s.boundTrip.id,title:s.boundTrip.title}}:{}),...languageExtra,...(advanced&&s.consultant?.dialogue?{dialogue:dialogueSummary(s.consultant.dialogue)}:{}), conversation: { ...turn.metadata(), mode: 'CORE_VERIFIED' }, model: { invoked: modelInvoked, role:modelRole, rawNlu: modelInvoked && (!natural || modelRole==='nlu_proposal') ? 'REQUIRES_INDEPENDENT_SCORING' : 'NOT_EVALUATED' }, ...(s.intentVersion ? { intent: { version: s.intentVersion, authority: modelInvoked && (!natural || modelRole==='nlu_proposal') ? 'MODEL_SUGGESTION_ONLY' : 'SERVER_VERIFIED' } } : {}), ...(natural?{languageStatus:providerConfigured()?'configured_not_health_checked':'disabled',verifiedTravel:Object.fromEntries([...Object.entries(s.proof?.values||{}).filter(([k])=>s.proof?.states[k]==='SET'),...Object.entries(s.proof?.optionalValues||{}).filter(([k])=>s.proof?.optionalStates?.[k]==='SET')])}:{}) }; };
         const languageFence=async()=>{if(languageSnapshot){const fresh=await read(()=>this.language.snapshot(user.id,body.message));current();if(fresh.stamp!==languageSnapshot.stamp)throw new HttpError(409,'Quyền hoặc cách diễn đạt vừa thay đổi; bạn gửi lại yêu cầu nhé.','AGENT_LANGUAGE_CHANGED');}};
         let earlyCostCriteria=natural&&costIntelligenceEnabled()?readCostCriteria(body.message,s!.proof?.values||{},s!.costCriteria):undefined;
         if(earlyCostCriteria?.query?.referential&&!earlyCostCriteria.query.category){
@@ -262,7 +263,7 @@ export class AgentCoreService {
                 let modelProseAccepted=false;
                 const options=Object.keys(facts).filter(k=>/^option\.\d+$/.test(k)).slice(0,3),defaults=options.length?options:Object.hasOwn(facts,'plan')?['plan']:[];
                 if(defaults.length){chosenFacts=defaults;text=renderGrounded({kind:'grounded',lead:'suggestion',factIds:defaults},facts);}
-                if(this.provider.configured&&!modelInvoked&&Object.keys(facts).length)try {
+                if(providerConfigured()&&!modelInvoked&&Object.keys(facts).length)try {
                     const freshPreferences=s.consultant?.useSavedPreferences===false?[]:await read(()=>CustomerMemoryService.forAdvice(user.id).catch(()=>[]));current();
                     if(hash(freshPreferences)!==hash(allowedPreferences))throw new HttpError(409,'Quyền hoặc sở thích vừa thay đổi; hãy gửi lại yêu cầu.','AGENT_MEMORY_CHANGED');
                     const offeredFacts:Record<string,any>=boundedGroundingFacts(facts);
@@ -326,7 +327,7 @@ export class AgentCoreService {
             return reply(status,text,extra);
         };
         try {
-            if(natural&&llmFirstOrchestrationEnabled()&&this.provider.configured&&this.provider.external!==true&&
+            if(natural&&llmFirstOrchestrationEnabled()&&providerConfigured()&&this.provider.external!==true&&
                 !body.language&&!body.selection&&!body.selectedIds&&!body.tripId&&!body.useTripContext){
                 allowSecondModelCall=true;
                 const freshProof=mergeCorePlanProof(s.proof,body.message);if(freshProof)s.proof=freshProof;
@@ -490,7 +491,7 @@ export class AgentCoreService {
                 const dynamicLocations=needsDynamicArea?locationsWithCatalog(await read(()=>withinDeadline(()=>this.catalog.eligible(),5000))):[];
                 const decision=readNativeHotelTurn(body.message,s.nativeHotel,legacyLocation,dynamicLocations);
                 if(decision.handled){
-                    const modelEnabled=process.env.AI_NATIVE_CONSULTATION_MODEL_ENABLED==='true'&&this.provider.configured&&this.provider.external!==true;
+                    const modelEnabled=process.env.AI_NATIVE_CONSULTATION_MODEL_ENABLED==='true'&&providerConfigured()&&this.provider.external!==true;
                     const count=(key:keyof typeof this.nativeModelCounters)=>{this.nativeModelCounters[key]=(this.nativeModelCounters[key]??0)+1;};
                     const invokeNative=async<T>(input:ProviderRequest,role:NonNullable<typeof modelRole>,signal:AbortSignal,ms:number,verify:(raw:unknown)=>T)=>{
                         try{
@@ -802,16 +803,35 @@ export class AgentCoreService {
                 if(natural){
                     if(geoEvidence?.ambiguous&&!geoEvidence.uncertain)return reply('needs_input',`Cách viết này có thể chỉ ${[...new Set(geoEvidence.candidates.map(c=>c.name))].join(' hoặc ')}. Bạn muốn chọn địa điểm nào? Mình chưa thay đổi thông tin.`);
                     if(!privacy.text.replaceAll('[đã ẩn]','').replace(/[\s;,]+/g,''))return reply('needs_input','Bạn chỉ cần cho mình biết yêu cầu du lịch; hãy bỏ thông tin riêng tư hoặc thông tin đăng nhập nhé.');
-                    if(!this.provider.configured){const clarification=fuzzyProposal();if(clarification)return clarification;const budgetQuestion=ambiguousBudgetQuestion(body.message);if(budgetQuestion){(s.natural||={}).awaiting='budget';return reply('needs_input',budgetQuestion);}return reply('needs_input','AI hiểu ngôn ngữ tự nhiên hiện chưa được bật. Mình vẫn có thể ghi nhận thông tin chuyến đi và tìm dữ liệu TravelGo khi yêu cầu rõ. Bạn muốn đi đâu hoặc cần hỗ trợ phần nào?');}
+                    if(!providerConfigured()){const clarification=fuzzyProposal();if(clarification)return clarification;const budgetQuestion=ambiguousBudgetQuestion(body.message);if(budgetQuestion){(s.natural||={}).awaiting='budget';return reply('needs_input',budgetQuestion);}return reply('needs_input','AI hiểu ngôn ngữ tự nhiên hiện chưa được bật. Mình vẫn có thể ghi nhận thông tin chuyến đi và tìm dữ liệu TravelGo khi yêu cầu rõ. Bạn muốn đi đâu hoặc cần hỗ trợ phần nào?');}
                     modelRole='nlu_proposal';
                     const raw=await modelWithin(signal=>askModel({system:CONTROLLED_NLU_SYSTEM,messages:[{role:'user',content:JSON.stringify(assembleModelContext({projection:privacy,lastCatalogOperation:s!.natural?.catalogOperation,durationDays:s!.natural?.durationDays,values:s!.proof?.values,optional:s!.proof?.optionalValues,allowed:allowedPreferences,quality:s!.consultant?.qualityOverride,pending:pendingQuestion,intentContext:intentContext(),needs:s!.consultant?.needs,language:controlledLanguageEvidence(languageResolution),dialogue:advanced&&s!.consultant?.dialogue?controlledDialogue(s!.consultant.dialogue):undefined,operations:naturalIntentEvidence(privacy.text,s!.proof?.values||{},{...intentContext(),awaiting:pendingQuestion}).permittedOperations}))}],tools:[],responseSchema:NATURAL_RESPONSE_SCHEMA},signal),15000);
                     current();assertProjectedProposal(raw,privacy);const proposal=naturalProposal(raw,privacy.text,this.now(),s.proof?.values||{},{...intentContext(),awaiting:pendingQuestion})!;s.natural={...s.natural,proposal,awaiting:'proposal'};
-                    if(proposal.operation==='chat'&&!Object.keys(proposal.updates).length&&!proposal.change){s.natural.proposal=undefined;s.natural.awaiting=undefined;const budgetQuestion=ambiguousBudgetQuestion(body.message);if(budgetQuestion){s.natural.awaiting='budget';return reply('needs_input',budgetQuestion);}return reply('needs_input','Mình cùng lên kế hoạch nhé. '+(naturalQuestion(s.natural,s.proof?.values||{},s.proof?.optionalValues||{},this.now())||'Bạn muốn xem thêm nơi ở, chỗ ăn hay điều chỉnh phần nào của chuyến đi?'));}
+                    if(proposal.operation==='chat'&&!Object.keys(proposal.updates).length&&!proposal.change){
+                        s.natural.proposal=undefined;s.natural.awaiting=undefined;
+                        const budgetQuestion=ambiguousBudgetQuestion(body.message);
+                        if(budgetQuestion){s.natural.awaiting='budget';return reply('needs_input',budgetQuestion);}
+                        const nextQuestion=naturalQuestion(s.natural,s.proof?.values||{},s.proof?.optionalValues||{},this.now());
+                        if(process.env.SIWC_LOCAL_ENABLED==='true'&&this.provider.external===true){
+                            try{
+                                modelRole='grounded_response';
+                                const raw=await modelWithin(signal=>askModel({
+                                    system:'You are the TravelGo travel assistant. Reply in natural Vietnamese with one or two short sentences. The current user message may be misspelled or meaningless. Answer its meaning if clear; otherwise ask the user to clarify. Use only the verified destination and next question supplied as context. Do not claim any hotel, price, availability, booking, completed search, or external fact. Do not repeat a generic travel-planning greeting. Return JSON only.',
+                                    messages:[{role:'user',content:JSON.stringify({message:privacy.text.slice(0,500),verifiedDestination:s.proof?.states.destinationCity==='SET'?s.proof.values.destinationCity:null,suggestedNextQuestion:nextQuestion||null})}],
+                                    tools:[],responseSchema:{type:'object',additionalProperties:false,required:['kind','reply'],properties:{kind:{const:'chat'},reply:{type:'string',minLength:1,maxLength:360}}}
+                                },signal),12000);
+                                current();
+                                if((raw as any)?.kind==='chat'&&typeof (raw as any).reply==='string'&&(raw as any).reply.trim())
+                                    return reply('needs_input',(raw as any).reply.trim());
+                            }catch{current();}
+                        }
+                        return reply('needs_input',nextQuestion||'Bạn muốn mình tìm nơi ở, chỗ ăn hay lập lịch trình tại đâu?');
+                    }
                     const actionNames:Record<string,string>={chat:'tiếp tục tư vấn',plan_trip:'lên lại kế hoạch chuyến đi',search_registered_restaurants:'tìm nhà hàng',search_registered_hotels:'tìm khách sạn',search_places:'tìm địa điểm tham quan',get_listing_details:'xem chi tiết dịch vụ đã chọn',compare_travel_options:'so sánh các lựa chọn đã chọn',get_trip:'mở chuyến đi đã lưu',save_or_update_trip:'xem trước việc lưu hoặc cập nhật chuyến đi',booking_preview:'xem dự tính và mở trang đặt dịch vụ'};
                     const action=actionNames[proposal.operation];
                     return reply('needs_input',`Mình hiểu bạn muốn ${action}${proposal.summary?'. Mình ghi nhận: '+proposal.summary:''}. Bạn xác nhận cách hiểu này đúng nhé? Mình sẽ chờ bạn xác nhận trước khi tiếp tục.`);
                 }
-                if (s.intentVersion === CORE_INTENT_V2 && this.provider.configured) {
+                if (s.intentVersion === CORE_INTENT_V2 && providerConfigured()) {
                     modelRole = 'nlu_proposal';
                     const raw = await modelWithin(signal => askModel({
                         system: CORE_CLARIFICATION_SYSTEM,

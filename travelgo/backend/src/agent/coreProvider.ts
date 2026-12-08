@@ -12,6 +12,7 @@ import {assertStructuredOutput} from './structuredOutput.js';
 import {assertLocalDemoModelActivation} from '../config/localDemoModelActivation.js';
 import {assertGpuStageModelActivation, gpuStageManifest, GPU_STAGE_IDENTITY} from '../config/gpuStageIdentity.js';
 import {CORE_MODEL, CORE_DIGEST} from './coreModelIdentity.js';
+import {SiwcLocalProvider} from './siwcLocal.js';
 export {CORE_MODEL, CORE_DIGEST} from './coreModelIdentity.js';
 export const CORE_MODEL_OPTIONS = { temperature: 0, num_ctx: 16384, num_predict: 2048 };
 export const NATIVE_MODEL_OPTIONS = {...CORE_MODEL_OPTIONS, num_predict: 256};
@@ -67,6 +68,9 @@ export class CoreOllamaProvider implements LlmProvider {
     } }
 }
 export function configuredCoreProvider(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): LlmProvider {
+    if(env.SIWC_LOCAL_ENABLED==='true'&&env.NODE_ENV==='development'&&!env.TRAVELGO_DEPLOYMENT_MODE&&
+       env.PORT==='5000'&&['127.0.0.1','localhost'].includes(env.DB_HOST||'')&&
+       env.AGENT_CORE_LLM_ENABLED!=='true'&&env.LLM_LIVE_ENABLED!=='true') return new SiwcLocalProvider();
     if(env.TRAVELGO_DEPLOYMENT_MODE===GPU_STAGE_IDENTITY.mode){
         try{
             gpuStageManifest(env);
