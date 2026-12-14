@@ -1,6 +1,7 @@
 import { Transaction } from 'sequelize';
 import { sequelize } from '../config/database.js';
 import { query, hotelSnapshots } from './postgresStore.js';
+import { aiCatalogTransaction, inAiCatalogReadScope } from '../config/aiCatalogDatabase.js';
 import { HotelReadService, type HotelReadSnapshot } from '../services/hotelReadService.js';
 import { hotelIdentitySearchQuery } from './readModel.js';
 import { hotelError, int, normalizeStayRequest, objectOnly, text } from './validation.js';
@@ -85,7 +86,7 @@ export async function projectHotelSearch(s: HotelReadSnapshot, q: HotelSearch, r
 /** Fixed query count, capped candidate scope and rate evaluation; never returns a truncated filtered total. */
 export async function searchHotels(q: HotelSearch, allowSynthetic=false, placeIds?:readonly string[], spatialOrder?:readonly string[]) {
   validateHotelSearch(q);
-  return sequelize.transaction({isolationLevel:Transaction.ISOLATION_LEVELS.REPEATABLE_READ,readOnly:true},async t=>{
+  const run=async(t:Transaction)=>{
     await query('SET TRANSACTION READ ONLY',[],t);await query("SET LOCAL statement_timeout='5000ms'",[],t);
     const clock=(await query('SELECT transaction_timestamp() now',[],t))[0].now;
     const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh'}).format(new Date(clock));
@@ -105,5 +106,6 @@ export async function searchHotels(q: HotelSearch, allowSynthetic=false, placeId
     items.sort((a,b)=>{if(spatialRank)return(spatialRank.get(a.identity.id)??Infinity)-(spatialRank.get(b.identity.id)??Infinity)||a.identity.id.localeCompare(b.identity.id);const pa=a.selected?.quote?.totalVnd,pb=b.selected?.quote?.totalVnd;let diff=0;if(q.sort?.startsWith('price'))diff=pa===undefined?(pb===undefined?0:1):pb===undefined?-1:q.sort==='price_desc'?pb-pa:pa-pb;else if(q.sort==='rating')diff=(b.review.rating??-1)-(a.review.rating??-1);else if(q.sort==='recent')diff=Date.parse(b.approvedAt||'1970-01-01')-Date.parse(a.approvedAt||'1970-01-01');return diff||a.identity.name.localeCompare(b.identity.name,'vi')||a.identity.id.localeCompare(b.identity.id);});
     const page=q.page??1,limit=q.limit??12;const asOf=(await query('SELECT transaction_timestamp() now',[],t))[0].now;
     return {items:items.slice((page-1)*limit,page*limit),total:items.length,page,limit,asOf:new Date(asOf).toISOString(),validUntil:new Date(Math.min(Date.parse(asOf)+60000,...items.map(i=>Date.parse(i.validUntil)))).toISOString(),sourceVersion:hotelSourceVersion(items.map(i=>i.sourceVersion)),cacheControl:'no-store',bookingEnabled:false,scope:allowSynthetic?'ISOLATED_SYNTHETIC_PREVIEW':'PUBLIC',capabilities:{priceBasis:'STAY_TOTAL',roomCombination:'SAME_ROOM_TYPE_AND_RATE_FOR_ALL_REQUESTED_ROOMS',maxCandidateHotels:60,unsupportedMixedRoomTypes:true}};
-  });
+  };
+  return inAiCatalogReadScope()?aiCatalogTransaction(run):sequelize.transaction({isolationLevel:Transaction.ISOLATION_LEVELS.REPEATABLE_READ,readOnly:true},run);
 }

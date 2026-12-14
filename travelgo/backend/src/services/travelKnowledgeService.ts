@@ -4,6 +4,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
 import {QueryTypes,type Transaction} from 'sequelize';
 import {sequelize} from '../config/database.js';
+import {aiCatalogQuery,aiCatalogReadonlyActive} from '../config/aiCatalogDatabase.js';
 import {HttpError} from '../utils/httpError.js';
 import {resolveLocation} from '../geography/vietnam.js';
 import {KNOWLEDGE_TOPICS,safeKnowledgeText,safeKnowledgeUrl,type KnowledgeItem} from '../agent/travelKnowledge.js';
@@ -33,7 +34,8 @@ export class TravelKnowledgeService {
  private async approvedQuery(locationIds?:string[],transaction?:Transaction):Promise<KnowledgeItem[]>{
   if(!enabled())return[];
   const webFence=process.env.TRAVEL_WEB_ENABLED==='true'?`(k.source_type<>'EXTERNAL_REVIEWED' OR EXISTS(SELECT 1 FROM travel_web_sources ws JOIN travel_web_candidates wc ON wc.source_id=ws.id WHERE ws.id::text=k.provenance->>'webSourceId' AND wc.id::text=k.provenance->>'webCandidateId' AND wc.knowledge_id=k.id AND wc.status='APPROVED' AND wc.source_version=ws.version AND wc.version=(k.provenance->>'webCandidateVersion')::integer+1 AND wc.content_hash=k.provenance->>'evidenceHash' AND ws.enabled AND ws.permission='ALLOWED' AND ws.review_status='APPROVED' AND ws.version::text=k.provenance->>'webSourceVersion' AND (ws.config->>'robotsReviewedAt')::timestamptz>now()-interval '7 days'))`:`k.source_type<>'EXTERNAL_REVIEWED'`;
-  const rows=await sequelize.query<any>(`SELECT ${columns} FROM verified_travel_knowledge k WHERE ${webFence} AND ($1::varchar[] IS NULL OR location_id=ANY($1::varchar[])) AND status='APPROVED' AND public_use AND reviewed_at<=now() AND (valid_from IS NULL OR valid_from<=now()) AND (expires_at IS NULL OR expires_at>now()) AND (place_id IS NULL OR EXISTS(SELECT 1 FROM places p LEFT JOIN businesses b ON b.id=p.business_id WHERE p.id=k.place_id AND p.status='APPROVED' AND (p.business_id IS NULL OR b.status='ACTIVE'))) ORDER BY updated_at DESC,id LIMIT 100`,{bind:[locationIds||null],type:QueryTypes.SELECT,transaction});
+  const sql=`SELECT ${columns} FROM verified_travel_knowledge k WHERE ${webFence} AND ($1::varchar[] IS NULL OR location_id=ANY($1::varchar[])) AND status='APPROVED' AND public_use AND reviewed_at<=now() AND (valid_from IS NULL OR valid_from<=now()) AND (expires_at IS NULL OR expires_at>now()) AND (place_id IS NULL OR EXISTS(SELECT 1 FROM places p LEFT JOIN businesses b ON b.id=p.business_id WHERE p.id=k.place_id AND p.status='APPROVED' AND (p.business_id IS NULL OR b.status='ACTIVE'))) ORDER BY updated_at DESC,id LIMIT 100`;
+  const rows=!transaction&&aiCatalogReadonlyActive()?await aiCatalogQuery(sql,[locationIds||null]):await sequelize.query<any>(sql,{bind:[locationIds||null],type:QueryTypes.SELECT,transaction});
   return rows.flatMap(r=>{if(r.sourceType==='EXTERNAL_REVIEWED'){const selected=reviewedExtraction(r.provenance.external);if(!selected)return[];r={...r,provenance:{...r.provenance,external:selected}};}return[{...r,...Object.fromEntries(['reviewedAt','validFrom','expiresAt'].map(k=>[k,r[k] instanceof Date?r[k].toISOString():r[k]]))}];});
  }
  async costObservations(filters:{locationId:string;days?:number;party?:number;origin?:string;travelPeriod?:string;category?:string;unit?:string;currency?:string}){

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { BoundedToolCardItem, BoundedToolCardsResult, CatalogCard, NativeHotelCard } from '../../utils/boundedToolCards';
+import type { BoundedToolCardItem, BoundedToolCardsResult, CatalogCard, NativeHotelCard, ItineraryPreviewDetails, PublishedTravelCard } from '../../utils/boundedToolCards';
 
 const money = (v: number | null) => v === null ? 'Chưa có giá' : `${new Intl.NumberFormat('vi-VN').format(v)} ₫`;
 
@@ -17,6 +17,30 @@ const budgetStatusLabel = (status: string) => {
     default: return 'Chưa đủ dữ liệu để đối chiếu ngân sách';
   }
 };
+
+function ItineraryDetailsView({details}:{details:ItineraryPreviewDetails}) {
+  return <div className="space-y-2 text-sm">
+    <p>Dự toán cả nhóm: {money(details.cost.estimatedVnd)} · Ngân sách: {money(details.cost.budgetVnd)}
+      {details.cost.overBudgetVnd>0&&` · Vượt ${money(details.cost.overBudgetVnd)}`}</p>
+    {details.cost.lodgingVnd!==null&&<p>Lưu trú: {money(details.cost.lodgingVnd)} · Ăn uống: {money(details.cost.foodVnd)} · Tham quan: {money(details.cost.sightseeingVnd)}</p>}
+    <p className="text-xs text-slate-600">Chưa cộng chi phí vận chuyển vì chưa có giá xác minh.</p>
+    {details.hotel&&<p>Khách sạn: <Link to={`/places/${details.hotel.id}`} className="underline">{details.hotel.name}</Link>
+      {details.hotel.priceFrom!==null&&` · giá tham khảo từ ${money(details.hotel.priceFrom)}`}</p>}
+    {details.routeKm!==null&&<p>Quãng đường ước tính: {details.routeKm.toFixed(1)} km theo đường chim bay; chưa phải đường lái xe.</p>}
+    {details.feasibility&&details.feasibility!=='FEASIBLE_UNDER_ASSUMPTIONS'&&<p className="text-amber-900">Lịch còn điều kiện cần kiểm tra hoặc điều chỉnh.</p>}
+    {details.signals.length>0&&<ul className="space-y-1 rounded border border-amber-200 bg-amber-50 p-2 text-amber-950">
+      {details.signals.map(signal=><li key={signal.code}><strong>{signal.detail}</strong> {signal.suggestion}</li>)}
+    </ul>}
+    <ol className="space-y-2">{details.days.map(day=><li key={day.dayNumber} className="rounded border p-2">
+      <p className="font-semibold">Ngày {day.dayNumber} · {day.date}{day.dayCostVnd!==null&&` · ${money(day.dayCostVnd)}`}</p>
+      {day.lodgingVnd!==null&&day.lodgingVnd>0&&<p className="text-xs">Lưu trú trong ngày: {money(day.lodgingVnd)}</p>}
+      <ul className="mt-1 space-y-1">{day.activities.map((activity,index)=><li key={index}>
+        {activity.placeId?<Link to={`/places/${activity.placeId}`} className="underline">{activity.title}</Link>:activity.title}{activity.costVnd!==null&&` · ${money(activity.costVnd)}`}
+        {activity.reason&&<p className="text-xs text-sky-900">Lý do gợi ý: {activity.reason}</p>}
+      </li>)}</ul>
+    </li>)}</ol>
+  </div>;
+}
 
 type Props = {
   result: BoundedToolCardsResult;
@@ -104,6 +128,7 @@ function CatalogCardView({ item, index, busy, ids, onToggleId, onSend, onChoose 
       <p className="text-sm">{item.reviewCount && item.reviewCount > 0 && item.rating !== null ? `${item.rating} / 5 · ${item.reviewCount} đánh giá` : 'Chưa có đánh giá'}</p>
       {item.amenities.length > 0 && <p className="text-sm">Tiện ích: {item.amenities.join(', ')}</p>}
       {item.reasons.length > 0 && <ul className="text-xs">{item.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
+      {item.retrievalEvidence.length > 0 && <p className="text-xs text-sky-900">Vì sao gợi ý: {item.retrievalEvidence.join(' · ')}</p>}
       <label className="flex gap-2 text-sm">
         <input type="checkbox" checked={ids.includes(item.id)} onChange={() => onToggleId(item.id)} />
         Chọn để xem/so sánh
@@ -121,6 +146,8 @@ function CatalogCardView({ item, index, busy, ids, onToggleId, onSend, onChoose 
 }
 
 export function BoundedToolCards({ result, busy, ids, onToggleId, onSend, onChoose, onOpenBooking }: Props) {
+  const bundleListings=result.items.filter(x=>x.tool==='travel_bundle'&&!('kind' in x.card)).map(x=>x.card as CatalogCard|NativeHotelCard);
+  const publishedItems=result.items.filter(x=>['catalog_tours','catalog_tickets','travel_blogs'].includes(x.tool)||x.tool==='travel_bundle'&&'kind' in x.card).map(x=>x.card as PublishedTravelCard);
   const hotelAndCatalogItems = result.items.filter(
     (x): x is { tool: 'nearby_hotels'; card: NativeHotelCard } | { tool: 'catalog_hotels'; card: CatalogCard | NativeHotelCard } | { tool: 'catalog_restaurants' | 'catalog_places'; card: CatalogCard } =>
       x.tool === 'nearby_hotels' || x.tool === 'catalog_hotels' || x.tool === 'catalog_restaurants' || x.tool === 'catalog_places'
@@ -129,7 +156,7 @@ export function BoundedToolCards({ result, busy, ids, onToggleId, onSend, onChoo
     .filter((x): x is { tool: 'compare_listings'; card: CatalogCard } => x.tool === 'compare_listings')
     .map(x => x.card);
   const otherItems = result.items.filter(
-    x => !['nearby_hotels', 'catalog_hotels', 'catalog_restaurants', 'catalog_places', 'compare_listings'].includes(x.tool)
+    x => !['nearby_hotels', 'catalog_hotels', 'catalog_restaurants', 'catalog_places', 'compare_listings','catalog_tours','catalog_tickets','travel_blogs','travel_bundle'].includes(x.tool)
   );
 
   return (
@@ -145,18 +172,38 @@ export function BoundedToolCards({ result, busy, ids, onToggleId, onSend, onChoo
           )}
         </div>
       )}
+      {bundleListings.length>0&&<div className="grid gap-3 sm:grid-cols-2">{bundleListings.map((item,idx)=>
+        'placeId' in item?<NativeHotelCardView key={`bundle-native-${item.placeId}`} item={item} index={idx} busy={busy} ids={ids} onToggleId={onToggleId} onSend={onSend} onChoose={onChoose}/>
+        :<CatalogCardView key={`bundle-catalog-${item.id}`} item={item} index={idx} busy={busy} ids={ids} onToggleId={onToggleId} onSend={onSend} onChoose={onChoose}/>)}
+      </div>}
+      {publishedItems.length>0&&<div className="grid gap-3 sm:grid-cols-2">{publishedItems.map(item=><article key={`${item.kind}-${item.id}`} className="rounded-xl border border-slate-200 bg-white p-3 text-sm space-y-2">
+        <h3 className="font-bold">{item.kind==='tour'?'Tour':item.kind==='ticket'?'Vé tham quan':'Bài viết du lịch'}: {item.title}</h3>
+        <p>{item.location}{item.durationDays!==null?` · ${item.durationDays} ngày`:''}</p>
+        <p>{item.summary}</p>
+        {item.priceVnd!==null&&<p className="font-semibold">Giá công bố: {money(item.priceVnd)}</p>}
+        {item.rating!==null&&item.reviewCount!==null&&<p>Đánh giá {item.rating}/5 · {item.reviewCount} lượt</p>}
+        <p className="text-xs text-slate-600">Giá và chỗ cần xác nhận lại trước khi đặt.</p>
+        <Link to={item.href} className="underline">Xem chi tiết trên TravelGo</Link>
+      </article>)}</div>}
 
       {compareItems.length > 0 && (
         <div role="region" aria-label="Bảng so sánh dịch vụ" tabIndex={0} className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-3">
           <table className="min-w-[600px] w-full text-left text-sm [&_th]:px-3 [&_th]:py-2 [&_td]:px-3 [&_td]:py-2">
-            <thead><tr><th>Dịch vụ</th><th>Giá từ</th><th>Tiện ích</th><th>Đánh giá</th></tr></thead>
+            <thead><tr><th>Dịch vụ</th><th>Giá từ</th><th>Tiện ích</th><th>Đánh giá</th><th>Phù hợp</th><th>Căn cứ và giới hạn</th></tr></thead>
             <tbody>
-              {compareItems.map(p => (
+              {[...compareItems].sort((a,b)=>(a.decision?.rank??99)-(b.decision?.rank??99)).map(p => (
                 <tr key={p.id}>
                   <td><Link to={p.href} className="underline">{p.name}</Link></td>
                   <td className="whitespace-nowrap">{money(p.priceFrom)}</td>
                   <td>{p.amenities.join(', ') || 'Chưa có'}</td>
                   <td>{p.reviewCount && p.reviewCount > 0 && p.rating !== null ? `${p.rating}/5 (${p.reviewCount})` : 'Chưa có'}</td>
+                  <td>{p.decision?`${p.decision.score}/100 · hạng ${p.decision.rank}`:'Chưa đủ dữ liệu'}</td>
+                  <td className="min-w-[240px]">
+                    {p.decision?.strengths.map((reason,i)=><p key={`s-${i}`} className="text-sky-900">{reason}</p>)}
+                    {p.decision?.limitations.map((reason,i)=><p key={`l-${i}`} className="text-amber-900">{reason}</p>)}
+                    {p.reviewSummary&&<p className="text-xs text-slate-700">Nhận xét khách hàng: {p.reviewSummary}</p>}
+                    {p.retrievalEvidence.map((reason,i)=><p key={`e-${i}`} className="text-xs text-slate-600">{reason}</p>)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -247,15 +294,27 @@ export function BoundedToolCards({ result, busy, ids, onToggleId, onSend, onChoo
             return (
               <section key={`plan-${idx}`} aria-label="Dự tính lịch trình" className="rounded-xl border border-slate-200 bg-white p-3 text-sm space-y-2">
                 <h4 className="font-bold">Dự tính lịch trình (chưa lưu Trip)</h4>
-                <p>Dự toán: {money(entry.card.cost.estimatedVnd)} · Ngân sách: {money(entry.card.cost.budgetVnd)}</p>
-                <ol className="space-y-1">
-                  {entry.card.days.map(d => (
-                    <li key={d.dayNumber} className="rounded border p-2">
-                      <p className="font-semibold">Ngày {d.dayNumber} · {d.date}</p>
-                      <p className="text-xs text-slate-600">{d.activities.map(a => a.title).join(' · ') || 'Chưa có hoạt động chi tiết'}</p>
-                    </li>
-                  ))}
-                </ol>
+                <ItineraryDetailsView details={entry.card}/>
+              </section>
+            );
+          case 'compare_itineraries':
+            return (
+              <section key={`options-${idx}`} aria-label="So sánh phương án lịch trình" className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm space-y-3">
+                <h4 className="font-bold text-sky-950">So sánh phương án · ngân sách nhóm {money(entry.card.budgetVnd)}</h4>
+                <div className="grid gap-3 lg:grid-cols-3">
+                  {[...entry.card.options].sort((a,b)=>a.rank-b.rank).map(option=><article key={option.mode} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                    <h5 className="font-semibold">{option.rank}. {option.mode==='ECONOMY'?'Tiết kiệm':option.mode==='BALANCED'?'Cân bằng':'Ưu tiên trải nghiệm'}</h5>
+                    <p className="text-lg font-bold">{money(option.estimatedVnd)}</p>
+                    {option.overBudgetVnd>0&&<p className="font-semibold text-amber-900">Vượt {money(option.overBudgetVnd)} · ngân sách chưa đổi</p>}
+                    <p>Điểm phù hợp: {option.score}/100 · {option.daysCount} ngày · {option.sightseeingCount} lượt tham quan</p>
+                    {option.hotel&&<p>Khách sạn: <Link to={`/places/${option.hotel.id}`} className="underline">{option.hotel.name}</Link></p>}
+                    {option.routeKm!==null&&<p>Khoảng {option.routeKm.toFixed(1)} km đường chim bay giữa các điểm; chưa phải đường lái xe.</p>}
+                    <ul className="list-disc pl-5 text-sky-950">{option.strengths.map((reason,i)=><li key={i}>{reason}</li>)}</ul>
+                    <ul className="list-disc pl-5 text-amber-900">{option.limitations.map((reason,i)=><li key={i}>{reason}</li>)}</ul>
+                    {option.assumptions.length>0&&<details><summary className="cursor-pointer">Giả định chi phí</summary><ul className="list-disc pl-5">{option.assumptions.map((assumption,i)=><li key={i}>{assumption}</li>)}</ul></details>}
+                  </article>)}
+                </div>
+                <p className="text-xs text-slate-600">Ba bản dự toán từ Planner TravelGo; chưa lưu Trip, đặt dịch vụ hoặc xác minh giá và còn chỗ.</p>
               </section>
             );
           case 'replan_itinerary':
@@ -263,6 +322,7 @@ export function BoundedToolCards({ result, busy, ids, onToggleId, onSend, onChoo
               <section key={`replan-${idx}`} aria-label="Điều chỉnh lịch trình" className="rounded-xl border border-slate-200 bg-white p-3 text-sm space-y-1">
                 <h4 className="font-bold">Dự tính điều chỉnh ngày {entry.card.changedDay} (chưa lưu Trip)</h4>
                 <p>Dự toán mới: {money(entry.card.estimatedVnd)} · Các ngày giữ nguyên: {entry.card.unchangedDays.join(', ') || 'Không có'}</p>
+                {entry.card.details&&<ItineraryDetailsView details={entry.card.details}/>}
               </section>
             );
           default:

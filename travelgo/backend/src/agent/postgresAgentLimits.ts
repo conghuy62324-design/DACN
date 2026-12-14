@@ -6,7 +6,9 @@ import path from 'node:path';
 import { assertLocalDemoLedger, LOCAL_DEMO_IDENTITY, localDemoManifest } from '../config/localDemoIdentity.js';
 import {localDemoModelRequested} from '../config/localDemoModelActivation.js';
 import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest, gpuStageModelRequested } from '../config/gpuStageIdentity.js';
+import { assertLocalGeminiLedger, assertLocalGeminiRow, LOCAL_GEMINI_IDENTITY, localGeminiManifest } from '../config/localGeminiIdentity.js';
 import type { AgentRequestIdentity, AgentRequestLimits,ModelInvocationIdentity } from './limits.js';
+import { GEMINI_USAGE } from './geminiUsage.js';
 
 export const agentStateUnavailable = () => new HttpError(503,
   'Giới hạn Agent tạm thời không khả dụng. Vui lòng thử lại sau.', 'AGENT_STATE_UNAVAILABLE');
@@ -20,6 +22,8 @@ const methods = {
   localTrial: 'SELECT agent_reliability.claim_local_model_trial($1::bytea,$2::uuid) AS value',
   stageTrial: 'SELECT agent_reliability.claim_stage_model_trial($1::bytea,$2::uuid) AS value',
   stageTrialV2: 'SELECT agent_reliability.claim_stage_model_trial_v2($1::bytea,$2::uuid,$3::bytea,$4::smallint) AS value',
+  geminiReserve: 'SELECT agent_reliability.reserve_gemini_call($1::bytea,$2::bytea,$3::bytea,$4::integer) AS value',
+  geminiRecord: 'SELECT agent_reliability.record_gemini_usage($1::bytea,$2::bytea,$3::bytea,$4::integer,$5::integer) AS value',
 };
 type PgValue = string | number | boolean | null;
 export type CoordinationQuery = (sql: string, values: readonly unknown[]) => Promise<PgValue>;
@@ -38,7 +42,7 @@ export class PostgresAgentLimits implements AgentRequestLimits {
   private readonly ownerToken = randomUUID();
   private readonly fingerprint: Buffer;
   constructor(private readonly query: CoordinationQuery, private readonly key: Buffer,
-    private readonly modelTrial: false | true | 'stage' = false) {
+    private readonly modelTrial: false | true | 'stage' = false,private readonly geminiBudget=false) {
     if (key.length !== 32) throw agentStateUnavailable();
     this.fingerprint = createHash('sha256').update(key).digest();
   }
@@ -65,7 +69,8 @@ export class PostgresAgentLimits implements AgentRequestLimits {
   async providerCall<T>(work: (signal: AbortSignal) => Promise<T>,
     caller = new AbortController().signal,invocation?:ModelInvocationIdentity): Promise<T> {
     caller.throwIfAborted();
-    if(invocation&&(!invocation.principal||!uuid.test(invocation.sessionId)||!uuid.test(invocation.requestId)||![1,2].includes(invocation.ordinal)||this.modelTrial!=='stage'))throw agentStateUnavailable();
+    if(invocation&&(!invocation.principal||!uuid.test(invocation.sessionId)||!uuid.test(invocation.requestId)||![1,2].includes(invocation.ordinal)||this.modelTrial!=='stage'&&!this.geminiBudget))throw agentStateUnavailable();
+    if(this.geminiBudget&&!invocation)throw agentStateUnavailable();
     const safetyDeadline = AbortSignal.timeout(30000);
     const signal = AbortSignal.any([caller, safetyDeadline]);
     const token = randomUUID();
@@ -75,6 +80,13 @@ export class PostgresAgentLimits implements AgentRequestLimits {
     let result: T;
     try {
       signal.throwIfAborted();
+      const geminiOwner=invocation&&this.geminiBudget?this.keyFor('gemini-owner-v1',[invocation.principal.toLowerCase()]):undefined;
+      const geminiRequest=invocation&&this.geminiBudget?this.keyFor('gemini-call-v1',[invocation.sessionId.toLowerCase(),invocation.requestId.toLowerCase(),String(invocation.ordinal)]):undefined;
+      if(geminiOwner&&geminiRequest){
+        const admitted=await this.call(methods.geminiReserve,geminiOwner,geminiRequest,14336);
+        if(admitted==='LIMIT')throw new HttpError(429,'Gemini đã đạt ngân sách trong ngày.','AGENT_PROVIDER_QUOTA');
+        if(admitted!=='ACCEPTED')throw agentStateUnavailable();
+      }
       if(this.modelTrial){
         const stage = this.modelTrial === 'stage';
         const requestKey=invocation?this.keyFor('agent-model-turn-v2',[invocation.principal.toLowerCase(),invocation.sessionId.toLowerCase(),invocation.requestId.toLowerCase()]):undefined;
@@ -90,6 +102,13 @@ export class PostgresAgentLimits implements AgentRequestLimits {
       // Hold the lease until the underlying operation settles, even if the caller stops waiting.
       result = await work(signal);
       signal.throwIfAborted();
+      if(geminiOwner&&geminiRequest){
+        const usage=(result as any)?.[GEMINI_USAGE];
+        if(!usage||!Number.isSafeInteger(usage.input)||!Number.isSafeInteger(usage.output)||usage.input<0||usage.output<0)
+          throw agentStateUnavailable();
+        if(await this.call(methods.geminiRecord,geminiOwner,geminiRequest,usage.input,usage.output)!==true)
+          throw agentStateUnavailable();
+      }
     } catch (error) {
       await this.call(methods.finish, slot, this.ownerToken, token).catch(() => {});
       throw error;
@@ -116,16 +135,19 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
   const smoke = smokeManifest(env);
   const demo = localDemoManifest(env);
   const gpuStage = gpuStageManifest(env);
+  const localGemini = localGeminiManifest(env, 'agent_state');
+  const geminiBudget = env.LLM_PROVIDER === 'gemini' && env.GEMINI_CORE_ENABLED === 'true';
   const { AGENT_STATE_DATABASE_URL: dsn, AGENT_STATE_DATABASE_NAME: db,
     AGENT_STATE_HMAC_KEY_HEX: key } = env;
   if (!dsn || !db || !key || !/^[a-f0-9]{64}$/i.test(key)) throw agentStateUnavailable();
   let url: URL;
   try { url=new URL(dsn); } catch { throw agentStateUnavailable(); }
-  const role = gpuStage ? GPU_STAGE_IDENTITY.agentRole : demo ? LOCAL_DEMO_IDENTITY.agentRole : smoke ? SMOKE_IDENTITY.agentRole : production ? 'agent_state_runtime' : 'agent_p12_runtime';
-  const sentinel = gpuStage ? GPU_STAGE_IDENTITY.sentinel : demo ? LOCAL_DEMO_IDENTITY.sentinel : smoke ? SMOKE_IDENTITY.sentinel : production ? 'hugotravel-production-v1' : 'hugotravel-isolated-test-database-v1';
+  const role = localGemini ? LOCAL_GEMINI_IDENTITY.agentRole : gpuStage ? GPU_STAGE_IDENTITY.agentRole : demo ? LOCAL_DEMO_IDENTITY.agentRole : smoke ? SMOKE_IDENTITY.agentRole : production ? 'agent_state_runtime' : 'agent_p12_runtime';
+  const sentinel = localGemini ? LOCAL_GEMINI_IDENTITY.sentinel : gpuStage ? GPU_STAGE_IDENTITY.sentinel : demo ? LOCAL_DEMO_IDENTITY.sentinel : smoke ? SMOKE_IDENTITY.sentinel : production ? 'hugotravel-production-v1' : 'hugotravel-isolated-test-database-v1';
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || url.search || url.hash ||
     url.pathname !== '/' + db || url.username !== role || !url.password ||
-    (gpuStage ? (url.hostname !== GPU_STAGE_IDENTITY.host || url.port !== String(GPU_STAGE_IDENTITY.port) ||
+    (localGemini ? (url.hostname !== localGemini.host || (url.port || '5432') !== String(LOCAL_GEMINI_IDENTITY.port) ||
+      db !== LOCAL_GEMINI_IDENTITY.database) : gpuStage ? (url.hostname !== GPU_STAGE_IDENTITY.host || url.port !== String(GPU_STAGE_IDENTITY.port) ||
       db !== GPU_STAGE_IDENTITY.database) : demo ? (url.hostname !== LOCAL_DEMO_IDENTITY.host || url.port !== String(LOCAL_DEMO_IDENTITY.port) ||
       db !== LOCAL_DEMO_IDENTITY.database) : smoke ? (url.hostname !== SMOKE_IDENTITY.host || url.port !== String(SMOKE_IDENTITY.port) ||
       db !== SMOKE_IDENTITY.database) : !production && (env.NODE_ENV !== 'test' || url.hostname !== '127.0.0.1' || url.port !== '15457' ||
@@ -133,6 +155,7 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
       !Number.isFinite(Date.parse(env.AGENT_STATE_TEST_UNTIL ?? ''))))) throw agentStateUnavailable();
   // The approval window gates isolated acceptance queries, including already-open connections.
   const checkWindow = () => {
+    if(localGemini){localGeminiManifest(env,'agent_state');return;}
     if(gpuStage){gpuStageManifest(env);return;}
     if(demo){localDemoManifest(env);return;}
     if(smoke){smokeManifest(env);return;}
@@ -165,6 +188,16 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
           assertGpuStageRow({...r,...membership,role:r.role},GPU_STAGE_IDENTITY.agentRole);
           await assertGpuStageLedger((statement)=>client.query(statement),path.resolve(__dirname,'../../../database/migrations'));
         }
+        if(localGemini){
+          const {rows:[membership]}=await client.query("SELECT r.rolinherit,pg_has_role(session_user,'local_gemini_migrator','MEMBER') migrator_member,pg_has_role(session_user,'local_gemini_runtime','MEMBER') runtime_member,pg_has_role(session_user,'local_gemini_ai_readonly','MEMBER') ai_member,has_database_privilege(session_user,current_database(),'CREATE') database_create,has_schema_privilege(session_user,'public','CREATE') public_create,has_schema_privilege(session_user,'hotel_lock','USAGE') hotel_lock_usage FROM pg_roles r WHERE r.rolname=session_user");
+          assertLocalGeminiRow({...r,...membership,rolsuper:false,rolcreatedb:false,rolcreaterole:false,rolbypassrls:false},LOCAL_GEMINI_IDENTITY.agentRole);
+          if(membership?.rolinherit!==false||membership.migrator_member!==false||membership.runtime_member!==false||membership.ai_member!==false||membership.hotel_lock_usage!==false)throw agentStateUnavailable();
+          await assertLocalGeminiLedger((statement)=>client.query(statement),path.resolve(__dirname,'../../../database/migrations'));
+        }
+        if(geminiBudget){
+          const {rows:[budgetFn]}=await client.query("SELECT to_regprocedure('agent_reliability.reserve_gemini_call(bytea,bytea,bytea,integer)') IS NOT NULL AND to_regprocedure('agent_reliability.record_gemini_usage(bytea,bytea,bytea,integer,integer)') IS NOT NULL AND has_function_privilege(session_user,'agent_reliability.reserve_gemini_call(bytea,bytea,bytea,integer)','EXECUTE') AND has_function_privilege(session_user,'agent_reliability.record_gemini_usage(bytea,bytea,bytea,integer,integer)','EXECUTE') AS ready");
+          if(budgetFn?.ready!==true)throw agentStateUnavailable();
+        }
         verified.add(client);
       }
       checkWindow();
@@ -175,5 +208,5 @@ export function openAgentCoordination(env: NodeJS.ProcessEnv, production: boolea
     finally { client.release(!!error); }
   };
    const modelTrial = modelTrialForEnvironment(env, !!gpuStage, !!demo);
-   return { limits:new PostgresAgentLimits(query, Buffer.from(key, 'hex'),modelTrial), close:() => pool.end() };
+   return { limits:new PostgresAgentLimits(query, Buffer.from(key, 'hex'),modelTrial,geminiBudget), close:() => pool.end() };
 }

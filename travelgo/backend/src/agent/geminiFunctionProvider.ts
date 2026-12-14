@@ -5,6 +5,16 @@ import { matchesDecisionSchema } from './decisionValidation.js';
 import { externalJson } from '../services/externalJson.js';
 
 export const PUBLIC_GEMINI_MODEL = 'gemini-3.8-flash';
+export const GEMINI_API_ORIGIN = 'https://generativelanguage.googleapis.com/v1beta';
+export const geminiGenerateContentUrl = (model: string) => `${GEMINI_API_ORIGIN}/models/${model}:generateContent`;
+export function extractGeminiCandidateText(envelope: any, maxBytes: number): { ok: true; text: string } | { ok: false; code: 'AGENT_PROVIDER_REFUSAL' | 'AGENT_INVALID_PROVIDER_OUTPUT' } {
+  const candidate = envelope?.candidates?.[0], part = candidate?.content?.parts?.[0];
+  if (envelope?.promptFeedback?.blockReason) return { ok: false as const, code: 'AGENT_PROVIDER_REFUSAL' as const };
+  if (envelope?.candidates?.length !== 1 || candidate?.finishReason !== 'STOP' || !Array.isArray(candidate?.content?.parts) ||
+      candidate.content.parts.length !== 1 || typeof part?.text !== 'string' || part.thought ||
+      Buffer.byteLength(part.text, 'utf8') > maxBytes) return { ok: false as const, code: 'AGENT_INVALID_PROVIDER_OUTPUT' as const };
+  return { ok: true as const, text: part.text };
+}
 // Separate provider cohort: old Ollama/system/schema/expected are not rewritten.
 function schema(value: any): any {
   if (Array.isArray(value)) return value.map(schema);

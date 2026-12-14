@@ -36,10 +36,11 @@ import '../styles/hg-catalog.css';
 export const PlaceDetailPage: React.FC = () => {
  const {id}=useParams();const enabled=import.meta.env.VITE_HOTEL_DOMAIN_ENABLED==='true';
  const explicit=new URLSearchParams(window.location.search).get('hotel')==='1'||window.location.pathname.startsWith('/hotels/');
+ const catalog=new URLSearchParams(window.location.search).get('catalog')==='1';
  const [native,setNative]=useState<boolean|null>(null);
- useEffect(()=>{if(!enabled||explicit)return;const c=new AbortController();setNative(null);void api.get('/hotels/'+id,{signal:c.signal}).then(()=>{if(!c.signal.aborted)setNative(true);}).catch(e=>{if(!c.signal.aborted)setNative(e.code!=='HOTEL_NOT_FOUND');});return()=>c.abort();},[id,enabled,explicit]);
- if(enabled&&!explicit&&native===null)return <div className="pt-28 pb-16 text-center" role="status">Đang kiểm tra thông tin nơi lưu trú…</div>;
- return enabled&&(explicit||native)?<HotelPublicDetail/>:<LegacyPlaceDetailPage/>;
+ useEffect(()=>{if(!enabled||explicit||catalog)return;const c=new AbortController();setNative(null);void api.get('/hotels/'+id,{signal:c.signal}).then(()=>{if(!c.signal.aborted)setNative(true);}).catch(e=>{if(!c.signal.aborted)setNative(e.code!=='HOTEL_NOT_FOUND');});return()=>c.abort();},[id,enabled,explicit,catalog]);
+ if(enabled&&!explicit&&!catalog&&native===null)return <div className="pt-28 pb-16 text-center" role="status">Đang kiểm tra thông tin nơi lưu trú…</div>;
+ return enabled&&!catalog&&(explicit||native)?<HotelPublicDetail/>:<LegacyPlaceDetailPage/>;
 };
 const LegacyPlaceDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();

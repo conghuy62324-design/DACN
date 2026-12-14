@@ -13,7 +13,7 @@ const resource = 'https://api.openai.com/v1';
 const callback = 'http://127.0.0.1:5000/auth/callback';
 const schemaDefault = {type:'object',additionalProperties:false,required:['kind','name'],
   properties:{kind:{const:'core'},name:{type:'string',minLength:1,maxLength:80}}};
-const enabled = () => process.env.SIWC_LOCAL_ENABLED === 'true' && process.env.NODE_ENV === 'development' &&
+const enabled = () => process.env.LLM_PROVIDER !== 'gemini' && process.env.SIWC_LOCAL_ENABLED === 'true' && process.env.NODE_ENV === 'development' &&
   !process.env.TRAVELGO_DEPLOYMENT_MODE && process.env.PORT === '5000' &&
   ['127.0.0.1','localhost'].includes(process.env.DB_HOST || '') &&
   process.env.AGENT_CORE_LLM_ENABLED !== 'true' && process.env.LLM_LIVE_ENABLED !== 'true';
@@ -200,6 +200,7 @@ export async function siwcDisconnect(owner:string) {
 }
 export class SiwcLocalProvider implements LlmProvider {
   readonly external=true;
+  readonly kind='siwc' as const;
   get configured(){return false;}
   configuredFor(owner:string){if(!enabled())return false;ensureLoaded(owner);const c=connections.get(owner);return !!c?.model&&!!c.refreshToken;}
   async generate(input:ProviderRequest,signal:AbortSignal):Promise<unknown>{

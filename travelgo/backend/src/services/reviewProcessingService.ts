@@ -1,11 +1,13 @@
 import {QueryTypes,Transaction} from 'sequelize';
 import {randomUUID,createHash} from 'node:crypto';
 import {sequelize} from '../config/database.js';
+import {aiCatalogQuery,aiCatalogReadonlyActive,aiCatalogTransaction,inAiCatalogReadScope} from '../config/aiCatalogDatabase.js';
 import {summarizeReviewEvidence,REVIEW_ANALYSIS_METHOD} from '../agent/reviewAspects.js';
+import {LOCAL_GEMINI_IDENTITY,localGeminiManifest} from '../config/localGeminiIdentity.js';
 import {REVIEW_OUTBOX_PRUNE_SQL,reviewOutboxPruneLimit} from '../workers/reviewOutboxRetention.js';
 export const REVIEW_PROCESSING_VERSION='REVIEW_SCOPED_V4';
 export const persistentReviewsEnabled=()=>process.env.REVIEW_PERSISTENCE_ENABLED==='true';
-const q=async(sql:string,bind:any[]=[],transaction?:Transaction)=>sequelize.query<any>(sql,{bind,transaction,type:QueryTypes.SELECT});
+const q=async(sql:string,bind:any[]=[],transaction?:Transaction)=>inAiCatalogReadScope()?aiCatalogQuery(sql,bind,transaction):sequelize.query<any>(sql,{bind,transaction,type:QueryTypes.SELECT});
 const validId=(s:string)=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s);
 const stamp=(rows:any[])=>createHash('sha256').update(JSON.stringify([REVIEW_PROCESSING_VERSION,REVIEW_ANALYSIS_METHOD,rows.map(r=>[r.review_id,String(r.ai_revision),r.room_type_id])])).digest('hex');
 async function inputs(place:string,withText:boolean,t?:Transaction){
@@ -25,7 +27,7 @@ export class ReviewProcessingService {
  }
  static async readRooms(placeId:string,roomTypeIds:readonly string[]){
   if(!validId(placeId)||roomTypeIds.length>10||roomTypeIds.some(id=>!validId(id)))throw Error('REVIEW_SCOPE_INVALID');
-  return sequelize.transaction({isolationLevel:Transaction.ISOLATION_LEVELS.REPEATABLE_READ,readOnly:true},async t=>{
+  const work=async(t:Transaction)=>{
    await q('SET TRANSACTION READ ONLY',[],t);
    const target=(await q('SELECT * FROM review_ai_targets WHERE place_id=$1',[placeId],t))[0];
    const unavailable=(status:string)=>{
@@ -34,10 +36,18 @@ export class ReviewProcessingService {
    };
    if(!target?.eligible)return unavailable('INELIGIBLE');
    const rows=await inputs(placeId,false,t),job=(await q('SELECT revision,processed_revision FROM review_insight_jobs WHERE place_id=$1',[placeId],t))[0],cache=(await q('SELECT * FROM review_insights WHERE place_id=$1',[placeId],t))[0];
+   if(process.env.TRAVELGO_DEPLOYMENT_MODE===LOCAL_GEMINI_IDENTITY.mode){
+    localGeminiManifest(process.env);
+    const fresh=await inputs(placeId,true,t);
+    const summary={...scopeSummary(fresh.filter(r=>!r.room_type_id),placeId,null,target.category),isDemo:!!target.is_demo};
+    const hotel={status:summary.analyzedReviewCount?'READY':'INSUFFICIENT',placeId,roomTypeId:null,hotel:summary,room:null,sourceRevision:String(job?.revision||0),sourceStamp:stamp(fresh),processingVersion:REVIEW_PROCESSING_VERSION,generatedAt:new Date().toISOString(),validatedAt:new Date().toISOString(),isDemo:!!target.is_demo,opinionOnly:true,readMode:'FRESH_READ_ONLY'};
+    return{hotel,rooms:Object.fromEntries(roomTypeIds.map(id=>[id,{...hotel,roomTypeId:id,room:{...scopeSummary(fresh.filter(r=>r.room_type_id===id),placeId,id,target.category),isDemo:!!target.is_demo}}]))};
+   }
    if(!cache||cache.method!==REVIEW_ANALYSIS_METHOD||String(cache.source_revision)!==String(job?.revision)||cache.data.sourceStamp!==stamp(rows))return unavailable('PENDING_OR_INSUFFICIENT');
    const hotel={status:cache.status,placeId,roomTypeId:null,hotel:cache.data.hotel,room:null,sourceRevision:String(cache.source_revision),sourceStamp:cache.data.sourceStamp,processingVersion:REVIEW_PROCESSING_VERSION,generatedAt:cache.computed_at,validatedAt:new Date().toISOString(),isDemo:!!target.is_demo,opinionOnly:true};
    return {hotel,rooms:Object.fromEntries(roomTypeIds.map(id=>[id,{...hotel,roomTypeId:id,room:cache.data.rooms[id]||null}]))};
-  });
+  };
+  return aiCatalogReadonlyActive()?aiCatalogTransaction(work):sequelize.transaction({isolationLevel:Transaction.ISOLATION_LEVELS.REPEATABLE_READ,readOnly:true},work);
  }
 }
 export type ScopedReviewEvidence=Awaited<ReturnType<typeof ReviewProcessingService.read>>;

@@ -25,9 +25,9 @@ type HotelDetail={placeId:string;stay?:StayRequest};
 export type NativeHotelTurn={handled:boolean;state:NativeHotelState;question?:string;hotelQuestion?:string;
     search?:HotelSearch;detail?:HotelDetail;scopeIds?:string[];reviewRoom?:boolean;compare?:boolean;compareRooms?:boolean;
     goals?:Goal[];cuisine?:string;hotelPriceOnly?:boolean;serviceChoiceNeeded?:boolean};
-const HOTEL=/\b(?:khach san|phong|luu tru|noi o|cho o|chi phi o)\b/;
-const RESTAURANT=/\b(?:nha hang|quan an|cho an|hai san|an uong|an o dau)\b/;
-const PLACES=/\b(?:diem tham quan|dia diem|diem den choi|tham quan|choi o dau|danh thang)\b/;
+const HOTEL=/\b(?:khach\s+(?:san|snaj|sanj|sna)|ksan|ks|hotel|homestay|resort|villa|nha nghi|phong|luu tru|noi o|cho o|chi phi o)\b/;
+const RESTAURANT=/\b(?:nha\s+(?:hang|hnag)|quan an|cho an|hai san|an uong|an o dau)\b/;
+const PLACES=/\b(?:diem tham (?:quan|qan)|dia diem|diem den choi|tham (?:quan|qan)|choi o dau|danh thang)\b/;
 const PLANNER=/\b(?:(?:lap|len|xep|goi y|tao|sap xep) (?:mot )?(?:lich(?: trinh)?|hanh trinh|ke hoach chuyen di)|lich trinh|itinerary)\b/;
 const HOTEL_AMENITIES:[RegExp,string,boolean][]=[
     [/\b(?:may lanh|dieu hoa)\b/,'AIR_CONDITIONING',true],

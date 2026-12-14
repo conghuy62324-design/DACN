@@ -23,12 +23,18 @@ export function AgentResultCard({ result,customer=false }: { result: AgentResult
     </article>)}</div><Warnings values={result.warnings.map(display)} />
   </section>;
   const { itinerary: p, cost } = result;
+  const activities=p.days.flatMap(day=>day.activities);
+  const lodging=p.days.reduce((sum,day)=>sum+day.lodgingEstimatedCostVND,0);
+  const food=activities.filter(activity=>activity.category==='food').reduce((sum,activity)=>sum+activity.estimatedCostVND,0);
+  const sightseeing=activities.filter(activity=>activity.category==='sightseeing').reduce((sum,activity)=>sum+activity.estimatedCostVND,0);
   return <section aria-label="Lịch trình đề xuất" className="mt-4 space-y-4">
     <header><h3 className="text-lg font-bold">{p.title}</h3><p className="text-sm text-slate-600">{p.destinationCity} · {p.startDate} – {p.endDate}</p></header>
     <section aria-label="Chi phí lịch trình" className="rounded-xl border border-sky-200 bg-sky-50 p-4">
       <p className="text-sm font-semibold text-sky-900">Dự toán cho cả nhóm · {customer?'VND':cost.basis}</p>
       <p className="mt-1 text-2xl font-bold text-slate-900">{money(cost.estimated)}</p>
       <p className="mt-2 text-sm">Ngân sách: {money(cost.budget)}</p>
+      <p className="mt-2 text-sm">Lưu trú: {money(lodging)} · Ăn uống: {money(food)} · Tham quan: {money(sightseeing)}</p>
+      <p className="text-xs text-slate-600">Chi phí vận chuyển chưa có giá xác minh nên chưa cộng vào dự toán.</p>
       <p className="mt-1 font-semibold">{cost.budgetStatus === 'over_budget' ? `Vượt ngân sách: ${money(cost.overBudget)}` : 'Trong ngân sách đã nhập'}</p>
       <p className="mt-2 text-sm">{p.budgetAdvice}</p>
       <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold">Giả định chi phí</summary><ul className="mt-2 list-disc space-y-1 pl-5">{p.costAssumptions?.map((a, i) => <li key={i}>{display(a)}</li>)}</ul></details>
@@ -39,11 +45,13 @@ export function AgentResultCard({ result,customer=false }: { result: AgentResult
       <ol className="mt-3 space-y-3">{day.activities.map((a, index) => <li key={a.id || index} className="border-l-2 border-orange-300 pl-3">
         <p className="font-semibold">{a.title}</p><ActivityTiming activity={a}/><p className="mt-1 text-sm text-slate-600">{a.description}</p>
         <p className="mt-1 text-sm">Dự toán: {money(a.estimatedCostVND)}</p>{a.costSource && <p className="text-xs text-slate-500">{display(text(a.costSource))}</p>}
+        {a.recommendationReason && <p className="text-xs text-sky-900">Lý do gợi ý: {display(text(a.recommendationReason))}</p>}
       </li>)}</ol>
       <p className="mt-4 text-sm font-semibold">Dự toán ngày: {money(day.dayEstimatedCostVND)}</p>
       {typeof day.lodgingEstimatedCostVND === 'number' && <p className="text-sm text-slate-600">Chi phí lưu trú: {money(day.lodgingEstimatedCostVND)}</p>}
     </section>)}
-    {p.hotelSuggestion && <p className="text-sm">Gợi ý lưu trú: <Link className="text-sky-800 underline" to={`/places/${encodeURIComponent(p.hotelSuggestion.id)}`}>{p.hotelSuggestion.name}</Link></p>}
+    {p.hotelSuggestion && <p className="text-sm">Gợi ý lưu trú: <Link className="text-sky-800 underline" to={`/places/${encodeURIComponent(p.hotelSuggestion.id)}`}>{p.hotelSuggestion.name}</Link>{p.hotelSuggestion.priceFrom!==null?` · giá tham khảo từ ${money(p.hotelSuggestion.priceFrom)}`:''}</p>}
+    {p.planning?.route.afterKm!==null&&p.planning?.route.afterKm!==undefined&&<p className="text-sm">Quãng đường ước tính giữa các điểm: khoảng {p.planning.route.afterKm.toFixed(1)} km theo đường chim bay; chưa phải quãng đường lái xe.</p>}
     {!!p.constraintViolations?.length && <p className="text-sm font-semibold text-amber-800">Ràng buộc chưa đáp ứng: {p.constraintViolations.join(', ')}</p>}
     <Warnings values={result.warnings.map(display)} />
     <p className="text-xs text-slate-500">Bản tham khảo từ {customer?'bộ lập lịch trình TravelGo':'Planner'}. Chưa lưu chuyến đi hoặc đặt dịch vụ.</p>

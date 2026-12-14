@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTelemetry } from '../../context/TelemetryContext';
 
 export const TelemetryConsent: React.FC = () => {
+  const location = useLocation();
   const { user } = useAuth();
   const { consent, loading, error, reload, updateConsent } = useTelemetry();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  if (!user || loading) return null;
+  if (!user || loading || location.pathname === '/assistant') return null;
   const visible = open || !consent.hasDecision;
 
   const save = async (analytics: boolean, personalization: boolean) => {

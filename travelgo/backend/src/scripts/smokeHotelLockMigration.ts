@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SMOKE_IDENTITY } from '../config/deploymentIdentity.js';
+import { LOCAL_GEMINI_IDENTITY } from '../config/localGeminiIdentity.js';
 
 type Queryable = { query(sql: string): Promise<{ rows: any[] }> };
 const createRole = 'CREATE ROLE hotel_lock_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;';
@@ -7,7 +8,7 @@ const revokePublic = 'REVOKE ALL ON FUNCTION hotel_lock.authorize(text,uuid,uuid
 
 /** Execute every original statement, adding only a scoped membership grant/revoke. Caller owns the transaction. */
 export async function executeSmokeHotelLockMigration(client: Queryable, sql: string, migratorRole: string = SMOKE_IDENTITY.migratorRole): Promise<void> {
-  if (![SMOKE_IDENTITY.migratorRole, 'local_demo_migrator', 'stage_2144_migrator', 'vps_demo_migrator'].includes(migratorRole)) throw Error('HOTEL_LOCK_MIGRATOR_REJECTED');
+  if (![SMOKE_IDENTITY.migratorRole, 'local_demo_migrator', 'stage_2144_migrator', 'vps_demo_migrator', LOCAL_GEMINI_IDENTITY.migratorRole].includes(migratorRole)) throw Error('HOTEL_LOCK_MIGRATOR_REJECTED');
   const digest = createHash('sha256').update(sql).digest('hex');
   if (digest !== SMOKE_IDENTITY.migration22Sha256) throw Error('HOTEL_LOCK_SOURCE_DIGEST_MISMATCH');
   const body = sql.replace(/^\s*BEGIN;\s*$/im, '').replace(/^\s*COMMIT;\s*$/im, '');

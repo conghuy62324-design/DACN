@@ -92,6 +92,14 @@ export interface GeneratedItinerary {
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** Internal retrieval hint only; never expands the canonical, destination-filtered Planner catalog. */
+export function prioritizePlannerCandidates<T extends {id:string}>(ranked:T[],candidateIds?:string[]):T[]{
+  if(!candidateIds?.length)return ranked;
+  if(candidateIds.length>20||candidateIds.some(id=>!UUID_PATTERN.test(id)))
+    throw new HttpError(400,'Danh sách ứng viên Planner không hợp lệ.','PLANNER_CANDIDATES_INVALID');
+  const wanted=new Set(candidateIds);
+  return [...ranked.filter(p=>wanted.has(p.id)),...ranked.filter(p=>!wanted.has(p.id))];
+}
 const MAX_MANDATORY_PLACES = 10;
 const normalizedText = (value: unknown) => String(value ?? '').normalize('NFC').trim().toLocaleLowerCase('vi-VN');
 
@@ -170,7 +178,7 @@ export class TourPlannerService {
    */
   public static async generatePersonalizedItinerary(
     rawInput: PlannerInput,
-    options?: { catalog: PlaceData[];allowEmptySightseeing?:boolean;omittedSlots?:ItineraryActivity['timeSlot'][] }
+    options?: { catalog: PlaceData[];allowEmptySightseeing?:boolean;omittedSlots?:ItineraryActivity['timeSlot'][];hybridCandidateIds?:string[] }
   ): Promise<GeneratedItinerary> {
     const input = validatePlannerInput(rawInput);
     const timeAware=input.planningVersion===TIME_AWARE_V2,policy=pacePolicy(input.pacing),dayCapacity=timeAware?policy.maxSightseeing:2;
@@ -266,7 +274,7 @@ export class TourPlannerService {
 
     // 3. Phân cụm các điểm tham quan theo ngày dựa vào GIS GeoService
     const mandatorySet = new Set(mandatoryIds);
-    let ranked=recommendedAttractions.map(r=>r.place);
+    let ranked=prioritizePlannerCandidates(recommendedAttractions.map(r=>r.place),options?.hybridCandidateIds);
     // Source classifications support preferences, never listing names.
     if(timeAware&&input.preferences.some(p=>p==='thien-nhien'||p==='van-hoa')){
       const supports=(p:PlaceData)=>input.preferences.some(pref=>pref==='thien-nhien'?(p.highlights||[]).some(h=>/thiên nhiên|nature/i.test(h)):pref==='van-hoa'?(p.highlights||[]).some(h=>/văn hóa|lịch sử|culture|history/i.test(h)):false);

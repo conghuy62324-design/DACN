@@ -12,6 +12,7 @@ import {withinDeadline} from './provider.js';
 import type {AuthUser} from '../types/auth.js';
 import type {StayRequest} from '../hotels/contracts.js';
 import {chooseRadius,type SpatialHit} from '../hotels/locationIntelligence.js';
+import {withAiCatalogReadScope} from '../config/aiCatalogDatabase.js';
 
 const ID={type:'string',pattern:'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'};
 const STAY={type:'object',additionalProperties:false,required:['checkIn','checkOut','rooms'],properties:{checkIn:{type:'string'},checkOut:{type:'string'},promotionId:ID,rooms:{type:'array',minItems:1,maxItems:10,items:{type:'object',additionalProperties:false,required:['adults','childAges'],properties:{adults:{type:'integer',minimum:1},childAges:{type:'array',items:{type:'integer',minimum:0,maximum:17}}}}}}};
@@ -37,6 +38,9 @@ export class NativeHotelTools {
  constructor(private readonly allowSynthetic=false,private readonly clock=Date.now,private readonly searchReader:typeof searchHotels=searchHotels){}
  private authorize(user:AuthUser){if(!user?.id||!Array.isArray(user.roles)||!user.roles.includes('CUSTOMER'))throw new HttpError(403,'Cần tài khoản khách hàng.','AGENT_NATIVE_HOTEL_FORBIDDEN');}
  async search(user:AuthUser,criteria:HotelSearch,preferences:string[]=[],scope:HotelSearchScope={}){
+  return withAiCatalogReadScope(()=>this.searchInternal(user,criteria,preferences,scope));
+ }
+ private async searchInternal(user:AuthUser,criteria:HotelSearch,preferences:string[]=[],scope:HotelSearchScope={}){
   const {placeIds,tripLimit,includeReviews=true,spatialLookup,requestedRadiusMeters}=scope;
   let spatialHits=scope.spatialHits;
   if(preferences.some(p=>!validReviewPreference(p))||preferences.length>11)throw new HttpError(400,'Tiêu chí review chưa hợp lệ.','REVIEW_PREFERENCE_INVALID');
@@ -70,6 +74,9 @@ export class NativeHotelTools {
   const result={contract:'AGENT_NATIVE_HOTEL_READ_V1' as const,tool:'native_hotel_search' as const,criteria:q,items,total:d.total,asOf:d.asOf,validUntil:d.validUntil,sourceVersion:d.sourceVersion,scope:d.scope,...(radius?{location:{radiusMeters:radius.radiusMeters,explicit:requestedRadiusMeters!==undefined,distanceBasis:radius.distanceBasis,candidateOffset}}:{}),mutationAuthority:false,bookingAuthority:false};assertStructuredOutput(SEARCH_OUTPUT,result);return result;
  }
  async detail(user:AuthUser,input:{placeId:string;stay?:StayRequest},quote=false,compareRooms=false){
+  return withAiCatalogReadScope(()=>this.detailInternal(user,input,quote,compareRooms));
+ }
+ private async detailInternal(user:AuthUser,input:{placeId:string;stay?:StayRequest},quote=false,compareRooms=false){
   this.authorize(user);assertStructuredOutput(NATIVE_HOTEL_TOOLS.native_hotel_detail.input,input);objectOnly(input,['placeId','stay']);uuid(input.placeId);if(quote&&!input.stay)throw new HttpError(400,'Cần ngày và khách từng phòng.','AGENT_NATIVE_STAY_REQUIRED');
   const stay=input.stay?normalizeStayRequest(input.stay):undefined;
   const result=await withinDeadline(()=>new AgentHotelReadAdapter(new HotelReadService(new PostgresHotelStore(),true,this.allowSynthetic),this.clock,this.allowSynthetic).detail(input.placeId,stay,compareRooms),7000);

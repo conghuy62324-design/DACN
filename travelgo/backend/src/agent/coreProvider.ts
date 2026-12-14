@@ -7,12 +7,13 @@ import { assertOllamaReady, localOllamaUrl } from './ollamaReadiness.js';
 import { NATURAL_RESPONSE_SCHEMA } from './vietnameseConversation.js';
 import { GROUNDED_RESPONSE_SCHEMA } from './naturalGrounding.js';
 import {MODEL_ADVISORY_SCHEMA} from './modelAdvisory.js';
-import {TRAVEL_PLAN_SCHEMA} from './boundedTravelOrchestration.js';
+import {TRAVEL_PLAN_SCHEMA,isTravelPlanSchema} from './boundedTravelOrchestration.js';
 import {assertStructuredOutput} from './structuredOutput.js';
 import {assertLocalDemoModelActivation} from '../config/localDemoModelActivation.js';
 import {assertGpuStageModelActivation, gpuStageManifest, GPU_STAGE_IDENTITY} from '../config/gpuStageIdentity.js';
 import {CORE_MODEL, CORE_DIGEST} from './coreModelIdentity.js';
 import {SiwcLocalProvider} from './siwcLocal.js';
+import {configuredGeminiCoreProvider} from './geminiCoreProvider.js';
 export {CORE_MODEL, CORE_DIGEST} from './coreModelIdentity.js';
 export const CORE_MODEL_OPTIONS = { temperature: 0, num_ctx: 16384, num_predict: 2048 };
 export const NATIVE_MODEL_OPTIONS = {...CORE_MODEL_OPTIONS, num_predict: 256};
@@ -20,7 +21,7 @@ export type CoreModelMetrics = Partial<Record<'total_duration'|'load_duration'|'
 export const CORE_DECISION_SCHEMA = { type: 'object', additionalProperties: false, required: ['kind', 'name'], properties: { kind: { type: 'string', enum: ['core'] }, name: { type: 'string', enum: CORE_OPERATIONS } } };
 /** Pure production serializer, also inspected offline without touching Ollama. */
 export function serializeCoreRequest(input:ProviderRequest){
- const schema=input.responseSchema===NATURAL_RESPONSE_SCHEMA||input.responseSchema===GROUNDED_RESPONSE_SCHEMA||input.responseSchema===MODEL_ADVISORY_SCHEMA||input.responseSchema===TRAVEL_PLAN_SCHEMA?input.responseSchema:CORE_DECISION_SCHEMA;
+ const schema=input.responseSchema===NATURAL_RESPONSE_SCHEMA||input.responseSchema===GROUNDED_RESPONSE_SCHEMA||input.responseSchema===MODEL_ADVISORY_SCHEMA||isTravelPlanSchema(input.responseSchema)?input.responseSchema:CORE_DECISION_SCHEMA;
  const options=input.profile==='native_consultation'&&schema!==CORE_DECISION_SCHEMA?NATIVE_MODEL_OPTIONS:CORE_MODEL_OPTIONS;
  const body=JSON.stringify({model:CORE_MODEL,stream:false,format:schema===CORE_DECISION_SCHEMA?'json':schema,options,messages:[{role:'system',content:input.system+(schema===CORE_DECISION_SCHEMA?'\nSelect one operation. Schema: ':'\nReturn JSON for schema: ')+JSON.stringify(schema)},...input.messages]});
  if(Buffer.byteLength(JSON.stringify(input))>12288||Buffer.byteLength(body)>12288)throw new HttpError(400,'Yêu cầu quá dài.','AGENT_INPUT_TOKEN_LIMIT');return body;
@@ -28,6 +29,7 @@ export function serializeCoreRequest(input:ProviderRequest){
 export class CoreOllamaProvider implements LlmProvider {
     readonly configured = true;
     readonly external = false;
+    readonly kind = 'ollama' as const;
     private readonly baseUrl:string;
     constructor(private fetcher: typeof fetch = fetch, endpoint='http://127.0.0.1:11434',
         private observe?: (metrics:CoreModelMetrics)=>void,private allowDockerHostGateway=false) { this.baseUrl=localOllamaUrl(endpoint,allowDockerHostGateway); }
@@ -38,7 +40,7 @@ export class CoreOllamaProvider implements LlmProvider {
         const body=serializeCoreRequest(input);
         await assertOllamaReady({ baseUrl: this.baseUrl, model: CORE_MODEL, modelDigest: CORE_DIGEST,allowDockerHostGateway:this.allowDockerHostGateway }, this.fetcher, signal, CORE_MODEL_OPTIONS.num_ctx, () => { });
         signal.throwIfAborted();
-        const schema = input.responseSchema === NATURAL_RESPONSE_SCHEMA || input.responseSchema === GROUNDED_RESPONSE_SCHEMA || input.responseSchema === MODEL_ADVISORY_SCHEMA || input.responseSchema === TRAVEL_PLAN_SCHEMA ? input.responseSchema : CORE_DECISION_SCHEMA;
+        const schema = input.responseSchema === NATURAL_RESPONSE_SCHEMA || input.responseSchema === GROUNDED_RESPONSE_SCHEMA || input.responseSchema === MODEL_ADVISORY_SCHEMA || isTravelPlanSchema(input.responseSchema) ? input.responseSchema : CORE_DECISION_SCHEMA;
         const e = await externalJson(this.fetcher, this.baseUrl+'/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body }, 65536);
         try{
             this.observe?.(Object.fromEntries(['total_duration','load_duration','prompt_eval_count','prompt_eval_duration','eval_count','eval_duration']
@@ -50,7 +52,7 @@ export class CoreOllamaProvider implements LlmProvider {
             throw Error('INVALID_ENVELOPE');
         const d = JSON.parse(e.message.content);
         assertStructuredOutput(schema,d);
-        if (!d || (schema === CORE_DECISION_SCHEMA ? Object.keys(d).length !== 2 || d.kind !== 'core' || !CORE_OPERATIONS.includes(d.name) : schema === NATURAL_RESPONSE_SCHEMA ? d.kind !== 'natural' : schema===MODEL_ADVISORY_SCHEMA?d.kind!=='advisory':schema===TRAVEL_PLAN_SCHEMA?d.kind!=='travel_plan':d.kind !== 'grounded'))
+        if (!d || (schema === CORE_DECISION_SCHEMA ? Object.keys(d).length !== 2 || d.kind !== 'core' || !CORE_OPERATIONS.includes(d.name) : schema === NATURAL_RESPONSE_SCHEMA ? d.kind !== 'natural' : schema===MODEL_ADVISORY_SCHEMA?d.kind!=='advisory':isTravelPlanSchema(schema)?d.kind!=='travel_plan':d.kind !== 'grounded'))
             throw Error('INVALID_DECISION');
         signal.throwIfAborted();
         return d;
@@ -68,6 +70,7 @@ export class CoreOllamaProvider implements LlmProvider {
     } }
 }
 export function configuredCoreProvider(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): LlmProvider {
+    if(env.LLM_PROVIDER==='gemini') return configuredGeminiCoreProvider(env,fetcher);
     if(env.SIWC_LOCAL_ENABLED==='true'&&env.NODE_ENV==='development'&&!env.TRAVELGO_DEPLOYMENT_MODE&&
        env.PORT==='5000'&&['127.0.0.1','localhost'].includes(env.DB_HOST||'')&&
        env.AGENT_CORE_LLM_ENABLED!=='true'&&env.LLM_LIVE_ENABLED!=='true') return new SiwcLocalProvider();

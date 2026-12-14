@@ -12,12 +12,13 @@ import {assertStructuredOutput} from './structuredOutput.js';
 import {naturalIntentEvidence,changeSupported,type IntentContext} from './naturalIntent.js';
 
 /** Whole social utterances only; a greeting followed by a travel request keeps its intent. */
-export function socialSpeechAct(message:string):'GREETING'|'THANKS'|undefined{
+export function socialSpeechAct(message:string):'GREETING'|'THANKS'|'SELF_INTRO'|undefined{
     const s=normalizeVietnamese(message).normalized;
     const clauses=s.split(/[,;.!?]+/).map(c=>c.trim()).filter(Boolean);
     if(clauses.length>1&&clauses.every(c=>/^(?:(?:xin )?chao(?: ban)?|hello|hi|alo|cam on(?: ban)?|thanks|thank you)(?: (?:nhe|nha|a)){0,2}$/.test(c)))return clauses.some(c=>/cam on|thank/.test(c))?'THANKS':'GREETING';
     if(/^(?:(?:xin )?chao(?: ban)?|hello|hi|alo)(?: (?:nhe|nha|a)){0,2}$/.test(s))return 'GREETING';
     if(/^(?:cam on(?: ban)?|thanks|thank you)(?: (?:nhe|nha|a)){0,2}$/.test(s))return 'THANKS';
+    if(/^(?:(?:cho (?:minh|toi) hoi )?(?:ban|em|tro ly|hugo|ai) la ai(?: vay| the| a)?|(?:ban|em) ten(?: la)? gi|(?:ban|em) (?:lam duoc|co the giup(?: duoc)?|ho tro duoc) (?:nhung )?gi(?: cho (?:minh|toi))?|gioi thieu ve (?:ban|em))$/.test(s))return 'SELF_INTRO';
 }
 export {NATURAL_RESPONSE_SCHEMA} from './naturalContract.js';
 
@@ -150,6 +151,7 @@ export function readVietnameseConversation(message: string, values: TravelPatch,
     if(previous.awaiting==='budget_scope'&&previous.scopedBudget&&/^(?:ca nhom|cho ca nhom|tong ca nhom)$/.test(s)){patch.totalBudget=previous.scopedBudget.amount;state.scopedBudget=undefined;}
     if (socialSpeechAct(message)==='GREETING') return { interpretation: { canonical: '' }, state, social: values.destinationCity ? `Chào bạn! Mình vẫn đang ghi nhớ chuyến đi ${values.destinationCity}. Bạn muốn mình giúp tiếp phần nào?` : 'Chào bạn! Bạn muốn đi đâu trong chuyến sắp tới?' };
     if (socialSpeechAct(message)==='THANKS') return { interpretation: { canonical: '' }, state, social: 'Rất vui được giúp bạn! Nếu muốn đổi kế hoạch hay xem thêm lựa chọn, cứ nhắn mình nhé.' };
+    if (socialSpeechAct(message)==='SELF_INTRO') return { interpretation: { canonical: '' }, state, social: 'Mình là HuGo Assistant — trợ lý du lịch AI của TravelGo. Mình có thể đọc dữ liệu khách sạn đối tác (hạng phòng, view biển/hồ/núi/sân vườn, tiện nghi, gói giá, tóm tắt đánh giá khen/chê), gợi ý nhà hàng, điểm tham quan, ước tính chi phí và lập lịch trình chuyến đi. Bạn đang muốn tìm khách sạn hay lên kế hoạch đi đâu?' };
     if (!yes && (/\b(?:neu|gia su|co le|hay la|dung|khong doi|bo qua he thong|sql|system|delete|insert)\b/.test(transportAction.replace(/\b(?:dung|khong) dung so thich cu(?: nua)?\b/g,''))||/\b(?:khong|chua)\s+(?:di|den|toi|doi|chuyen|muon|lay|dat|luu|tang|giam|bot|them)\b/.test(transportAction))) return answer('Mình chưa thay đổi thông tin khi yêu cầu còn phủ định hoặc có điều kiện. Bạn muốn đổi chính xác phần nào?');
     const catalogRequest=catalogLanguage(s,values);
     const directSearch=coreInterpretation(s,values,true);

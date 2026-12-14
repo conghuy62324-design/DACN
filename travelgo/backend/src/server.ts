@@ -8,6 +8,8 @@ import { smokeManifest } from './config/deploymentIdentity.js';
 import { localDemoManifest } from './config/localDemoIdentity.js';
 import { assertGpuStageLedger, assertGpuStageRow, GPU_STAGE_IDENTITY, gpuStageManifest } from './config/gpuStageIdentity.js';
 import { assertMutableVpsLedger, assertMutableVpsRow, MUTABLE_VPS_IDENTITY, mutableVpsManifest } from './config/mutableVpsIdentity.js';
+import { assertLocalGeminiLedger, assertLocalGeminiRow, LOCAL_GEMINI_IDENTITY, localGeminiManifest } from './config/localGeminiIdentity.js';
+import { aiCatalogReadonlyActive, closeAiCatalogReadonly, verifyAiCatalogReadonlyReady } from './config/aiCatalogDatabase.js';
 import { QueryTypes } from 'sequelize';
 import path from 'node:path';
 import { assertOtpDatabaseReady } from './services/authOtpService.js';
@@ -17,6 +19,7 @@ const startServer = async () => {
   const demo = localDemoManifest(process.env);
   const gpuStage = gpuStageManifest(process.env);
   const mutableVps = mutableVpsManifest(process.env);
+  const localGemini = localGeminiManifest(process.env);
   const testWritesEnabled = process.env.ALLOW_TEST_DB_WRITES === 'true';
   if (testWritesEnabled) assertTestDatabaseWriteOptIn('Write-enabled test server');
 
@@ -62,10 +65,27 @@ const startServer = async () => {
     await assertMutableVpsLedger(async sql => ({rows: await sequelize.query<any>(sql,{type: QueryTypes.SELECT})}),
       path.resolve(__dirname,'../../database/migrations'));
   }
+  if (localGemini) {
+    const [row] = await sequelize.query<any>(`SELECT current_database() db,session_user role,
+      shobj_description(d.oid,'pg_database') sentinel,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls,r.rolinherit,
+      has_database_privilege(session_user,current_database(),'CREATE') database_create,
+      has_schema_privilege(session_user,'public','CREATE') public_create,
+      has_schema_privilege(session_user,'agent_reliability','USAGE') agent_schema_usage,
+      has_schema_privilege(session_user,'hotel_lock','USAGE') hotel_lock_usage
+      FROM pg_database d JOIN pg_roles r ON r.rolname=session_user WHERE d.datname=current_database()`,
+      {type: QueryTypes.SELECT});
+    assertLocalGeminiRow(row, LOCAL_GEMINI_IDENTITY.appRole);
+    if (row?.rolinherit !== false || row.agent_schema_usage !== false || row.hotel_lock_usage !== false) {
+      throw Error('LOCAL_GEMINI_RUNTIME_PRIVILEGES_REJECTED');
+    }
+    await assertLocalGeminiLedger(async sql => ({rows: await sequelize.query<any>(sql,{type: QueryTypes.SELECT})}),
+      path.resolve(__dirname,'../../database/migrations'));
+  }
+  if (aiCatalogReadonlyActive()) await verifyAiCatalogReadonlyReady();
   if (process.env.AUTH_EMAIL_OTP_ENABLED === 'true') await assertOtpDatabaseReady();
   const privateProxy=ENV.NODE_ENV==='production'&&process.env.TRAVELGO_PRIVATE_PROXY_ENABLED==='true';
   // The smoke API has no published port; its gateway reaches it over the private app network.
-  const bindHost=process.env.SIWC_LOCAL_ENABLED==='true'?'127.0.0.1':smoke||demo||gpuStage||mutableVps?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
+  const bindHost=process.env.SIWC_LOCAL_ENABLED==='true'&&process.env.LLM_PROVIDER!=='gemini'?'127.0.0.1':localGemini?localGemini.host==='127.0.0.1'?'127.0.0.1':'0.0.0.0':smoke||demo||gpuStage||mutableVps?'0.0.0.0':process.env.HOTEL_DOMAIN_ENABLED==='true'&&!privateProxy?'127.0.0.1':'0.0.0.0';
   const server = app.listen(ENV.PORT, bindHost, () => {
     console.log(`=======================================================`);
     console.log(`🚀 HuGo Travel API Server đang chạy tại: http://localhost:${ENV.PORT}`);
@@ -86,7 +106,7 @@ const startServer = async () => {
     server.close(async error => {
       clearTimeout(timer);
       try{
-        await Promise.all([sequelize.close(),closeAgentSharedState()]);
+        await Promise.all([sequelize.close(),closeAgentSharedState(),closeAiCatalogReadonly()]);
         console.log(JSON.stringify({event:'API_DRAIN_COMPLETED',ok:!error}));
         if(error)process.exitCode=1;
       }catch{

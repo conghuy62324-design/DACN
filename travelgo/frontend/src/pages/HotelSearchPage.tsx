@@ -7,6 +7,7 @@ import {SharedHotelSearchBar} from '../components/hotels/SharedHotelSearchBar';
 import {HotelResultCard,hotelTypes,roomViews,amenityLabels,vnd,ratingText} from '../components/hotels/HotelResultCard';
 import {HotelDialog} from '../components/hotels/HotelDialog';
 import {useHotelSearch} from '../components/hotels/useHotelSearch';
+import {CatalogHotelPreview} from '../components/hotels/CatalogHotelPreview';
 import {readSearch,searchHref,stayError} from '../utils/hotelSearchState';
 import '../styles/hg-hotel-card.css';
 import '../styles/hg-results.css';
@@ -214,12 +215,7 @@ export function HotelSearchPage(){
   </div>;
  }
  else if(!data?.total){
-  list=<div className="hg-state">
-   <Search size={32} aria-hidden="true"/>
-   <h2>Chưa tìm thấy nơi lưu trú phù hợp</h2>
-   <p>Thử thay ngày hoặc giảm một số điều kiện. Tồn phòng chưa rõ sẽ không được coi là còn phòng.</p>
-   {active.length>0&&<button type="button" className="hg-btn hg-btn--outline" onClick={reset}>Xóa bộ lọc</button>}
-  </div>;
+  list=<p className="mb-4 text-sm text-slate-600">Chưa có báo giá và tồn phòng phù hợp. Xem khách sạn tham khảo cùng bình luận công khai bên dưới.</p>;
  }
  else{
   list=<>
@@ -266,7 +262,7 @@ export function HotelSearchPage(){
    <div className="hg-results-head">
     <div className="hg-results-head__title">
      <h1>{state.nameOrAddress?'Nơi lưu trú cho “'+state.nameOrAddress+'”':'Tìm nơi nghỉ phù hợp với bạn'}</h1>
-     <p role="status">{loading?'Đang kiểm tra nơi lưu trú…':data?`${data.total} nơi lưu trú phù hợp`:'Chọn tiêu chí để khám phá nơi lưu trú.'}</p>
+     <p role="status">{loading?'Đang kiểm tra nơi lưu trú…':data?`${data.total} nơi có báo giá phù hợp`:'Chọn tiêu chí để khám phá nơi lưu trú.'}</p>
     </div>
     <div className="hg-results-toolbar">
      <label className="hg-sort">
@@ -303,7 +299,7 @@ export function HotelSearchPage(){
      </div>
      {filters('side')}
     </aside>
-    <section className="hg-results-list" aria-label="Danh sách khách sạn">{list}</section>
+    <section className="hg-results-list" aria-label="Danh sách khách sạn">{list}{!loading&&!error&&!invalid&&<CatalogHotelPreview locationId={state.locationId} nameOrAddress={state.nameOrAddress}/>}</section>
    </div>
   </div>
   {searchOpen&&<HotelDialog variant="fullscreen" title="Sửa tìm kiếm" onClose={()=>setSearchOpen(false)}>

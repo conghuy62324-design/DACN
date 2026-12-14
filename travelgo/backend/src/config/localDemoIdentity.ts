@@ -24,7 +24,7 @@ const adminMigration24 = '20261202_24_admin_team.sql';
 type Manifest = typeof LOCAL_DEMO_IDENTITY;
 export function localDemoManifest(env: NodeJS.ProcessEnv): Manifest | null {
   const mode = env.TRAVELGO_DEPLOYMENT_MODE;
-  if (mode === undefined || mode === '' || mode === 'isolated-smoke-2142a' || mode === 'gpu-stage-2144' || mode === 'mutable-vps-demo-2148') return null;
+  if (mode === undefined || mode === '' || mode === 'isolated-smoke-2142a' || mode === 'gpu-stage-2144' || mode === 'mutable-vps-demo-2148' || mode === 'local-gemini-2156') return null;
   if (mode !== LOCAL_DEMO_IDENTITY.mode || env.NODE_ENV !== 'test') throw Error('LOCAL_DEMO_MODE_REJECTED');
   const filename = env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE;
   if (!filename || !path.isAbsolute(filename)) throw Error('LOCAL_DEMO_MANIFEST_REQUIRED');

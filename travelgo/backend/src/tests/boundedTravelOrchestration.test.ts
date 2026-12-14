@@ -11,7 +11,7 @@ const advice=(id='hotel.0')=>({kind:'advisory',factIds:[id],advice:[{text:'Mình
 const base=(p:TravelPlan,adapters:any,extra:any={})=>{let calls=0;const phases:string[]=[];return{
  input:{message:'Tìm khách sạn gần Hồ SYNTHETIC ở Đà Lạt',context:{goal:'nghỉ ngơi'},
   invoke:async(request:any,phase:'plan'|'synthesis')=>{phases.push(phase);calls++;return phase==='plan'?p:advice();},
-  adapters,allowed:new Set(READ_TOOLS),check:()=>{},signal:new AbortController().signal,getModelCalls:()=>calls,...extra},phases};};
+  adapters,allowed:new Set(READ_TOOLS),check:()=>{},signal:new AbortController().signal,getModelCalls:()=>calls,routeTools:false,...extra},phases};};
 
 test('feature defaults OFF and requires exact GPU-stage mode',()=>{
  assert.equal(llmFirstOrchestrationEnabled({}),false);
@@ -50,6 +50,21 @@ test('tool plan rejects arbitrary location, unauthorized tool, missing anchor an
  assert.throws(()=>validateTravelPlan(plan('direct',[],{directAdvice:'Mình đã đặt phòng cho bạn rồi.'}),'Tìm khách sạn',allowed));
  assert.throws(()=>validateTravelPlan({...plan('tools',['catalog_hotels']),tools:['catalog_hotels','catalog_restaurants','catalog_places','approved_knowledge']},'Tìm khách sạn',new Set(READ_TOOLS)));
  assert.equal(JSON.stringify(TRAVEL_PLAN_SCHEMA).includes('booking_mutation'),false);
+});
+
+test('model comparison focus needs evidence in the current message',()=>{
+ const candidate=plan('tools',['compare_listings'],{decisionFocus:'PRICE'});
+ assert.equal(validateTravelPlan({...candidate},'So sánh khách sạn này',new Set(READ_TOOLS)).decisionFocus,null);
+ assert.equal(validateTravelPlan({...candidate},'So sánh giá khách sạn này',new Set(READ_TOOLS)).decisionFocus,'PRICE');
+});
+test('combined public services and planner fit the bounded tool budget; personal data is denied without grant',async()=>{
+ const combined=base(plan('tools',['travel_bundle','plan_itinerary']),{
+  travel_bundle:async()=>({facts:{'bundle.0':'Khách sạn và vé công bố ở Vũng Tàu.'},cards:[{kind:'ticket',id:id(20)}]}),
+  plan_itinerary:async()=>({facts:{'planner.0':'Lịch trình theo ngân sách khách.'}})
+ });
+ const result=await runBoundedTravelOrchestration(combined.input);
+ assert.equal(result.toolCalls,2);assert.equal(result.cards.length,1);
+ assert.throws(()=>validateTravelPlan(plan('tools',['personal_context']),'Dùng lịch sử của tôi',new Set<ReadTool>(['travel_bundle'])));
 });
 
 test('fresh approved catalog is read on each request and model-selected knowledge is grounded',async()=>{
@@ -92,7 +107,7 @@ test('stale catalog before synthesis fails closed; cancellation and exhausted tu
 
 test('stale catalog after synthesis and revoked session are rejected, provider timeout gives labelled fallback',async()=>{
  let checks=0;
- const adapter={catalog_hotels:async()=>({facts:{'hotel.0':'Khách sạn SYNTHETIC.'},validateFresh:async()=>{if(++checks===2)throw Object.assign(new Error('stale'),{code:'AGENT_CATALOG_CHANGED'});}})};
+ const adapter={catalog_hotels:async()=>({facts:{'hotel.0':'Khách sạn SYNTHETIC.'},validateFresh:async()=>{if(++checks===1)throw Object.assign(new Error('stale'),{code:'AGENT_CATALOG_CHANGED'});}})};
  await assert.rejects(()=>runBoundedTravelOrchestration(base(plan('tools',['catalog_hotels']),adapter).input));
  let current=true;const revoked=base(plan('tools',['catalog_hotels']),{catalog_hotels:async()=>{current=false;return{facts:{'hotel.0':'Khách sạn SYNTHETIC.'}};}},{check:()=>{if(!current)throw Object.assign(new Error('revoked'),{code:'AGENT_G2_STALE_TURN'});}});
  await assert.rejects(()=>runBoundedTravelOrchestration(revoked.input));

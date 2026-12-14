@@ -16,6 +16,8 @@ export interface LlmProvider {
   readonly configured: boolean;
   configuredFor?(ownerId: string): boolean;
   readonly external?: boolean;
+  readonly kind?: 'gemini' | 'siwc' | 'ollama';
+  readonly capabilities?: Readonly<{ boundedReadTools: boolean; nativeConsultation: boolean }>;
   generate(input: ProviderRequest, signal: AbortSignal): Promise<unknown>;
 }
 

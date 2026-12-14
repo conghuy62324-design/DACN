@@ -102,6 +102,11 @@ export class BookingService {
     });
   }
   static async getBookingsByUser(userId:string){return attachHotelStays((await Booking.findAll({where:{userId},order:[['createdAt','DESC']]})).map(serialize));}
+  static async getRecentBookingFacts(userId:string){
+    const rows=await Booking.findAll({where:{userId},attributes:['id','serviceType','serviceName','bookingStatus','totalAmount','createdAt'],order:[['createdAt','DESC']],limit:5});
+    return rows.map(row=>({id:row.id,serviceType:row.serviceType,serviceName:row.serviceName,
+      status:row.bookingStatus,totalAmount:Number(row.totalAmount),createdAt:row.createdAt.toISOString()}));
+  }
   static async getAllBookings(){return attachHotelStays((await Booking.findAll({order:[['createdAt','DESC']]})).map(serialize));}
   static async getBookingByIdOrCode(value:string){const booking=await Booking.findOne({where:isUuid(value)?{id:value}:{bookingCode:value}});return booking?(await attachHotelStays([serialize(booking)]))[0]:null;}
   static async getOwned(userId:string,value:string){const booking=await Booking.findOne({where:isUuid(value)?{id:value,userId}:{bookingCode:value,userId}});if(!booking)throw new HttpError(404,'Không tìm thấy booking');return (await attachHotelStays([serialize(booking)]))[0];}

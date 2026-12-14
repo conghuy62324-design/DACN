@@ -55,7 +55,9 @@ services:
       OLLAMA_BASE_URL: http://127.0.0.1:11434
       AGENT_CORE_LLM_ENABLED: ${TRAVELGO_CORE_MODEL_ENABLED:-false}
       AI_NATIVE_CONSULTATION_MODEL_ENABLED: ${TRAVELGO_CORE_MODEL_ENABLED:-false}
-      LLM_LIVE_ENABLED: ${TRAVELGO_CORE_MODEL_ENABLED:-false}
+      LLM_LIVE_ENABLED: ${TRAVELGO_LLM_LIVE_ENABLED:-false}
+      GEMINI_CORE_ENABLED: ${TRAVELGO_GEMINI_CORE_ENABLED:-false}
+      LLM_FIRST_ORCHESTRATION_ENABLED: ${TRAVELGO_GEMINI_CORE_ENABLED:-false}
       HOTEL_PRODUCTION_READ_APPROVED: ${TRAVELGO_HOTEL_READ_ENABLED:-false}
       HOTEL_DOMAIN_ENABLED: ${TRAVELGO_HOTEL_READ_ENABLED:-false}
       AI_NATIVE_HOTELS_ENABLED: ${TRAVELGO_HOTEL_READ_ENABLED:-false}
@@ -69,9 +71,6 @@ services:
       AGENT_SHARED_STATE_MODE: postgres
       HOTEL_REFERENCE_LOCKS: "disabled"
     depends_on:
-      ollama:
-        condition: service_started
-        restart: true
       postgres:
         condition: service_healthy
     healthcheck:
@@ -101,7 +100,9 @@ services:
     restart: unless-stopped
     logging: *logs
   ollama:
-    image: ${TRAVELGO_OLLAMA_IMAGE:?reviewed Ollama image required}
+    profiles: [ollama]
+    # This inert name is never pulled unless the Ollama profile is explicitly selected.
+    image: ${TRAVELGO_OLLAMA_IMAGE:-travelgo/ollama-review-required}
     environment:
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_NUM_PARALLEL: "1"
