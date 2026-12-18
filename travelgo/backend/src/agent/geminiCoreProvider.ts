@@ -47,7 +47,7 @@ export class GeminiCoreProvider implements LlmProvider {
       const envelope=await externalJson(this.fetcher,geminiGenerateContentUrl(this.model),{
         method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':this.key},
         body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:messages,
-          generationConfig:{temperature:0,maxOutputTokens:this.maxOutputTokens,responseMimeType:'application/json',responseJsonSchema:geminiSchema(schema)}})
+          generationConfig:{temperature:0,maxOutputTokens:this.maxOutputTokens,...(this.model.includes('3.5-flash-lite')?{thinkingConfig:{thinkingLevel:'MINIMAL'}}:{}),responseMimeType:'application/json',responseJsonSchema:geminiSchema(schema)}})
       },LIVE_LIMITS.responseBytes);
       const extracted=extractGeminiCandidateText(envelope,LIVE_LIMITS.decisionBytes);
       if(extracted.ok===false)throw bad(extracted.code);
@@ -79,9 +79,10 @@ export const DEFAULT_GEMINI_CORE_MODEL = PUBLIC_GEMINI_MODEL;
 export function configuredGeminiCoreProvider(env:NodeJS.ProcessEnv=process.env,fetcher:typeof fetch=fetch):LlmProvider{
   const number=(raw:string|undefined,min:number,max:number)=>raw&&/^\d+$/.test(raw)&&+raw>=min&&+raw<=max?+raw:undefined;
   const timeout=number(env.GEMINI_TIMEOUT_MS,1000,LIVE_LIMITS.timeoutMs),tokens=number(env.GEMINI_MAX_OUTPUT_TOKENS,128,LIVE_LIMITS.outputTokens);
+  const localDev = env.NODE_ENV === 'development' && !env.TRAVELGO_DEPLOYMENT_MODE;
   if(env.LLM_PROVIDER!=='gemini'||env.GEMINI_CORE_ENABLED!=='true'||env.LLM_LIVE_ENABLED!=='true'||
     env.LLM_USAGE_APPROVED!=='true'||env.LLM_EXTERNAL_PROCESSING_APPROVED!=='true'||
-    env.GEMINI_BUDGET_APPROVED!=='true'||env.AGENT_SHARED_STATE_MODE!=='postgres'||
+    env.GEMINI_BUDGET_APPROVED!=='true'||(!localDev && env.AGENT_SHARED_STATE_MODE!=='postgres')||
     !env.GEMINI_API_KEY?.trim()||!/^[A-Za-z0-9._-]{1,120}$/.test(env.GEMINI_MODEL||'')||
     !timeout||!tokens)return new UnconfiguredGeminiCoreProvider();
   if(env.TRAVELGO_DEPLOYMENT_MODE===LOCAL_GEMINI_IDENTITY.mode||env.AI_CATALOG_READONLY_REQUIRED==='true'){

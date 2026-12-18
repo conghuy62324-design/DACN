@@ -56,6 +56,27 @@ export default function HotelCheckoutPage(){
   else if(action==='confirm'){if(!accepted||!prepared||Date.now()>=Date.parse(prepared.validUntil))throw{code:'EXPIRED',message:'Cần xem báo giá hợp lệ và chủ động xác nhận lại.'};const result=await hotelBookingRequest('/bookings/hotel/confirm',{confirmation:prepared.confirmation,accepted:true},keyRef.current,c.signal);if(generation.current===captured){setBooking(result);setPrepared(undefined);setAccepted(false);setUnknown(false);sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current,bookingId:result.id}));}}
   else{const result=await hotelBookingRequest('/bookings/hotel/intent-status',{idempotencyKey:keyRef.current},undefined,c.signal);if(generation.current===captured){setUnknown(false);if(result){setBooking(result);setPrepared(undefined);setAccepted(false);}else setError('Chưa có đơn đã ghi nhận cho ý định này. Bạn có thể lấy lại báo giá, vẫn giữ cùng mã chống trùng.');}}
  }catch(e:any){if(generation.current!==captured)return;const uncertain=action==='confirm'&&(e.name==='AbortError'||e instanceof TypeError);if(uncertain){setUnknown(true);setError('Chưa rõ đơn đã được ghi nhận hay chưa. Hãy kiểm tra đơn trước khi thử lại; không tạo mã ý định khác.');}else{setError(e.message||'Chưa hoàn thành yêu cầu.');if(action==='confirm'){setPrepared(undefined);setAccepted(false);}}}finally{clearTimeout(timer);lock.current=false;if(generation.current===captured)setBusy(false);}};
+ const submitBooking=async()=>{
+  if(!accepted||busy||expired||!selected||!data?.bookingEnabled||unknown)return;
+  if(prepared&&Date.now()<Date.parse(prepared.validUntil)){
+   await request('confirm');
+   return;
+  }
+  if(lock.current)return;
+  lock.current=true;setBusy(true);setError('');
+  const captured=sessionGeneration,c=new AbortController();controller.current=c;
+  const timer=setTimeout(()=>c.abort(),15000);
+  try{
+   const prep=await hotelBookingRequest('/bookings/hotel/'+id+'/prepare',{ratePlanId:rateId,stay:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:criteria.rooms,...(promo?{promotionId:promo}:{})},contact},keyRef.current,c.signal);
+   const result=await hotelBookingRequest('/bookings/hotel/confirm',{confirmation:prep.confirmation,accepted:true},keyRef.current,c.signal);
+   if(generation.current===captured){setBooking(result);setPrepared(undefined);setAccepted(false);setUnknown(false);sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current,bookingId:result.id}));}
+  }catch(e:any){
+   if(generation.current!==captured)return;
+   const uncertain=e.name==='AbortError'||e instanceof TypeError;
+   if(uncertain){setUnknown(true);setError('Chưa rõ đơn đã được ghi nhận hay chưa. Vui lòng kiểm tra lại trước khi thử lại.');}
+   else{setError(e.message||'Chưa hoàn thành đặt phòng.');}
+  }finally{clearTimeout(timer);lock.current=false;if(generation.current===captured)setBusy(false);}
+ };
  const stay=prepared?.snapshot,quote=stay?.quote||selected?.quote;
  const mobile=useIsMobile();
  const[summaryOpen,setSummaryOpen]=useState(false);
@@ -170,29 +191,24 @@ export default function HotelCheckoutPage(){
        </div>
       </div>
       <div className="hg-co-block">
-       <h2>Kiểm tra & xác nhận</h2>
+       <h2>Xác nhận đặt phòng</h2>
        {expired&&!booking&&<div className="hg-notice hg-co-gap" role="alert">
         <Info size={16} aria-hidden="true"/>
-        <p>Báo giá/xác nhận đã hết hiệu lực; giá cũ không được dùng để đặt.</p>
+        <p>Báo giá đã hết hiệu lực. Vui lòng cập nhật lại giá mới.</p>
         <button type="button" className="hg-btn hg-btn--outline" onClick={()=>{setRetry(v=>v+1);setExpired(false);}}><RefreshCw size={16} aria-hidden="true"/>Lấy lại báo giá</button>
        </div>}
        {data&&!data.bookingEnabled&&<p className="hg-notice hg-notice--info hg-co-gap">
         <Info size={16} aria-hidden="true"/>
-        <span>Bản xem trước chỉ đọc. Bạn có thể xem checkout; nút xác nhận chưa có quyền ghi đơn đặt phòng.</span>
+        <span>Bản xem trước chỉ đọc. Bạn có thể xem thông tin nhưng chưa thể gửi đặt phòng.</span>
        </p>}
-       {!prepared?<button type="button" disabled={busy||!selected||expired||!data?.bookingEnabled||unknown} className="hg-btn hg-btn--cta hg-btn--lg hg-co-primary" onClick={()=>void request('prepare')}>{busy?'Đang kiểm tra…':'Kiểm tra giá & điều kiện'}</button>:<section className="hg-co-review" aria-label="Xác nhận lựa chọn">
-        <h3>Xác nhận lựa chọn</h3>
-        <p className="hg-co-review__ok"><Check size={17} aria-hidden="true"/>Báo giá vừa kiểm tra từ server. Chưa giữ phòng hoặc tạo đơn.</p>
-        <p>{stay.cancellation.terms}</p>
-        {stay.cancellation.deadlineAt&&<p className="hg-co-review__deadline">Hạn hủy miễn phí: {new Date(stay.cancellation.deadlineAt).toLocaleString('vi-VN')}</p>}
-        <label className="hg-co-accept">
-         <input type="checkbox" aria-label="Đồng ý giá và điều kiện đặt phòng" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/>
-         <span>Tôi đã xem thông tin, tổng giá và chính sách; tôi chủ động xác nhận đặt phòng này.</span>
-        </label>
-        <button type="button" className="hg-btn hg-btn--cta hg-btn--lg hg-co-primary" disabled={!accepted||busy||expired} onClick={()=>void request('confirm')}>{busy?'Đang ghi nhận…':'Xác nhận đặt phòng'}</button>
-       </section>}
+       {selected?.offer?.terms?.cancellation?.terms&&<p className="text-sm text-slate-600 mb-3">{selected.offer.terms.cancellation.terms}</p>}
+       <label className="hg-co-accept">
+        <input type="checkbox" aria-label="Đồng ý giá và điều kiện đặt phòng" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/>
+        <span>Tôi đã xem thông tin, tổng giá và chính sách; tôi đồng ý xác nhận đặt phòng này.</span>
+       </label>
+       <button type="button" className="hg-btn hg-btn--cta hg-btn--lg hg-co-primary" disabled={!accepted||busy||!selected||expired||!data?.bookingEnabled||unknown} onClick={()=>void submitBooking()}>{busy?'Đang xử lý đặt phòng…':'Xác nhận đặt phòng'}</button>
        {errorNotice}
-       <button type="button" className="hg-link hg-co-status" disabled={busy} onClick={()=>void request('status')}>Kiểm tra đơn đã gửi</button>
+       {unknown&&<button type="button" className="hg-link hg-co-status" disabled={busy} onClick={()=>void request('status')}>Kiểm tra trạng thái đơn vừa gửi</button>}
       </div>
      </>}
      {(!user||!user.roles.includes('CUSTOMER'))&&errorNotice}

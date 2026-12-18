@@ -95,8 +95,10 @@ export async function searchHotels(q: HotelSearch, allowSynthetic=false, placeId
     const from=identity.sql.slice(identity.sql.indexOf(' FROM hotel_profiles'),identity.sql.lastIndexOf(' ORDER BY '));
     const params=identity.params.slice(0,-2);
     const exactScope=placeIds?' AND p.id=ANY($'+params.push(placeIds)+'::uuid[])':'';
-    const ids=await query('SELECT p.id,p.approved_at'+from+exactScope+(!allowSynthetic?" AND COALESCE(p.catalog_metadata->>'testOnly','false')<>'true'":'')+" AND EXISTS(SELECT 1 FROM hotel_media m WHERE m.place_id=p.id AND m.room_type_id IS NULL AND m.status='APPROVED' AND m.rights<>'UNVERIFIED') ORDER BY p.id LIMIT 61",params,t);
-    if(ids.length>60)hotelError('HOTEL_SEARCH_SCOPE_LIMIT','Hãy chọn địa điểm hoặc nhập thêm tên khách sạn để thu hẹp tìm kiếm.',422);
+    const localDevBrowseAll = process.env.NODE_ENV === 'development' && process.env.HOTEL_LOCAL_DEV_APPROVED === 'true' && !q.locationId && !q.nameOrAddress && !placeIds;
+    const scopeCap = localDevBrowseAll ? 24 : 61;
+    const ids=await query('SELECT p.id,p.approved_at'+from+exactScope+(!allowSynthetic?" AND COALESCE(p.catalog_metadata->>'testOnly','false')<>'true'":'')+" AND EXISTS(SELECT 1 FROM hotel_media m WHERE m.place_id=p.id AND m.room_type_id IS NULL AND m.status='APPROVED' AND m.rights<>'UNVERIFIED') ORDER BY p.is_featured DESC, p.bayesian_rating DESC NULLS LAST, p.id LIMIT "+scopeCap,params,t);
+    if(!localDevBrowseAll && ids.length>60)hotelError('HOTEL_SEARCH_SCOPE_LIMIT','Hãy chọn địa điểm hoặc nhập thêm tên khách sạn để thu hẹp tìm kiếm.',422);
     const stay=q.checkIn?normalizeStayRequest({checkIn:q.checkIn,checkOut:q.checkOut,rooms:q.rooms||[{adults:2,childAges:[]}]}):undefined;
     const snapshots=await hotelSnapshots(ids.map(r=>r.id),t,stay);
     if(snapshots.reduce((n,s)=>n+s.rates.filter(r=>r.status==='ACTIVE').length,0)>600)hotelError('HOTEL_SEARCH_COMPLEXITY_LIMIT','Phạm vi có quá nhiều gói giá; hãy thu hẹp địa điểm.',422);

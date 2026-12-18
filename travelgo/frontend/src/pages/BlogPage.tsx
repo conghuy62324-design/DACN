@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { BlogService } from '../services/blogService';
 import { BlogPost } from '../types';
-import { BookOpen, Search, Heart, User, Calendar, Plus, ArrowRight, MapPin } from 'lucide-react';
+import { BookOpen, Search, Heart, Calendar, Plus, ArrowRight, MapPin, ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatDateVN } from '../utils/formatters';
 import {CatalogBreadcrumb,CatalogSkeletonGrid,CatalogState,catalogErrorText} from '../components/explore/CatalogPageFilters';
 import '../styles/hg-catalog.css';
@@ -13,6 +13,8 @@ export const BlogPage: React.FC = () => {
   const [blogs, setBlogs] = useState<BlogPost[]>([]);
   const [tag, setTag] = useState('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [meta, setMeta] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -23,11 +25,14 @@ export const BlogPage: React.FC = () => {
       setLoading(true);
       setError('');
       try {
-        const data = await BlogService.getBlogs({
+        const res = await BlogService.getBlogsPage({
           tag: tag !== 'all' ? tag : undefined,
           search: search || undefined,
+          page,
+          limit: 9,
         });
-        setBlogs(data);
+        setBlogs(res.items);
+        setMeta(res.meta);
       } catch (e) {
         console.error('Failed to load blogs:', e);
         setBlogs([]);
@@ -38,7 +43,7 @@ export const BlogPage: React.FC = () => {
     };
 
     fetchBlogs();
-  }, [tag, search, retry]);
+  }, [tag, search, page, retry]);
 
   let list: React.ReactNode;
   if (loading) {
@@ -69,8 +74,12 @@ export const BlogPage: React.FC = () => {
 
             <div className="hg-cat-card__body">
               <div className="hg-cat-card__meta">
-                <span>
-                  <User size={14} aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5">
+                  <img
+                    src={b.authorAvatar || '/images/avatars/av-01.jpg'}
+                    alt=""
+                    className="h-5 w-5 rounded-full object-cover"
+                  />
                   {b.authorName}
                 </span>
                 <span>
@@ -144,7 +153,7 @@ export const BlogPage: React.FC = () => {
                 type="button"
                 key={t}
                 aria-pressed={tag === t}
-                onClick={() => setTag(t)}
+                onClick={() => { setTag(t); setPage(1); }}
                 className="hg-cat-chip"
               >
                 {t === 'all' ? 'Tất cả' : t}
@@ -158,7 +167,7 @@ export const BlogPage: React.FC = () => {
               type="search"
               aria-label="Tìm kiếm bài viết"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder="Tìm kiếm bài viết…"
               className="hg-cat-input"
             />
@@ -168,9 +177,47 @@ export const BlogPage: React.FC = () => {
         <section aria-label="Danh sách bài viết">
           <div className="hg-cat-resultbar">
             <h2 className="hg-cat-h2">{tag === 'all' ? 'Bài viết mới' : 'Chủ đề: ' + tag}</h2>
-            <p className="hg-cat-count" role="status">{loading ? 'Đang tải…' : error ? '' : `${blogs.length} bài viết`}</p>
+            <p className="hg-cat-count" role="status">{loading ? 'Đang tải…' : error ? '' : `${meta.total || blogs.length} bài viết`}</p>
           </div>
           {list}
+          {!loading && !error && meta.pages > 1 && (
+            <nav aria-label="Phân trang cẩm nang" className="mt-8 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:border-orange-300 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" /> Trước
+              </button>
+              {Array.from({ length: meta.pages }, (_, i) => i + 1).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPage(n)}
+                  aria-current={page === n ? 'page' : undefined}
+                  className={`h-9 w-9 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                    page === n
+                      ? 'bg-orange-500 text-white shadow-sm'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:border-orange-300'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={page >= meta.pages}
+                onClick={() => setPage((p) => Math.min(meta.pages, p + 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:border-orange-300 disabled:opacity-40 cursor-pointer"
+              >
+                Sau <ChevronRight className="h-4 w-4" />
+              </button>
+              <span className="ml-2 text-xs font-medium text-slate-500">
+                Trang {page}/{meta.pages}
+              </span>
+            </nav>
+          )}
         </section>
       </div>
     </div>

@@ -6,6 +6,13 @@ import {TravelPhoto,travelPhotos} from '../hotels/TravelPhoto';
 import {searchHref,type SearchState} from '../../utils/hotelSearchState';
 import {SectionHeading} from './SectionHeading';
 
+const guideSlugFor = (id: string, assetId: string) => {
+  const base = id.replace(/^destination:/, '').replace(/^area:\d+:/, '');
+  if (assetId === 'da-lat-lake') return 'da-lat';
+  if (assetId === 'quy-nhon-coast') return 'quy-nhon';
+  return base || assetId;
+};
+
 type Geo={id:string;name:string;kind?:string};
 type Place={assetId:string;id:string;name:string};
 
@@ -40,8 +47,9 @@ function resolve(entry:{assetId:string;name:string;needsApi?:boolean},items:Geo[
  return {assetId:entry.assetId,id:canonical,name:entry.name};
 }
 
-/** Section "Điểm đến yêu thích trong nước" (mục 4.6) — có skeleton và fallback khi API lỗi. */
-export function DestinationMosaic({criteria}:{criteria:SearchState}){
+/** Section "Điểm đến yêu thích trong nước" — trên Trang chủ mở cẩm nang điểm du lịch; trên trang Khách sạn mở danh sách lưu trú. */
+export function DestinationMosaic({criteria,mode='guide'}:{criteria:SearchState;mode?:'guide'|'hotels'}){
+ const isHotels=mode==='hotels';
  const [items,setItems]=useState<Geo[]|null>(null);
  const [status,setStatus]=useState<'loading'|'ready'|'fallback'>('loading');
 
@@ -83,13 +91,13 @@ export function DestinationMosaic({criteria}:{criteria:SearchState}){
       <Link
        key={t.assetId}
        className={'hg-tile hg-tile--'+(i+1)}
-       to={searchHref({...criteria,locationId:t.place.id,page:'1'})}
-       aria-label={'Tìm nơi lưu trú tại '+t.place.name}
+       to={isHotels?searchHref({...criteria,locationId:t.place.id,page:'1'}):'/destinations/'+guideSlugFor(t.place.id,t.assetId)}
+       aria-label={(isHotels?'Tìm nơi lưu trú tại ':'Khám phá điểm du lịch ')+t.place.name}
       >
        <TravelPhoto assetId={t.assetId} sizes={t.wide?'(max-width:767px) 66vw, 820px':'(max-width:767px) 33vw, 410px'}/>
        <span className="hg-tile-text" aria-hidden="true">
         <b>{t.place.name}</b>
-        <small>Xem nơi lưu trú <ArrowRight size={14}/></small>
+        <small>{isHotels?'Xem nơi lưu trú':'Khám phá điểm du lịch'} <ArrowRight size={14}/></small>
        </span>
       </Link>
      ))}
@@ -100,7 +108,12 @@ export function DestinationMosaic({criteria}:{criteria:SearchState}){
      <span className="hg-dest-more-label">Điểm đến khác</span>
      <div className="hg-chips">
       {chips.map(p=>(
-       <Link key={p.assetId} className="hg-chip" to={searchHref({...criteria,locationId:p.id,page:'1'})} aria-label={'Tìm nơi lưu trú tại '+p.name}>
+       <Link
+        key={p.assetId}
+        className="hg-chip"
+        to={isHotels?searchHref({...criteria,locationId:p.id,page:'1'}):'/destinations/'+guideSlugFor(p.id,p.assetId)}
+        aria-label={(isHotels?'Tìm nơi lưu trú tại ':'Khám phá điểm du lịch ')+p.name}
+       >
         <span className="hg-chip-img"><TravelPhoto assetId={p.assetId} sizes="32px"/></span>
         <span aria-hidden="true">{p.name}</span>
        </Link>

@@ -11,7 +11,7 @@ export class TourRepository {
     if (scope.publicOnly) where.status = 'APPROVED';
     if (scope.businessIds) where.businessId = { [Op.in]: scope.businessIds };
     if (query.status) where.status = query.status;
-    if(query.city&&query.city!=='all')where[Op.and]=[resolveLocation(query.city)?locationWhere(query.city,'Tour.destinationCity'):{destinationCity:searchLike(query.city)}];
+    if(query.city&&query.city!=='all')where[Op.and]=[resolveLocation(query.city)?locationWhere(query.city,'Tour.destination_city'):{destinationCity:searchLike(query.city)}];
     if (query.search) where[Op.or] = [{ title: searchLike(query.search) }, { summary: searchLike(query.search) }];
     if (query.category && query.category !== 'all') where.category = query.category;
     if (query.maxPrice) where.priceVND = { [Op.lte]: query.maxPrice };

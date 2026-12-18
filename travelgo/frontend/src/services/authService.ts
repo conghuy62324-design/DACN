@@ -68,4 +68,22 @@ export const AuthService = {
     const response: any = await api.get('/auth/me');
     return response.data;
   },
+
+  async getProfileExtras(): Promise<{ bio: string; gender: string; birthDate: string; coverUrl: string }> {
+    const response: any = await api.get('/auth/profile/extras');
+    return response.data || { bio: '', gender: '', birthDate: '', coverUrl: '/images/travel/hue-1920.webp' };
+  },
+
+  async updateProfile(payload: {
+    fullName?: string;
+    phone?: string;
+    avatarUrl?: string;
+    bio?: string;
+    gender?: string;
+    birthDate?: string;
+    coverUrl?: string;
+  }): Promise<{ user: User; extras: { bio: string; gender: string; birthDate: string; coverUrl: string } }> {
+    const response: any = await api.put('/auth/profile', payload);
+    return response.data;
+  },
 };

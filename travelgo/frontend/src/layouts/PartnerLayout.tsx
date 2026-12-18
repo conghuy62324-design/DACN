@@ -8,6 +8,7 @@ import {
   Images,
   LayoutDashboard,
   MapPinned,
+  MessageCircle,
   MessageSquare,
   Newspaper,
   Route,
@@ -62,6 +63,7 @@ const PartnerShell: React.FC = () => {
       label: 'Vận hành',
       items: [
         { to: '/partner/bookings', label: 'Đơn đặt', icon: ClipboardList, badge: pending },
+        { to: '/partner/messages', label: 'Tin nhắn khách hàng', icon: MessageCircle },
         { to: '/partner/reviews', label: 'Đánh giá', icon: MessageSquare },
         // Chính sách đặt sau Đánh giá theo đúng thứ tự bàn giao 7.2 (quyết định 6.1.6).
         { to: hotel('policies'), label: 'Chính sách', icon: ScrollText, hidden: !hotelOn || noHotel },

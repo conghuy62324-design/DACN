@@ -20,6 +20,15 @@ const numeric = (r: any, fields: string[]) => { const v = camel(r); for (const f
         v[f] = Number(v[f]); return v; };
 export async function assertHotelDatabase(client: any) {
     const r = (await client.query("SELECT current_database() db,current_user role,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolbypassrls,shobj_description(d.oid,'pg_database') sentinel FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()")).rows[0];
+    if (
+        process.env.NODE_ENV === 'development' &&
+        process.env.HOTEL_LOCAL_DEV_APPROVED === 'true' &&
+        ['localhost', '127.0.0.1', '::1'].includes(String(process.env.DB_HOST || '').toLowerCase()) &&
+        r.db === process.env.DB_NAME &&
+        /(^|[_-])dev([_-]|$)/i.test(r.db)
+    ) {
+        return;
+    }
     const smoke=smokeManifest(process.env);
     const demo=localDemoManifest(process.env);
     const gpuStage=gpuStageManifest(process.env);
@@ -131,10 +140,17 @@ export async function hotelSnapshots(placeIds: string[], t: Transaction, stay?: 
     if (placeIds.length > 60) hotelError('HOTEL_SEARCH_SCOPE_LIMIT', 'Hãy chọn địa điểm hoặc thu hẹp tìm kiếm.', 422);
     const rows = await query('SELECT p.*,h.business_id,h.content_version,h.approved_content_version,h.commercial_version,h.check_in_time,h.check_out_time,h.services,h.policies,h.star_rating,h.star_verified_at,h.published_snapshot,b.status business_status,transaction_timestamp() as_of FROM hotel_profiles h JOIN places p ON p.id=h.place_id JOIN businesses b ON b.id=h.business_id WHERE p.id=ANY($1::uuid[])', [placeIds], t);
     const data: Record<string, any[]> = {};
+    const localDev = process.env.NODE_ENV === 'development' && process.env.HOTEL_LOCAL_DEV_APPROVED === 'true';
     for (const [table, extra] of [['hotel_addresses',''],['hotel_room_types',''],['hotel_rate_plans',',valid_from::text,valid_until::text'],['hotel_rate_calendar',',stay_date::text'],['hotel_room_inventory',',stay_date::text'],['hotel_promotions',',stay_from::text,stay_until::text'],['hotel_media','']]) {
-        const dated = stay && ['hotel_rate_calendar','hotel_room_inventory'].includes(table);
-        data[table] = await query(`SELECT * ${extra} FROM ${table} WHERE place_id=ANY($1::uuid[])${dated ? ' AND stay_date >= $2::date AND stay_date < $3::date' : ''} LIMIT 6001`, dated ? [placeIds,stay!.checkIn,stay!.checkOut] : [placeIds], t);
-        if (data[table].length > 6000) hotelError('HOTEL_SEARCH_COMPLEXITY_LIMIT', 'Dữ liệu vượt giới hạn tìm kiếm; hãy thu hẹp địa điểm.', 422);
+        const isCalendar = ['hotel_rate_calendar','hotel_room_inventory'].includes(table);
+        if (localDev && !stay && placeIds.length > 1 && isCalendar) {
+            data[table] = [];
+            continue;
+        }
+        const dated = stay && isCalendar;
+        const rowLimit = localDev ? 20001 : 6001;
+        data[table] = await query(`SELECT * ${extra} FROM ${table} WHERE place_id=ANY($1::uuid[])${dated ? ' AND stay_date >= $2::date AND stay_date < $3::date' : ''} LIMIT ${rowLimit}`, dated ? [placeIds,stay!.checkIn,stay!.checkOut] : [placeIds], t);
+        if (data[table].length > (rowLimit - 1)) hotelError('HOTEL_SEARCH_COMPLEXITY_LIMIT', 'Dữ liệu vượt giới hạn tìm kiếm; hãy thu hẹp địa điểm.', 422);
     }
     return rows.map(row => {
     const placeId = row.id;

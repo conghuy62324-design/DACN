@@ -17,5 +17,7 @@ router.post('/password/reset/verify', AuthController.verifyPasswordReset);
 router.post('/password/reset', AuthController.resetPassword);
 router.get('/me', authenticate, AuthController.getProfile);
 router.get('/profile', authenticate, AuthController.getProfile);
+router.get('/profile/extras', authenticate, AuthController.getProfileExtras);
+router.put('/profile', authenticate, AuthController.updateProfile);
 
 export default router;

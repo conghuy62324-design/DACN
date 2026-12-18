@@ -61,7 +61,7 @@ export function readCoreResponse(r: any, request: any, previous?: CoreMetadata) 
                 break;
             case 'registered_options':
             case 'comparison':
-                if (!Array.isArray(result.items) || result.items.length > 5 || !result.items.every(listing))
+                if (!Array.isArray(result.items) || result.items.length > 8 || !result.items.every(listing))
                     throw Error('Catalog response invalid');
                 break;
             case 'listing_details':

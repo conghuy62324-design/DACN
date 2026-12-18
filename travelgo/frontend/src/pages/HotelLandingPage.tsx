@@ -7,7 +7,7 @@ import '../styles/hg-home.css';
 import {useAuth} from '../context/AuthContext';
 import {useHotelSearch} from '../components/hotels/useHotelSearch';
 import {readSearch,type SearchState} from '../utils/hotelSearchState';
-import {HomeHero,HERO_CREDIT} from '../components/home/HomeHero';
+import {HomeHero,TravelCover,HERO_CREDIT} from '../components/home/HomeHero';
 import {ServiceSearchTabs} from '../components/home/ServiceSearchTabs';
 import {OfferStrip} from '../components/home/OfferStrip';
 import {DestinationMosaic} from '../components/home/DestinationMosaic';
@@ -38,13 +38,13 @@ export function HotelLandingPage({general=false}:{general?:boolean}){
 
  return (
   <div className="hg-scope hg-home">
-   <HomeHero general={general}/>
+   {general?<TravelCover/>:<HomeHero general={false}/>}
    <div className="hg-container hg-search-wrap">
     <ServiceSearchTabs general={general} criteria={criteria} onCriteriaChange={changeCriteria} canUseAssistant={canUseAssistant}/>
     <Link className="hg-search-credit" to="/photo-credits">{HERO_CREDIT}</Link>
    </div>
    {offers.length>0&&<OfferStrip offers={offers} criteria={criteria}/>}
-   <DestinationMosaic criteria={criteria}/>
+   <DestinationMosaic criteria={criteria} mode={general?'guide':'hotels'}/>
    <FeaturedStays
     hotels={hotels}
     loading={loading}

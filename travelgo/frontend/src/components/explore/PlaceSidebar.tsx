@@ -130,18 +130,25 @@ const PlaceCard: React.FC<PlaceCardProps> = ({
       </div>
 
       <div className="hg-cat-card__foot">
-        <div className="hg-cat-price">
-          <span className="hg-cat-price__label">Giá tham khảo từ</span>
-          <span className="hg-cat-price__value">{item.priceFrom==null?'Chưa có giá':formatCurrencyVND(item.priceFrom)}</span>
-          <span className="hg-cat-price__note">VND · đơn vị chưa xác minh</span>
-        </div>
+        {item.category === 'hotel' ? (
+          <div className="hg-cat-price">
+            <span className="hg-cat-price__label">Giá tham khảo từ</span>
+            <span className="hg-cat-price__value">{item.priceFrom==null?'Chưa có giá':formatCurrencyVND(item.priceFrom)}</span>
+            <span className="hg-cat-price__note">VND / đêm</span>
+          </div>
+        ) : (
+          <div className="hg-cat-price">
+            <span className="hg-cat-price__label">Thông tin tham khảo</span>
+            <span className="hg-cat-price__note">{area}</span>
+          </div>
+        )}
         <div className="hg-cat-card__actions">
           <Link
             to={detailUrl}
             onClick={(event) => { event.stopPropagation(); recordClick(); }}
             className="hg-cat-btn hg-cat-btn--outline hg-cat-btn--sm"
           >
-            Chi tiết <ArrowRight size={16} aria-hidden="true" />
+            Xem chi tiết <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
       </div>

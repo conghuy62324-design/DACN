@@ -88,9 +88,9 @@ export function extractCatalogSearchIntent(message: string): {
   for (const [pat, kind] of [
     [/\bresort\b/, 'resort'],
     [/\bhomestay\b/, 'homestay'],
-    [/\bvilla\b/, 'villa'],
-    [/\b(?:can ho|apartment)\b/, 'apartment'],
-    [/\b(?:nha nghi|guesthouse)\b/, 'guesthouse'],
+    [/\b(?:villa|biet thu)\b/, 'villa'],
+    [/\b(?:can ho|apartment|condotel)\b/, 'apartment'],
+    [/\b(?:nha khach|nha nghi|guesthouse)\b/, 'guesthouse'],
   ] as const) {
     if (pat.test(s)) { accommodationType = kind; break; }
   }

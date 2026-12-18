@@ -18,7 +18,13 @@ const BUDGETS:Record<TravelProcessingMode,ProcessingBudget>={
  EDIT:{maxTools:2,maxFacts:4,maxFactChars:400,skipSynthesis:false,planDeadlineMs:10000,synthesisDeadlineMs:8500},
 };
 
-export const processingBudgetFor=(mode:TravelProcessingMode):ProcessingBudget=>BUDGETS[mode];
+export const processingBudgetFor=(mode:TravelProcessingMode):ProcessingBudget=>{
+ const base=BUDGETS[mode];
+ if(process.env.NODE_ENV==='development'&&!process.env.TRAVELGO_DEPLOYMENT_MODE&&process.env.LLM_PROVIDER==='ollama'){
+  return {...base,planDeadlineMs:Math.max(base.planDeadlineMs,15000),synthesisDeadlineMs:base.skipSynthesis?0:Math.max(base.synthesisDeadlineMs,12000)};
+ }
+ return base;
+};
 
 const has=(s:string,re:RegExp)=>re.test(s);
 const EDIT_VERB=/\b(?:sua|doi(?! chieu)|thay|them|bo|bot|giam|tang|rut ngan|keo dai|chinh|chuyen sang)\b/;

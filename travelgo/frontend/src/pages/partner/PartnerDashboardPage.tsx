@@ -1,7 +1,7 @@
 // Tổng quan Partner. Nguồn: PlatformService.getPartnerDashboard(businessId) + GET /partner/hotels (qua ngữ cảnh switcher).
 // Không có ô doanh thu (quyết định 6.1.1). Thiếu số thì "—", không tự đổi thành 0.
 import React, { useEffect, useRef, useState } from 'react';
-import { Building2, CalendarCheck, CheckCircle2, CircleCheck, Clock3, MapPinned, Newspaper, Route, Ticket } from 'lucide-react';
+import { Building2, CalendarCheck, CheckCircle2, CircleCheck, Clock3, MapPinned, Newspaper, Route, Ticket, Wallet } from 'lucide-react';
 import {
   DataColumn,
   DataTable,
@@ -12,6 +12,7 @@ import {
   StatusPill,
   businessTypeLabel,
   errorMessage,
+  fmtVnd,
 } from '../../components/backoffice';
 import { PlatformService } from '../../services/platformService';
 import { Business } from '../../types';
@@ -22,7 +23,7 @@ import { contentPending } from './hotel/shared';
 interface DashboardState {
   businesses: Business[];
   selectedBusiness: Business | null;
-  metrics: null | { totalBookings: number; pendingBookings: number; confirmedBookings: number; completedBookings: number; revenue: number; places: number; tours: number; tickets: number; blogs: number; source: 'DATABASE' };
+  metrics: null | { totalBookings: number; pendingBookings: number; confirmedBookings: number; completedBookings: number; revenue: number; confirmedRevenue?: number; places: number; tours: number; tickets: number; blogs: number; source: 'DATABASE' };
 }
 
 export const PartnerDashboardPage: React.FC = () => {
@@ -133,7 +134,29 @@ export const PartnerDashboardPage: React.FC = () => {
               <KpiTile label="Hoàn thành" value={metrics?.completedBookings} loading={loading} icon={CheckCircle2} tone="success" href="/partner/bookings?status=COMPLETED" />
             </div>
           </section>
-          {ctx?.enabled && (
+          <section aria-labelledby="hgp-dash-revenue">
+            <h2 className="hgbo-section-title" id="hgp-dash-revenue">Doanh thu cơ sở</h2>
+            <div className="hgbo-kpis hgbo-kpis--2">
+              <KpiTile
+                label="Doanh thu đã xác nhận"
+                value={metrics?.confirmedRevenue ?? metrics?.revenue}
+                loading={loading}
+                icon={Wallet}
+                tone="success"
+                format={(v) => fmtVnd(v)}
+                href="/partner/bookings"
+              />
+              <KpiTile
+                label="Doanh thu hoàn thành"
+                value={metrics?.revenue}
+                loading={loading}
+                icon={CheckCircle2}
+                format={(v) => fmtVnd(v)}
+                href="/partner/bookings?status=COMPLETED"
+              />
+            </div>
+          </section>
+          {ctx?.enabled && (business?.type === 'HOTEL' || hotels.length > 0) && (
             <section aria-labelledby="hgp-dash-hotels" className="hgbo-stack hgbo-stack--sm">
               <h2 className="hgbo-section-title" id="hgp-dash-hotels">Khách sạn của bạn</h2>
               <DataTable

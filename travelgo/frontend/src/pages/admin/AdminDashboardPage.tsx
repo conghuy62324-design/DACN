@@ -4,19 +4,25 @@ import {
   CalendarCheck,
   Compass,
   FileCheck2,
+  FileSpreadsheet,
   Hotel,
+  Mail,
   MapPinned,
   MessageSquareWarning,
   Newspaper,
+  Printer,
   RefreshCw,
   Route,
   Store,
   UserRound,
   Users,
   UtensilsCrossed,
+  Wallet,
 } from 'lucide-react';
 import { AdminDashboardData, PlatformService } from '../../services/platformService';
 import { AdminBackofficeService } from '../../services/adminBackofficeService';
+import { api } from '../../services/api';
+import { exportBookingsToExcelCsv, printRevenueReportPdf } from '../../utils/reportExport';
 import {
   AuditList,
   BoButton,
@@ -32,6 +38,7 @@ import {
   fmtNumber,
   fmtPercent,
   fmtTime,
+  fmtVnd,
   statusMeta,
 } from '../../components/backoffice';
 
@@ -99,6 +106,37 @@ export const AdminDashboardPage: React.FC = () => {
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [reviews, setReviews] = useState<ReviewCount>({ value: null });
   const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [emails, setEmails] = useState<any[]>([]);
+  const [smtpEnabled, setSmtpEnabled] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const loadEmails = useCallback(async () => {
+    try {
+      const r: any = await api.get('/payments/emails?limit=12');
+      setEmails(r?.data?.items || []);
+      setSmtpEnabled(Boolean(r?.data?.smtpEnabled));
+    } catch {}
+  }, []);
+
+  const exportReport = async (kind: 'excel' | 'pdf') => {
+    setExporting(true);
+    try {
+      const res: any = await AdminBackofficeService.bookings(1, 100);
+      const rows = res?.items || [];
+      if (kind === 'excel') {
+        exportBookingsToExcelCsv(rows, 'hugo-admin-doanh-thu');
+      } else {
+        printRevenueReportPdf({
+          title: 'Báo cáo Doanh thu Tổng quan Hệ thống',
+          subtitle: 'Dữ liệu trực tiếp từ PostgreSQL · HuGo Travel',
+          bookings: rows,
+          summary: data ? { totalRevenue: data.totalRevenue, confirmedRevenue: data.confirmedRevenue, pendingRevenue: data.pendingRevenue } : undefined,
+        });
+      }
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const loadReviews = useCallback(async () => {
     setReviewsLoading(true);
@@ -128,11 +166,13 @@ export const AdminDashboardPage: React.FC = () => {
   useEffect(() => {
     load();
     loadReviews();
-  }, [load, loadReviews]);
+    loadEmails();
+  }, [load, loadReviews, loadEmails]);
 
   const refresh = () => {
     load();
     loadReviews();
+    loadEmails();
   };
 
   const value = (key: keyof AdminDashboardData) => (data ? num(data[key]) : null);
@@ -144,7 +184,11 @@ export const AdminDashboardPage: React.FC = () => {
         title="Bảng điều khiển"
         meta={loadedAt ? `Nguồn: cơ sở dữ liệu · cập nhật ${fmtTime(loadedAt)}` : 'Nguồn: cơ sở dữ liệu'}
         actions={(
-          <BoButton icon={RefreshCw} loading={loading} onClick={refresh}>Làm mới</BoButton>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <BoButton variant="secondary" icon={FileSpreadsheet} loading={exporting} onClick={() => void exportReport('excel')}>Xuất Excel</BoButton>
+            <BoButton variant="secondary" icon={Printer} loading={exporting} onClick={() => void exportReport('pdf')}>Xuất PDF</BoButton>
+            <BoButton icon={RefreshCw} loading={loading} onClick={refresh}>Làm mới</BoButton>
+          </div>
         )}
       />
       {error && !loading ? (
@@ -171,17 +215,58 @@ export const AdminDashboardPage: React.FC = () => {
               />
             </div>
           </section>
+          <section aria-labelledby="dash-revenue">
+            <h2 className="hgbo-section-title" id="dash-revenue">Tổng quan doanh thu</h2>
+            <div className="hgbo-kpis">
+              <KpiTile
+                label="Tổng doanh thu (không tính hủy)"
+                icon={Wallet}
+                loading={loading}
+                value={value('totalRevenue')}
+                format={(n) => fmtVnd(n)}
+                tone="neutral"
+                href="/admin/bookings"
+              />
+              <KpiTile
+                label="Doanh thu đã xác nhận & hoàn thành"
+                icon={CalendarCheck}
+                loading={loading}
+                value={value('confirmedRevenue')}
+                format={(n) => fmtVnd(n)}
+                tone="success"
+                href="/admin/bookings?status=CONFIRMED"
+              />
+              <KpiTile
+                label="Doanh thu chờ xác nhận"
+                icon={FileCheck2}
+                loading={loading}
+                value={value('pendingRevenue')}
+                format={(n) => fmtVnd(n)}
+                tone="warning"
+                href="/admin/bookings?status=PENDING"
+              />
+              <KpiTile
+                label="Doanh thu Khách sạn / Tour / Vé"
+                icon={Hotel}
+                loading={loading}
+                value={data?.revenueByService?.hotel ?? 0}
+                format={() => `${fmtVnd(data?.revenueByService?.hotel || 0)}`}
+                hint={`Tour: ${fmtVnd(data?.revenueByService?.tour || 0)} · Vé: ${fmtVnd(data?.revenueByService?.ticket || 0)}`}
+                href="/admin/bookings"
+              />
+            </div>
+          </section>
           <section aria-labelledby="dash-scale">
             <h2 className="hgbo-section-title" id="dash-scale">Quy mô nền tảng</h2>
             <div className="hgbo-kpis">
-              <KpiTile label="Người dùng" icon={Users} loading={loading} value={value('totalUsers')} />
-              <KpiTile label="Khách hàng" icon={UserRound} loading={loading} value={value('totalCustomers')} />
-              <KpiTile label="Đối tác" icon={Building2} loading={loading} value={value('totalPartners')} />
-              <KpiTile label="Doanh nghiệp" icon={Store} loading={loading} value={value('totalBusinesses')} />
-              <KpiTile label="Doanh nghiệp lưu trú" icon={Hotel} loading={loading} value={value('totalHotels')} hint="Business loại khách sạn, homestay, resort" />
-              <KpiTile label="Nhà hàng" icon={UtensilsCrossed} loading={loading} value={value('totalRestaurants')} />
-              <KpiTile label="Địa điểm" icon={Compass} loading={loading} value={value('totalPlaces')} />
-              <KpiTile label="Tour" icon={Route} loading={loading} value={value('totalTours')} />
+              <KpiTile label="Người dùng" icon={Users} loading={loading} value={value('totalUsers')} href="/admin/users" />
+              <KpiTile label="Khách sạn" icon={Hotel} loading={loading} value={value('totalHotels')} href="/admin/hotels" />
+              <KpiTile label="Nhà hàng" icon={UtensilsCrossed} loading={loading} value={value('totalRestaurants')} href="/admin/places" />
+              <KpiTile label="Tổng địa điểm" icon={Compass} loading={loading} value={value('totalPlaces')} href="/admin/places" />
+              <KpiTile label="Tour du lịch" icon={Route} loading={loading} value={value('totalTours')} href="/admin/tours" />
+              <KpiTile label="Cẩm nang / Blog" icon={Newspaper} loading={loading} value={value('totalBlogs')} href="/admin/blogs" />
+              <KpiTile label="Bài cộng đồng" icon={UserRound} loading={loading} value={value('totalCommunityPosts')} href="/admin/community" />
+              <KpiTile label="Doanh nghiệp" icon={Store} loading={loading} value={value('totalBusinesses')} href="/admin/businesses" />
             </div>
           </section>
           <div className="hgbo-dash-split">
@@ -216,6 +301,44 @@ export const AdminDashboardPage: React.FC = () => {
               )}
             </section>
           </div>
+          <section className="hgbo-card" aria-labelledby="dash-emails">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h2 className="hgbo-section-title" id="dash-emails" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <Mail size={16} aria-hidden="true" /> Nhật ký Email SMTP ({emails.length})
+              </h2>
+              <span className="hgbo-small hgbo-muted">
+                Chế độ: {smtpEnabled ? 'SMTP thật đang bật' : 'Outbox nội bộ (sẵn sàng cắm SMTP_HOST)'}
+              </span>
+            </div>
+            {!emails.length ? (
+              <p className="hgbo-small hgbo-muted">Chưa có email nào được gửi. Khi khách đặt đơn hoặc thanh toán VNPay/MoMo, biên lai email sẽ xuất hiện tại đây.</p>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="hgbo-dt__table" style={{ width: '100%', fontSize: 13 }}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Người nhận</th>
+                      <th scope="col">Tiêu đề</th>
+                      <th scope="col">Loại</th>
+                      <th scope="col">Trạng thái</th>
+                      <th scope="col">Thời gian</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {emails.slice(0, 8).map((em) => (
+                      <tr key={em.id}>
+                        <td>{em.toEmail}</td>
+                        <td>{em.subject}</td>
+                        <td>{em.template}</td>
+                        <td><strong>{em.status}</strong></td>
+                        <td>{new Date(em.createdAt).toLocaleString('vi-VN')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </>
       )}
     </div>

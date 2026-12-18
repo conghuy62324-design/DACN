@@ -1,12 +1,13 @@
 // Form Dịch vụ khác: chỉ đổi giao diện. Giữ lời gọi API, payload, data-testid `partner-${resource}-form`,
 // thuộc tính name của từng ô và đúng một nút (Lưu nội dung) bên trong form.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ExternalLink, ImageOff, Save } from 'lucide-react';
+import { ArrowLeft, ExternalLink, ImageOff, Save, Upload } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert, BoLinkButton, EmptyState, PageHeader, RequiredMark, StatusPill, boButtonClass, statusLabel } from '../../components/backoffice';
 import '../../styles/hg-partner.css';
 import { ManagementService, PartnerResource } from '../../services/managementService';
 import { PlatformService } from '../../services/platformService';
+import { uploadImageToStorage } from '../../services/uploadService';
 import { Business } from '../../types';
 
 type Field={key:string;label:string;type?:'text'|'number'|'textarea'|'select'|'datetime-local';options?:string[];required?:boolean;array?:boolean};
@@ -16,6 +17,41 @@ const common:Record<PartnerResource,{label:string;fields:Field[]}>= {
   tickets:{label:'vé',fields:[{key:'title',label:'Tên vé',required:true},{key:'type',label:'Loại',type:'select',options:['flight','bus','train','tour','sightseeing'],required:true},{key:'operator',label:'Đơn vị vận hành',required:true},{key:'departureCity',label:'Điểm đi',required:true},{key:'arrivalCity',label:'Điểm đến',required:true},{key:'departureTime',label:'Thời gian khởi hành',type:'datetime-local',required:true},{key:'arrivalTime',label:'Thời gian đến',type:'datetime-local'},{key:'duration',label:'Thời lượng'},{key:'price',label:'Giá',type:'number',required:true},{key:'originalPrice',label:'Giá gốc',type:'number'},{key:'capacity',label:'Sức chứa',type:'number',required:true},{key:'status',label:'Trạng thái',type:'select',options:['ACTIVE','INACTIVE']},{key:'imageUrl',label:'URL ảnh'},{key:'features',label:'Tiện ích (mỗi dòng)',type:'textarea',array:true}]},
   blogs:{label:'bài viết',fields:[{key:'title',label:'Tiêu đề',required:true},{key:'excerpt',label:'Tóm tắt',type:'textarea',required:true},{key:'content',label:'Nội dung',type:'textarea',required:true},{key:'destinationName',label:'Điểm đến',required:true},{key:'coverImage',label:'URL ảnh bìa',required:true},{key:'costEstimate',label:'Chi phí dự kiến'},{key:'tripDuration',label:'Thời lượng chuyến đi'},{key:'tags',label:'Thẻ (mỗi dòng)',type:'textarea',array:true}]},
 };
+
+const IMAGE_FIELD_KEYS = new Set(['heroImage', 'coverImage', 'imageUrl']);
+const SAMPLE_IMAGES = [
+  { label: 'Đà Nẵng', url: '/images/travel/da-nang-1920.webp' },
+  { label: 'Phú Quốc', url: '/images/travel/phu-quoc-1920.webp' },
+  { label: 'Hạ Long', url: '/images/travel/ha-long-1920.webp' },
+  { label: 'Đà Lạt', url: '/images/travel/da-lat-1920.webp' },
+  { label: 'Nha Trang', url: '/images/travel/nha-trang-1920.webp' },
+  { label: 'Sa Pa', url: '/images/travel/sapa-1920.webp' },
+];
+
+const readImageAsDataUrl = (file: File): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
+  reader.onload = () => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('Tệp ảnh không hợp lệ.'));
+    img.onload = () => {
+      const maxDim = 1200;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(String(reader.result || ''));
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.84));
+    };
+    img.src = String(reader.result || '');
+  };
+  reader.readAsDataURL(file);
+});
 
 const optionText:Record<string,string>={hotel:'Khách sạn',resort:'Khu nghỉ dưỡng',homestay:'Homestay',villa:'Biệt thự',apartment:'Căn hộ',guesthouse:'Nhà khách',restaurant:'Nhà hàng',attraction:'Điểm tham quan',tour:'Tour',beach:'Biển',culture:'Văn hóa',nature:'Thiên nhiên',adventure:'Mạo hiểm',flight:'Máy bay',bus:'Xe khách',train:'Tàu hỏa',sightseeing:'Tham quan',ACTIVE:'Đang bán',INACTIVE:'Ngừng bán'};
 
@@ -57,7 +93,7 @@ export const PartnerResourceFormPage:React.FC=()=>{
     <div className="hgp-page hgbo-stack">
       <PageHeader
         title={`${isNew?'Tạo':'Chỉnh sửa'} ${config.label}`}
-        subtitle="Ảnh được quản lý bằng URL theo kiến trúc hiện tại. Nội dung mới được lưu ở trạng thái nháp."
+        subtitle="Bạn có thể tải ảnh từ máy tính, chọn từ kho ảnh HuGo hoặc dán URL ảnh. Nội dung mới được lưu ở trạng thái nháp."
         actions={(
           <BoLinkButton variant="secondary" icon={ArrowLeft} to={`/partner/${resource}`}>
             Quay lại
@@ -119,6 +155,54 @@ export const PartnerResourceFormPage:React.FC=()=>{
                     value={field.array&&Array.isArray(form[field.key])?form[field.key].join('\n'):form[field.key]||''}
                     onChange={e=>change(field.key,e.target.value)}
                   />
+                ):IMAGE_FIELD_KEYS.has(field.key)?(
+                  <div className="hgbo-stack hgbo-stack--sm">
+                    <input
+                      id={fieldId(field.key)}
+                      name={field.key}
+                      required={field.required}
+                      type="text"
+                      placeholder="Chọn ảnh từ máy tính hoặc dán đường dẫn ảnh..."
+                      className="hgbo-input"
+                      value={form[field.key]??''}
+                      onChange={e=>change(field.key,e.target.value)}
+                    />
+                    <div className="hgbo-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <label className={boButtonClass('secondary', 'sm')} style={{ cursor: 'pointer' }}>
+                        <span className="hgbo-btn__content">
+                          <Upload aria-hidden="true" size={14} />
+                          Chọn ảnh từ máy
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            try {
+                              setError('');
+                              const uploadedUrl = await uploadImageToStorage(file, `partner-${resource}`);
+                              change(field.key, uploadedUrl);
+                            } catch (uploadErr: any) {
+                              setError(uploadErr?.message || 'Không thể tải ảnh từ máy.');
+                            }
+                          }}
+                        />
+                      </label>
+                      {SAMPLE_IMAGES.map((sample) => (
+                        <button
+                          key={sample.url}
+                          type="button"
+                          className={boButtonClass(form[field.key] === sample.url ? 'primary' : 'ghost', 'sm')}
+                          onClick={() => change(field.key, sample.url)}
+                        >
+                          {sample.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ):(
                   <input
                     id={fieldId(field.key)}

@@ -11,6 +11,9 @@ export interface AdminDashboardData {
   totalRestaurants: number;
   totalPlaces: number;
   totalTours: number;
+  totalBlogs?: number;
+  totalReviews?: number;
+  totalCommunityPosts?: number;
   totalBookings: number;
   pendingBookings: number;
   confirmedBookings: number;
@@ -18,6 +21,9 @@ export interface AdminDashboardData {
   cancelledBookings: number;
   rejectedBookings: number;
   totalRevenue: number;
+  confirmedRevenue?: number;
+  pendingRevenue?: number;
+  revenueByService?: { hotel?: number; tour?: number; ticket?: number; [k: string]: number | undefined };
   recentActivity: Array<{ id: string; action: string; entityType: string; createdAt: string }>;
   source: 'DATABASE';
   pendingPlaces: number;

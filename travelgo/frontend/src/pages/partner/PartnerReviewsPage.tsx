@@ -245,7 +245,20 @@ const ReviewsEnabled: React.FC = () => {
               <ReviewCard
                 key={review.id}
                 review={review}
-                onChanged={(updated) => setData((d) => (d ? { ...d, items: d.items.map((r) => (r.id === updated.id ? updated : r)) } : d))}
+                onChanged={(updated) => {
+                  setData((d) => {
+                    if (!d) return d;
+                    const prev = d.items.find((r) => r.id === updated.id);
+                    const hadReply = !!prev?.reply;
+                    const hasReply = !!updated.reply;
+                    const delta = hadReply === hasReply ? 0 : hasReply ? -1 : 1;
+                    return {
+                      ...d,
+                      items: d.items.map((r) => (r.id === updated.id ? updated : r)),
+                      summary: d.summary ? { ...d.summary, unreplied: Math.max(0, d.summary.unreplied + delta) } : d.summary,
+                    };
+                  });
+                }}
               />
             ))}
           </ul>

@@ -12,7 +12,7 @@ export const stayDateLabel=(iso:string)=>{
 };
 
 /** Bảng giá do server tính. Chỉ hiển thị số liệu có sẵn trong quote, không tự cộng/trừ. */
-export function HotelPriceBreakdown({quote:q}:{quote:any}){
+export function HotelPriceBreakdown({quote:q,paid=false}:{quote:any;paid?:boolean}){
  const extraAdults=q.extraAdultsVnd??q.extraGuestsVnd??0;
  const children=q.childrenVnd??0;
  const discount=q.discountVnd??0;
@@ -52,6 +52,6 @@ export function HotelPriceBreakdown({quote:q}:{quote:any}){
    <span>Tổng kỳ lưu trú</span>
    <strong data-testid="hotel-stay-total">{vnd(q.totalVnd)}</strong>
   </div>
-  <p className="hg-price__note">VND · tổng kỳ lưu trú · đã tính các khoản bắt buộc được kê khai. Chưa thu tiền.</p>
+  <p className="hg-price__note">{paid?'VND · tổng kỳ lưu trú · đã tính các khoản bắt buộc được kê khai. Đã thanh toán.':'VND · tổng kỳ lưu trú · đã tính các khoản bắt buộc được kê khai. Chưa thu tiền.'}</p>
  </div>;
 }

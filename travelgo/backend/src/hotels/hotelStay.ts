@@ -18,7 +18,8 @@ async function customer(userId:string,t:Transaction,locked=false){const rows=awa
 const intentLock=(userId:string,key:string,t:Transaction)=>query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(['booking-v1',userId,key])],t);
 async function transactionConfig(t:Transaction){await query("SET LOCAL lock_timeout='5s'",[],t);await query("SET LOCAL statement_timeout='8s'",[],t);}
 async function authoritative(s:HotelReadSnapshot,intent:HotelIntent){
- if(!s.authority.isDemo)hotelError('HOTEL_PAYMENT_POLICY_REQUIRED','HotelStay hiện chỉ nhận dữ liệu SYNTHETIC sandbox; chưa có chính sách thu tiền cho dữ liệu kinh doanh thật.',409);
+ const localDevAllowed = process.env.NODE_ENV === 'development' && process.env.HOTEL_LOCAL_DEV_APPROVED === 'true';
+ if(!s.authority.isDemo && !localDevAllowed)hotelError('HOTEL_PAYMENT_POLICY_REQUIRED','HotelStay hiện chỉ nhận dữ liệu SYNTHETIC sandbox; chưa có chính sách thu tiền cho dữ liệu kinh doanh thật.',409);
  const detail=await new HotelReadService({snapshot:async()=>s},true,true).detail(intent.placeId,intent.stay);
  if(!detail.address||!detail.hotelMedia.length)hotelError('HOTEL_PUBLIC_CONTENT_REQUIRED','Khách sạn chưa đủ địa chỉ và ảnh được duyệt.',409);
  const offer=detail.rooms.flatMap(r=>r.offers).find(o=>o.ratePlanId===intent.ratePlanId);

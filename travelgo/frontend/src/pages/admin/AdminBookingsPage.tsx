@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { CalendarCheck, Ban, RefreshCw, Search } from 'lucide-react';
+import { CalendarCheck, Ban, CheckCircle2, FileSpreadsheet, Printer, RefreshCw, Search, XCircle } from 'lucide-react';
+import { exportBookingsToExcelCsv, printBookingInvoicePdf, printRevenueReportPdf } from '../../utils/reportExport';
 import { AdminBackofficeService } from '../../services/adminBackofficeService';
 import { HotelBookingSummary } from '../../components/hotels/HotelBookingSummary';
 import {
@@ -8,6 +9,7 @@ import {
   AuditList,
   BO_FEATURES,
   BoButton,
+  BoTabs,
   ConfirmDialog,
   DataColumn,
   DataTable,
@@ -32,6 +34,13 @@ import {
 
 const BOOKING_STATUSES = ['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'REJECTED'];
 const SERVICE: Record<string, string> = { hotel: 'Lưu trú', tour: 'Tour', restaurant: 'Nhà hàng', ticket: 'Vé' };
+const SERVICE_TABS = [
+  { key: 'ALL', label: 'Tất cả' },
+  { key: 'hotel', label: 'Khách sạn / Lưu trú' },
+  { key: 'tour', label: 'Tour du lịch' },
+  { key: 'ticket', label: 'Vé tham quan' },
+  { key: 'restaurant', label: 'Nhà hàng' },
+];
 
 const notFound = (error: unknown) => {
   const e = error as any;
@@ -63,6 +72,7 @@ export const AdminBookingsPage: React.FC = () => {
   const page = Math.max(1, Number(get('page', '1')) || 1);
   const limit = [20, 50, 100].includes(Number(get('limit'))) ? Number(get('limit')) : 20;
   const filterStatus = get('status');
+  const filterServiceType = get('serviceType');
   const filterFrom = get('from');
   const filterTo = get('to');
   const [codeInput, setCodeInput] = useState('');
@@ -74,6 +84,8 @@ export const AdminBookingsPage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,6 +94,7 @@ export const AdminBookingsPage: React.FC = () => {
       const filters: Record<string, string> = {};
       if (BO_FEATURES.adminBookingFilters) {
         if (filterStatus) filters.status = filterStatus;
+        if (filterServiceType) filters.serviceType = filterServiceType;
         if (filterFrom) filters.from = filterFrom;
         if (filterTo) filters.to = filterTo;
       }
@@ -93,7 +106,7 @@ export const AdminBookingsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, filterStatus, filterFrom, filterTo]);
+  }, [page, limit, filterStatus, filterServiceType, filterFrom, filterTo]);
 
   const loadDetail = useCallback(async () => {
     if (!code) {
@@ -130,6 +143,66 @@ export const AdminBookingsPage: React.FC = () => {
     await Promise.all([loadDetail(), load()]);
   };
 
+  const approve = async () => {
+    if (!detail || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await AdminBackofficeService.updateBookingStatus(detail.id, 'CONFIRMED', 'Quản trị viên phê duyệt đơn');
+      toast({ tone: 'success', message: `Đã phê duyệt booking ${detail.bookingCode}.` });
+      await Promise.all([loadDetail(), load()]);
+    } catch (err) {
+      toast({ tone: 'error', message: errorMessage(err, 'Không thể phê duyệt booking.') });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const complete = async () => {
+    if (!detail || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await AdminBackofficeService.updateBookingStatus(detail.id, 'COMPLETED', 'Quản trị viên xác nhận hoàn thành');
+      toast({ tone: 'success', message: `Đã đánh dấu hoàn thành booking ${detail.bookingCode}.` });
+      await Promise.all([loadDetail(), load()]);
+    } catch (err) {
+      toast({ tone: 'error', message: errorMessage(err, 'Không thể hoàn thành booking.') });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const reject = async (reason?: string) => {
+    if (!detail) return;
+    await AdminBackofficeService.updateBookingStatus(detail.id, 'REJECTED', reason || 'Từ chối đơn');
+    toast({ tone: 'success', message: `Đã từ chối booking ${detail.bookingCode}.` });
+    await Promise.all([loadDetail(), load()]);
+  };
+
+  const serviceHeader =
+    filterServiceType === 'hotel'
+      ? 'Khách sạn & hạng phòng'
+      : filterServiceType === 'tour'
+        ? 'Tour du lịch'
+        : filterServiceType === 'ticket'
+          ? 'Vé tham quan'
+          : filterServiceType === 'restaurant'
+            ? 'Nhà hàng'
+            : 'Dịch vụ / Khách sạn';
+  const dateHeader =
+    filterServiceType === 'hotel'
+      ? 'Nhận → trả phòng'
+      : filterServiceType === 'tour'
+        ? 'Ngày khởi hành'
+        : 'Ngày sử dụng';
+  const qtyHeader =
+    filterServiceType === 'hotel'
+      ? 'Số phòng'
+      : filterServiceType === 'tour'
+        ? 'Số khách'
+        : filterServiceType === 'ticket'
+          ? 'Số vé'
+          : 'SL';
+
   const columns: DataColumn<any>[] = [
     { key: 'bookingCode', header: 'Mã', primary: true, render: (row) => <span className="hgbo-num">{row.bookingCode}</span> },
     {
@@ -142,9 +215,9 @@ export const AdminBookingsPage: React.FC = () => {
         </>
       ),
     },
-    { key: 'service', header: 'Dịch vụ/Khách sạn', render: serviceText },
-    { key: 'dates', header: 'Ngày', render: (row) => <span className="hgbo-num">{dateRange(row)}</span> },
-    { key: 'quantity', header: 'SL', align: 'right', hideBelow: 1024, render: (row) => <span className="hgbo-num">{fmtNumber(row.quantity)}</span> },
+    { key: 'service', header: serviceHeader, render: serviceText },
+    { key: 'dates', header: dateHeader, render: (row) => <span className="hgbo-num">{dateRange(row)}</span> },
+    { key: 'quantity', header: qtyHeader, align: 'right', hideBelow: 1024, render: (row) => <span className="hgbo-num">{fmtNumber(row.quantity)}</span> },
     { key: 'totalAmount', header: 'Tổng tiền', align: 'right', render: (row) => <span className="hgbo-num">{fmtVnd(row.totalAmount)}</span> },
     { key: 'status', header: 'Trạng thái', render: (row) => <StatusPill status={row.bookingStatus} domain="booking" /> },
     { key: 'payment', header: 'Thanh toán', hideBelow: 1280, render: (row) => paymentLabel(row.paymentStatus) },
@@ -152,6 +225,9 @@ export const AdminBookingsPage: React.FC = () => {
   ];
 
   const history: any[] = detail?.statusHistory || detail?.history || [];
+  const managedByPartner = Boolean(detail?.businessId);
+  const isPending = detail?.bookingStatus === 'PENDING' && !managedByPartner;
+  const isConfirmed = detail?.bookingStatus === 'CONFIRMED' && !managedByPartner;
   const cancellable = detail && ['PENDING', 'CONFIRMED'].includes(detail.bookingStatus);
   const filterCount = (filterStatus ? 1 : 0) + (filterFrom ? 1 : 0) + (filterTo ? 1 : 0);
 
@@ -159,9 +235,27 @@ export const AdminBookingsPage: React.FC = () => {
     <div>
       <PageHeader
         title="Booking toàn hệ thống"
-        subtitle="Xem snapshot đơn và xử lý ngoại lệ. Không chỉnh tổng tiền, tồn phòng hay thanh toán."
-        actions={<BoButton icon={RefreshCw} loading={loading} onClick={load}>Làm mới</BoButton>}
+        subtitle="Phân tách theo từng loại dịch vụ (Khách sạn, Tour, Vé, Nhà hàng) để dễ theo dõi và xử lý ngoại lệ."
+        actions={(
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <BoButton variant="secondary" icon={FileSpreadsheet} disabled={!items.length} onClick={() => exportBookingsToExcelCsv(items, `hugo-admin-bookings-${filterServiceType || 'all'}`)}>
+              Xuất Excel
+            </BoButton>
+            <BoButton variant="secondary" icon={Printer} disabled={!items.length} onClick={() => printRevenueReportPdf({ title: 'Báo cáo Doanh thu & Booking Toàn Hệ Thống', bookings: items })}>
+              Xuất PDF
+            </BoButton>
+            <BoButton icon={RefreshCw} loading={loading} onClick={load}>Làm mới</BoButton>
+          </div>
+        )}
       />
+      <div style={{ marginBottom: 14 }}>
+        <BoTabs
+          items={SERVICE_TABS}
+          value={filterServiceType || 'ALL'}
+          onChange={(key) => set({ serviceType: key === 'ALL' ? null : key, page: null })}
+          label="Phân loại đơn đặt theo dịch vụ"
+        />
+      </div>
       <form
         className="hgbo-codebox"
         role="search"
@@ -180,8 +274,8 @@ export const AdminBookingsPage: React.FC = () => {
           onReset={() => set({ status: null, from: null, to: null, page: null })}
         >
           <FilterSelect label="Trạng thái" value={filterStatus} onChange={(v) => set({ status: v || null, page: null })} options={BOOKING_STATUSES.map((s) => ({ value: s, label: statusLabel(s, 'booking') }))} />
-          <TextField type="date" label="Nhận phòng từ" value={filterFrom} onChange={(v) => set({ from: v || null, page: null })} />
-          <TextField type="date" label="Đến" value={filterTo} onChange={(v) => set({ to: v || null, page: null })} />
+          <TextField type="date" label={filterServiceType === 'hotel' ? 'Nhận phòng từ' : 'Từ ngày'} value={filterFrom} onChange={(v) => set({ from: v || null, page: null })} />
+          <TextField type="date" label="Đến ngày" value={filterTo} onChange={(v) => set({ to: v || null, page: null })} />
         </FilterBar>
       ) : (
         <p className="hgbo-note">Bộ lọc sẽ có khi máy chủ hỗ trợ tìm theo trạng thái/ngày. Hiện chỉ tìm theo mã và xem theo trang (mới nhất trước).</p>
@@ -209,12 +303,52 @@ export const AdminBookingsPage: React.FC = () => {
         loading={detailLoading}
         error={detailError || null}
         onRetry={loadDetail}
-        footer={cancellable ? (
-          <BoButton variant="danger" icon={Ban} onClick={() => setCancelOpen(true)}>Hủy đơn (xử lý ngoại lệ)</BoButton>
+        footer={detail ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
+            <BoButton variant="secondary" icon={Printer} onClick={() => printBookingInvoicePdf(detail)}>
+              In hóa đơn PDF
+            </BoButton>
+            {cancellable && isPending && (
+              <>
+                <BoButton variant="primary" icon={CheckCircle2} loading={actionBusy} onClick={() => void approve()}>
+                  Phê duyệt đơn
+                </BoButton>
+                <BoButton variant="secondary" icon={XCircle} disabled={actionBusy} onClick={() => setRejectOpen(true)}>
+                  Từ chối
+                </BoButton>
+              </>
+            )}
+            {cancellable && isConfirmed && (
+              <BoButton variant="primary" icon={CheckCircle2} loading={actionBusy} onClick={() => void complete()}>
+                Đánh dấu hoàn thành
+              </BoButton>
+            )}
+            {cancellable && (
+              <BoButton variant="danger" icon={Ban} disabled={actionBusy} onClick={() => setCancelOpen(true)}>
+                Hủy đơn (xử lý ngoại lệ)
+              </BoButton>
+            )}
+          </div>
         ) : undefined}
       >
         {detail && (
           <>
+            {managedByPartner && ['PENDING', 'CONFIRMED'].includes(detail.bookingStatus) && (
+              <div
+                style={{
+                  background: '#f0f7ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#1e3a8a',
+                  borderRadius: 10,
+                  padding: '10px 14px',
+                  fontSize: 13,
+                  marginBottom: 14,
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong>Phân quyền xử lý đơn:</strong> Đơn đặt này thuộc cơ sở đối tác vận hành. Việc <b>Xác nhận</b>, <b>Từ chối</b> và <b>Hoàn thành</b> do <b>Kênh đối tác</b> thực hiện; Quản trị viên chỉ giám sát và <b>Hủy đơn (xử lý ngoại lệ)</b> khi có sự cố/khiếu nại.
+              </div>
+            )}
             <DrawerSection title="Tóm tắt">
               {detail.hotelStay ? (
                 <HotelBookingSummary booking={detail} />
@@ -290,6 +424,17 @@ export const AdminBookingsPage: React.FC = () => {
         reason={{ required: true, label: 'Lý do hủy' }}
         onConfirm={cancel}
         onClose={() => setCancelOpen(false)}
+      />
+      <ConfirmDialog
+        open={rejectOpen}
+        tone="danger"
+        title={`Từ chối booking ${detail?.bookingCode || ''}?`}
+        description="Tồn phòng sẽ được hoàn trả lại sau khi từ chối đơn."
+        confirmLabel="Từ chối đơn"
+        cancelLabel="Quay lại"
+        reason={{ required: true, label: 'Lý do từ chối' }}
+        onConfirm={reject}
+        onClose={() => setRejectOpen(false)}
       />
     </div>
   );
