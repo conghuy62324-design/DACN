@@ -10,6 +10,7 @@ import { agentErrorMessage } from '../utils/agentContract';
 import { AgentResultCard } from '../components/agent/AgentResultCard';
 import { PrivacyConsentModal } from '../components/agent/PrivacyConsentModal';
 import { AgentCorePanel } from '../components/agent/AgentCorePanel';
+import { ChatTypingBubble } from '../components/agent/ChatTypingBubble';
 
 function AssistantSession({ token, owner }: { token: string; owner: string }) {
   const active = useRef(true);
@@ -100,7 +101,7 @@ function AssistantSession({ token, owner }: { token: string; owner: string }) {
               </div>
             </div>}
           </div>)}</div>
-          {state.busy && <p role="status" className="mt-5 text-sm font-semibold text-sky-700">Trợ lý đang xử lý yêu cầu…</p>}
+          {state.busy && <div className="mt-4"><ChatTypingBubble /></div>}
         </div>
         {unseen && <button className="w-full bg-sky-50 py-2 text-sm font-semibold text-sky-800" onClick={() => { const el = panel.current!; el.scrollTop = el.scrollHeight; nearBottom.current = true; setUnseen(false); }}>Xem tin nhắn mới</button>}
         <form className="border-t border-slate-200 p-4 sm:p-6" onSubmit={e => { e.preventDefault(); send(); }}>

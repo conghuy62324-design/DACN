@@ -35,17 +35,18 @@ export async function suspendPromotion(actor:string,id:string,body:any,expected:
 export async function partnerReviews(actor:string,q:any) {
   only(q,['businessId','placeId','replied','minRating','page','limit']);const business=uuid(q.businessId);await BusinessAccessService.assert(actor,business,'MANAGE_BUSINESS');const p=page(q);
   if(q.replied&&!['true','false'].includes(q.replied))fail('REVIEW_FILTER','Bộ lọc không hợp lệ.');
-  const rating=q.minRating===undefined?null:typeof q.minRating==='string'&&/^[1-5]$/.test(q.minRating)?Number(q.minRating):fail('REVIEW_FILTER','Rating phải từ1 đến5.');
+  const rating=q.minRating===undefined?null:typeof q.minRating==='string'&&/^[1-5]$/.test(q.minRating)?Number(q.minRating):fail('REVIEW_FILTER','Rating phải từ 1 đến 5.');
   const bind=[business,q.placeId?uuid(q.placeId):null,q.replied===undefined?null:q.replied==='true',rating];
-  const from=`FROM reviews r JOIN places p ON r.target_id=p.id::text AND r.target_type IN ('place','hotel','restaurant') LEFT JOIN partner_review_replies x ON x.review_id=r.id AND x.business_id=p.business_id WHERE p.business_id=$1 AND r.moderation_status='PUBLISHED' AND ($2::uuid IS NULL OR p.id=$2) AND ($3::boolean IS NULL OR (x.text IS NOT NULL)=$3) AND ($4::int IS NULL OR r.rating>=$4)`;
-  const total=(await sql(`SELECT count(*)::int n ${from}`,bind))[0].n;
-  const rows=await sql(`SELECT r.id,r.target_type "targetType",r.target_id "targetId",p.name "placeName",r.user_name "userName",r.rating::float rating,r.comment,r.verification_status "verificationStatus",r.created_at "createdAt",COALESCE(x.version,0)::int "replyVersion",CASE WHEN x.text IS NULL THEN NULL ELSE jsonb_build_object('text',x.text,'version',x.version,'repliedAt',x.updated_at) END reply ${from} ORDER BY r.created_at DESC,r.id LIMIT $5 OFFSET $6`,[...bind,p.limit,p.offset]);
-  return{items:rows,total,page:p.page,limit:p.limit,pages:Math.ceil(total/p.limit)};
+  const from=`FROM reviews r LEFT JOIN places p ON r.target_id=p.id::text AND r.target_type IN ('place','hotel','restaurant') LEFT JOIN tours t ON r.target_id=t.id::text AND r.target_type='tour' LEFT JOIN partner_review_replies x ON x.review_id=r.id AND x.business_id=COALESCE(p.business_id,t.business_id) WHERE COALESCE(p.business_id,t.business_id)=$1 AND r.moderation_status='PUBLISHED' AND ($2::uuid IS NULL OR p.id=$2 OR t.id=$2) AND ($3::boolean IS NULL OR (x.text IS NOT NULL)=$3) AND ($4::int IS NULL OR r.rating>=$4)`;
+  const agg=(await sql(`SELECT count(*)::int n, AVG(r.rating)::float avg_rating, count(*) FILTER (WHERE x.text IS NULL)::int unreplied ${from}`,bind))[0];
+  const total=agg.n;
+  const rows=await sql(`SELECT r.id,r.target_type "targetType",r.target_id "targetId",COALESCE(p.name,t.title) "placeName",r.user_name "userName",r.rating::float rating,r.comment,r.verification_status "verificationStatus",r.created_at "createdAt",COALESCE(x.version,0)::int "replyVersion",CASE WHEN x.text IS NULL THEN NULL ELSE jsonb_build_object('text',x.text,'version',x.version,'repliedAt',x.updated_at) END reply ${from} ORDER BY r.created_at DESC,r.id LIMIT $5 OFFSET $6`,[...bind,p.limit,p.offset]);
+  return{items:rows,total,page:p.page,limit:p.limit,pages:Math.ceil(total/p.limit),summary:{count:total,average:agg.avg_rating===null?null:Math.round(agg.avg_rating*10)/10,unreplied:agg.unreplied}};
 }
 export async function reply(actor:string,id:string,body:any,remove=false) {
   only(body,remove?['version']:['text','version']);uuid(id);integer(body.version,0);const value=remove?null:text(body.text,2000);
   await sequelize.transaction(async t=>{
-    const row=(await sql("SELECT r.id,p.business_id FROM reviews r JOIN places p ON r.target_id=p.id::text AND r.target_type IN ('place','hotel','restaurant') WHERE r.id=$1 AND r.moderation_status='PUBLISHED' FOR UPDATE OF r",[id],t))[0];if(!row)fail('REVIEW_NOT_FOUND','Không tìm thấy đánh giá công khai.',404);
+    const row=(await sql("SELECT r.id,COALESCE(p.business_id,tr.business_id) business_id FROM reviews r LEFT JOIN places p ON r.target_id=p.id::text AND r.target_type IN ('place','hotel','restaurant') LEFT JOIN tours tr ON r.target_id=tr.id::text AND r.target_type='tour' WHERE r.id=$1 AND r.moderation_status='PUBLISHED' AND COALESCE(p.business_id,tr.business_id) IS NOT NULL FOR UPDATE OF r",[id],t))[0];if(!row)fail('REVIEW_NOT_FOUND','Không tìm thấy đánh giá công khai.',404);
     await BusinessAccessService.assert(actor,row.business_id,'MANAGE_BUSINESS');
     const old=(await sql('SELECT text,version::int FROM partner_review_replies WHERE review_id=$1 FOR UPDATE',[id],t))[0];
     if((old?.version??0)!==body.version)fail('WEB_VERSION_CONFLICT','Phản hồi đã thay đổi. Hãy tải lại.',409);

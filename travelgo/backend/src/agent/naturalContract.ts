@@ -25,7 +25,7 @@ export const NATURAL_RESPONSE_SCHEMA={type:'object',additionalProperties:false,r
  ]};
 /** Compact instructions for the unified privacy-safe context; schema and server validator own types/authority. */
 export const CONTROLLED_NLU_SYSTEM=[
- 'Interpret the sanitized currentRequest.text using verifiedSession and relevant controlled language/geographic evidence. Return only the supplied natural JSON schema.',
+ 'Interpret the sanitized currentRequest.text using verifiedSession and relevant controlled language/geographic evidence. Actively infer common Vietnamese abbreviations, teencode, missing diacritics, and fast-typing typos from context without rejecting or failing on spelling mistakes. Return only the supplied natural JSON schema.',
  'Propose only a permittedOperations value. Existing verified operations cannot be overridden. Do not execute tools or mutate state.',
  'For every update quote an exact, non-redacted contiguous substring of currentRequest.text. Never use a placeholder, recover private information or copy inherited values as current-message evidence.',
  'One unique supported typo/alias destination can be proposed with its literal quote; multiple plausible locations require chat with no updates. Use the shared geographic candidates and canonical names only.',

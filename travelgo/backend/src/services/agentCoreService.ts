@@ -1,4 +1,5 @@
 import {NativeHotelTools} from '../agent/nativeHotelTools.js';
+import {isLocalSmartAssistantEnabled,tryAnswerWebsiteEntityQuestion,evaluateGuidedPlannerTurn,answerGeneralWebsiteQuery,type PendingPlanDraft} from '../agent/localSmartAssistant.js';
 import {readNativeHotelTurn,type NativeHotelState} from '../agent/nativeHotelConversation.js';
 import {runTravelConsultation} from '../agent/travelConsultation.js';
 import {canSuggestNativeService,nativeFactSelection,nativeFallbackReason,nativeServiceSuggestion} from '../agent/nativeConsultationGrounding.js';
@@ -119,6 +120,7 @@ type State = {
     nativeHotel?:NativeHotelState;
     hotelConstraints?:HotelRequestConstraints;
     pendingCatalogQuery?:CatalogSearchIntent;
+    pendingPlanDraft?:PendingPlanDraft;
     lastCatalogQuery?:CatalogSearchIntent;
     turnMemory?:TurnMemoryEntry[];
     recentShownListings?:ShownListingMemory[];
@@ -502,8 +504,9 @@ export class AgentCoreService {
             if(natural&&!body.selection&&!body.selectedIds&&!body.tripId){
                 s.sessionPreferences=updateSessionPreferences(s.sessionPreferences,body.message);
             }
-            const shortUnclearMessage=/^[a-z]{1,4}$/.test(fold(body.message.trim()))&&!socialSpeechAct(body.message)&&!affirmativeTravelConfirmation(body.message)&&!travelLocations(normalizeVietnamese(body.message).normalized).length;
-            if(natural&&(/^[bcdfghjklmnpqrstvwxz]{3,8}$/i.test(body.message.trim())||shortUnclearMessage)&&!body.selection&&!body.selectedIds&&!body.tripId&&!s.pendingCatalogQuery&&!s.lastCatalogQuery&&!extractCatalogSearchIntent(body.message).intent.category)
+            const normalizedShort=normalizeVietnamese(body.message.trim()).normalized;
+            const shortUnclearMessage=/^[a-z]{1,4}$/.test(normalizedShort)&&!socialSpeechAct(body.message)&&!affirmativeTravelConfirmation(body.message)&&!travelLocations(normalizedShort).length;
+            if(natural&&(/^[bcdfghjklmnpqrstvwxz]{3,8}$/i.test(normalizedShort)||shortUnclearMessage)&&!body.selection&&!body.selectedIds&&!body.tripId&&!s.pendingCatalogQuery&&!s.lastCatalogQuery&&!extractCatalogSearchIntent(body.message).intent.category)
                 return reply('needs_input',UNRECOGNIZED_CHAT_REPLY);
             if(natural&&!body.language&&!body.selection&&!body.selectedIds&&!body.tripId&&isMemoryIntrospectionQuery(body.message)){
                 return reply('completed',renderMemoryIntrospection({
@@ -538,12 +541,16 @@ export class AgentCoreService {
             if(natural&&!body.selection&&!body.selectedIds&&!body.tripId){
                 const candidates=memoryCandidates(body.message);
                 if(candidates.length)s.sessionPreferenceHints=[...(s.sessionPreferenceHints||[]).filter(old=>!candidates.some(p=>p.type===old.type&&p.value===old.value)),...candidates].slice(-6);
-                const isSearchRequest=/\b(?:tim|kiem|goi y|danh sach|liet ke)\b/.test(fold(body.message))&&extractCatalogSearchIntent(body.message).intent.category;
+                const foldedMsg=fold(body.message);
+                const isSearchRequest=/\b(?:tim|kiem|goi y|danh sach|liet ke)\b/.test(foldedMsg)&&extractCatalogSearchIntent(body.message).intent.category;
+                const isLongOrQuestion=body.message.trim().length>110||body.message.includes('?')||/\b(?:lich trinh|ngay\s*\d|sang:|trua:|chieu:|toi:|bao nhieu|o dau|the nao|tu van|ke hoach)\b/.test(foldedMsg);
                 if(candidates.length&&!isSearchRequest){
                     pendingMemoryOffer=candidates.map(p=>({...p,label:MEMORY_VALUES[p.type][p.value]}));
                     s.memoryOfferKey=hash(candidates);
-                    const already=allowedPreferences.length?` (Tài khoản của bạn hiện đang lưu: ${allowedPreferences.map((p:any)=>p.label).join(', ')}.)`:'';
-                    return reply('needs_input',`Mình nhận ra các sở thích: ${pendingMemoryOffer.map(p=>p.label).join(', ')}. Bạn bấm nút xác nhận lưu bên dưới nếu muốn mình ghi nhớ lâu dài cho các lần tư vấn sau nhé.${already}`);
+                    if(!isLongOrQuestion){
+                        const already=allowedPreferences.length?` (Tài khoản của bạn hiện đang lưu: ${allowedPreferences.map((p:any)=>p.label).join(', ')}.)`:'';
+                        return reply('needs_input',`Mình nhận ra các sở thích: ${pendingMemoryOffer.map(p=>p.label).join(', ')}. Bạn bấm nút xác nhận lưu bên dưới nếu muốn mình ghi nhớ lâu dài cho các lần tư vấn sau nhé.${already}`);
+                    }
                 }
             }
             if(planningMode&&s.lastPlan&&s.lastPlanningInput&&!body.language&&!body.selection&&
@@ -758,6 +765,11 @@ export class AgentCoreService {
                     return reply('needs_input',`Mình đã ghi nhận bạn muốn tìm ${describeIntent(q)}. Bạn muốn tìm ở tỉnh hoặc thành phố nào?${hint}`);
                 }
                 if(multiTurn.action==='EXECUTE'&&multiTurn.merged?.category&&multiTurn.merged.locationId){
+                    const normMsgForMulti = fold(body.message);
+                    const mentionedStayTypes = [/\bresort\b/, /\bvilla|biet thu\b/, /\bhomestay\b/, /\bcan ho|apartment\b/, /\bnha khach|guesthouse\b/, /\bkhach san|hotel\b/].filter(re => re.test(normMsgForMulti)).length;
+                    const wantsFullList = /\b(?:liet ke|tat ca|toan bo|xem het|day du danh sach|danh sach day du)\b/.test(normMsgForMulti);
+                    const preferRichAiAnswer = isLocalSmartAssistantEnabled() && (mentionedStayTypes >= 2 || wantsFullList);
+                    if (!preferRichAiAnswer) {
                     const q=multiTurn.merged,category=q.category,locationId=q.locationId;
                     const locName=resolveLocation(locationId)?.catalogName||locationId;
                     s.pendingCatalogQuery=undefined;
@@ -795,8 +807,16 @@ export class AgentCoreService {
                         (s.consultant||=consultantMemory()).shown=result.items.map((p:any)=>({id:p.id,category:p.category}));
                         s.consultant.focus=undefined;
                         if(q.maxPriceFrom!==undefined&&!q.roomView&&!q.nearBeach){
+                            if(isLocalSmartAssistantEnabled()){
+                                const ratingNote=q.minRating===4?' (từ 4★ trở lên)':'';
+                                return reply('completed',`Mình đã lọc ra **${result.items.length} ${describeIntent(q)}** tại **${locName}** có mức giá tham khảo dưới **${q.maxPriceFrom.toLocaleString('vi-VN')} ₫/đêm**${ratingNote} cho bạn nè!${prefNote}\nBạn xem chi tiết phòng và chọn ngày nhận – trả phòng ở các thẻ bên dưới, hoặc hỏi mình thêm về tiện nghi, đánh giá của từng nơi nhé.`,{tool:category==='hotel'?'search_registered_hotels':category==='restaurant'?'search_registered_restaurants':'search_places',result});
+                            }
                             const ratingNote=q.minRating===4?' và điểm từ 4/5 với ít nhất một đánh giá':'';
                             return reply('completed','Mình chỉ hiển thị lựa chọn có giá tham khảo trong TravelGo không vượt '+q.maxPriceFrom.toLocaleString('vi-VN')+' VND'+ratingNote+'. Đơn vị giá và còn chỗ chưa xác minh.'+prefNote,{tool:category==='hotel'?'search_registered_hotels':category==='restaurant'?'search_registered_restaurants':'search_places',result});
+                        }
+                        if(isLocalSmartAssistantEnabled()){
+                            const topNames=result.items.slice(0,5).map((p:any)=>`**${p.name}**${p.priceFrom?` (từ ${Number(p.priceFrom).toLocaleString('vi-VN')} ₫/đêm)`:''}`).join(', ');
+                            return reply('completed',`Ở **${locName}** mình tìm được **${result.items.length}** gợi ý ${describeIntent(q)} nổi bật như ${topNames}.${prefNote}\nBạn xem nhanh các thẻ bên dưới rồi bấm vào xem chi tiết ảnh, hạng phòng & bình luận, hoặc hỏi mình thêm kiểu *"chỗ đầu tiên có gì hay?"* nhé!`,{tool:category==='hotel'?'search_registered_hotels':category==='restaurant'?'search_registered_restaurants':'search_places',result});
                         }
                         const highlights=result.items.slice(0,3).map((p:any,idx:number)=>{
                             const room=p.matchedRoom;
@@ -831,9 +851,187 @@ export class AgentCoreService {
                         advice+=' Bạn muốn thử tìm ở tỉnh/thành phố khác hoặc nới điều kiện tìm kiếm không?';
                     }
                     return reply('no_results',advice,{result});
+                    }
+                }
+            }
+            if (isLocalSmartAssistantEnabled() && natural && !body.language && !body.selection && !body.tripId && !body.useTripContext) {
+                const sessionLocId = resolveLocation(s.proof?.values.destinationCity || s.lastPlanningInput?.destinationCity || s.filters.locationId || s.filters.city)?.id;
+
+                // 1. Guided Planner Collection: collects all required fields (matching manual TourPlannerPage) before generating!
+                const guidedPlan = evaluateGuidedPlannerTurn({
+                    message: body.message,
+                    now: this.now(),
+                    pendingDraft: s.pendingPlanDraft,
+                    existingValues: s.proof?.values,
+                    existingOptional: s.proof?.optionalValues,
+                    lastPlanningInput: s.lastPlanningInput,
+                });
+                if (guidedPlan?.kind === 'cancelled') {
+                    s.pendingPlanDraft = undefined;
+                    return reply('completed', guidedPlan.reply);
+                }
+                if (guidedPlan?.kind === 'ask') {
+                    s.pendingPlanDraft = guidedPlan.draft;
+                    return reply('needs_input', guidedPlan.reply);
+                }
+                if (guidedPlan?.kind === 'ready') {
+                    s.pendingPlanDraft = undefined;
+                    const catalog = await read(() => this.catalog.eligible());
+                    current();
+                    const planningInput = { ...guidedPlan.input, planningVersion: TIME_AWARE_V2 };
+                    const generated = await read(() => withinDeadline(() => this.planner(planningInput as any, { catalog }), 15000));
+                    current();
+                    const hotel = generated.hotelSuggestion;
+                    const hotelPrice = hotel ? this.catalog.publicListing(hotel).priceFrom : null;
+                    const p = { ...generated, ...(hotel ? { hotelSuggestion: { id: hotel.id, name: hotel.name, category: hotel.category, city: hotel.city, province: hotel.province, priceFrom: hotelPrice, catalogPriceAvailable: hotelPrice !== null } } : {}) };
+                    const result = {
+                        type: 'itinerary',
+                        source: 'TourPlannerService',
+                        itinerary: p,
+                        cost: { currency: 'VND', basis: p.costBasis, estimated: p.totalEstimatedCostVND, budget: p.totalBudgetUserVND, budgetStatus: p.budgetStatus, overBudget: p.overBudgetVND },
+                        warnings: ['Đây là lịch trình gợi ý từ dữ liệu thật của HuGo Travel; chưa lưu Trip hoặc đặt dịch vụ.', ...p.costAssumptions, ...p.constraintViolations],
+                    };
+                    const usedIds = [...new Set([...(p.selectedPlaceIds || []), ...(hotel ? [hotel.id] : [])])].sort();
+                    s.lastPlan = structuredClone(p);
+                    s.lastPlanningInput = structuredClone(planningInput) as PlannerInput;
+                    s.planState = { input: structuredClone(planningInput) as PlannerInput, plan: structuredClone(generated), catalogStamp: catalogFingerprint(catalog, usedIds) };
+                    s.proof = mergeCorePlanProof(s.proof, patchCanonical({
+                        departureCity: guidedPlan.input.departureCity,
+                        destinationCity: guidedPlan.input.destinationCity,
+                        startDate: guidedPlan.input.startDate,
+                        endDate: guidedPlan.input.endDate,
+                        adults: guidedPlan.input.adults,
+                        children: guidedPlan.input.children,
+                        totalBudget: guidedPlan.input.totalBudget,
+                        transportation: guidedPlan.input.transportation,
+                    }));
+                    s.hotel = hotel?.id || s.hotel;
+                    s.restaurant = catalog.find(x => x.category === 'restaurant' && p.selectedPlaceIds.includes(x.id))?.id || s.restaurant;
+                    s.sourceIds = usedIds;
+                    s.sourceProof = this.catalogProof(catalog, usedIds);
+                    const daysCount = p.days.length;
+                    const replyMsg =
+                        `Mình đã tạo xong lịch trình ${p.destinationCity} ${daysCount} ngày ${Math.max(0, daysCount - 1)} đêm (xuất phát từ ${guidedPlan.input.departureCity}, ${p.startDate.split('-').reverse().join('/')} – ${p.endDate.split('-').reverse().join('/')}) cho ${guidedPlan.input.adults} người lớn${guidedPlan.input.children ? ` và ${guidedPlan.input.children} trẻ em` : ''}, di chuyển bằng ${guidedPlan.input.transportation === 'motorbike' ? 'xe máy' : 'ô tô'}.\n` +
+                        `Bạn xem chi tiết từng ngày bên dưới — nếu muốn điều chỉnh ngày, số người hay phương tiện cứ nhắn mình, hoặc bấm "Xem trước lưu chuyến đi" để lưu vào Chuyến đi của tôi nhé!`;
+                    return reply('completed', replyMsg, { tool: 'plan_trip', result });
+                }
+
+                // 2. Full-Website Entity Q&A: answer anything about ANY hotel, restaurant, landmark, or tour on the website (by name or follow-up like "quán này có gì ngon?")
+                const entityAnswer = await tryAnswerWebsiteEntityQuestion({
+                    message: body.message,
+                    recentShownListings: s.recentShownListings,
+                    selectedIds: body.selectedIds?.length ? body.selectedIds : s.ids,
+                    recentTurns: (s.turnMemory || []).map(t => ({ user: t.userSummary, assistant: t.botSummary })),
+                    signal: requestSignal,
+                });
+                if (entityAnswer) {
+                    current();
+                    if (entityAnswer.matchedPlace) {
+                        const eligible = await read(() => this.catalog.eligible());
+                        current();
+                        const matched = eligible.find(x => x.id === entityAnswer.matchedPlace.id);
+                        if (matched) {
+                            const listing = this.catalog.publicListing(matched);
+                            return reply('completed', entityAnswer.reply, { result: { type: 'registered_options', category: matched.category === 'hotel' ? 'hotel' : matched.category === 'restaurant' ? 'restaurant' : 'places', source: 'TRAVELGO_REGISTERED_CATALOG', items: [listing], warnings: [] } });
+                        }
+                    }
+                    return reply('completed', entityAnswer.reply);
+                }
+                // 3. Explicit Trip Save shortcut: ALWAYS build the real confirmation ticket when the user asks to save
+                //    their generated itinerary (never let read-only LLM orchestration intercept "Lưu lịch trình"!).
+                const isExplicitTripSave = /\b(?:luu chuyen di|luu lich trinh|luu trip|xem truoc luu|xac nhan luu|luu lai|luu vao chuyen di)\b/.test(directText);
+                if (isExplicitTripSave && (s.lastPlan || s.aiPreview?.plan)) {
+                    const planToSave = s.lastPlan || s.aiPreview!.plan;
+                    s.lastPlan = structuredClone(planToSave);
+                    if (!s.sourceIds || !s.sourceProof) {
+                        const freshCat = await read(() => this.catalog.eligible());
+                        current();
+                        const used = [...new Set([...(planToSave.selectedPlaceIds || []), ...(planToSave.hotelSuggestion?.id ? [planToSave.hotelSuggestion.id] : [])])].sort();
+                        s.sourceIds = used;
+                        s.sourceProof = this.catalogProof(freshCat, used);
+                    }
+                    const targetId = body.tripId || s.boundTrip?.id;
+                    let version: string | undefined;
+                    if (targetId) {
+                        const existingTrip = await read(() => this.trips.getTripById(targetId, user.id));
+                        current();
+                        if (existingTrip) version = hash(existingTrip);
+                    }
+                    const payload = { plan: s.lastPlan, tripId: targetId || null, version: version || null };
+                    s.ticket = {
+                        id: randomUUID(),
+                        digest: hash(payload),
+                        revision: s.revision,
+                        expires: Math.min(s.expires, this.now() + 300000),
+                        plan: structuredClone(s.lastPlan),
+                        memoryProof: s.planningMemoryProof,
+                        sourceProof: s.sourceProof,
+                        sourceIds: s.sourceIds,
+                        tripId: targetId || undefined,
+                        version,
+                        used: false,
+                    };
+                    return reply(
+                        'needs_confirmation',
+                        'Mình đã mở bản xem trước chuyến đi bên dưới. Bạn tích vào ô đồng ý rồi bấm **"Xác nhận lưu chuyến đi"** để lưu thẳng vào mục **Chuyến đi của tôi** nhé!',
+                        {
+                            tool: 'save_or_update_trip',
+                            confirmation: {
+                                id: s.ticket.id,
+                                payloadHash: s.ticket.digest,
+                                expiresAt: new Date(s.ticket.expires).toISOString(),
+                                operation: targetId ? 'UPDATE' : 'CREATE',
+                                tripId: targetId || null,
+                                plan: s.ticket.plan,
+                            },
+                        }
+                    );
+                }
+                // 4. Full-Website Omniscient Conversational AI: answers ANY question using ALL live website data
+                // (12 destinations, 600+ accommodations, 400+ landmarks, restaurants, tours, 128 blogs, 130 community posts, reviews & site features)
+                if (!isExplicitTripSave && !body.selectedIds?.length) {
+                    const smartGeneral = await answerGeneralWebsiteQuery({
+                        message: body.message,
+                        recentTurns: (s.turnMemory || []).map(t => ({ user: t.userSummary, assistant: t.botSummary })),
+                        recentShownListings: s.recentShownListings,
+                        sessionLocationId: sessionLocId,
+                        signal: requestSignal,
+                    });
+                    if (smartGeneral) {
+                        current();
+                        if (smartGeneral.resolvedLocationId) {
+                            s.filters = {
+                                ...s.filters,
+                                locationId: smartGeneral.resolvedLocationId,
+                                ...(smartGeneral.resolvedCityName ? { city: smartGeneral.resolvedCityName } : {}),
+                            };
+                        }
+                        if (smartGeneral.suggestedPlaces?.length) {
+                            const eligible = await read(() => this.catalog.eligible());
+                            current();
+                            const items = smartGeneral.suggestedPlaces
+                                .map(sp => eligible.find(x => x.id === sp.id))
+                                .filter(Boolean)
+                                .map(x => this.catalog.publicListing(x!))
+                                .slice(0, 6);
+                            if (items.length) {
+                                return reply('completed', smartGeneral.reply, {
+                                    result: {
+                                        type: 'registered_options',
+                                        category: items[0].category === 'hotel' ? 'hotel' : items[0].category === 'restaurant' ? 'restaurant' : 'places',
+                                        source: 'TRAVELGO_REGISTERED_CATALOG',
+                                        items,
+                                        warnings: [],
+                                    },
+                                });
+                            }
+                        }
+                        return reply('completed', smartGeneral.reply);
+                    }
                 }
             }
             const llmFirstReady=llmFirstOrchestrationEnabled()&&providerConfigured()&&(this.provider.external!==true||this.provider.capabilities?.boundedReadTools===true);
+            const isExplicitSaveCommand = /\b(?:luu chuyen di|luu lich trinh|luu trip|xem truoc luu|xac nhan luu|luu lai|luu vao chuyen di)\b/.test(directText);
             if(!llmFirstReady&&natural&&!body.selection&&!body.selectedIds&&!body.tripId&&/\b(?:lap|len|tao) (?:lich trinh|ke hoach|chuyen di)\b/.test(directText)){
                 const reading=readVietnameseConversation(body.message,s.proof?.values||{},s.proof?.optionalValues||{},s.natural||{},this.now());
                 s.natural=reading.state;
@@ -841,7 +1039,7 @@ export class AgentCoreService {
                 const question=naturalQuestion(s.natural||={},s.proof?.values||{},s.proof?.optionalValues||{},this.now());
                 if(question)return reply('needs_input',question);
             }
-            if(natural&&llmFirstReady&&
+            if(natural&&llmFirstReady&&!isExplicitSaveCommand&&
                 !body.language&&!body.selection&&!body.selectedIds&&!body.tripId&&!body.useTripContext&&!planningHypothesis(body.message)){
                 allowSecondModelCall=true;
                 const freshProof=mergeCorePlanProof(s.proof,body.message);if(freshProof)s.proof=freshProof;
@@ -874,8 +1072,61 @@ export class AgentCoreService {
                 const adapters:Partial<Record<ReadTool,ReadAdapter>>={
                     catalog_hotels:this.nativeHotels&&!localGeminiDemoCatalogEnabled()?async plan=>{
                         const locationId=await scopeFor(plan);if(!locationId)throw new HttpError(422,'Bạn muốn tìm ở khu vực nào?','AGENT_LOCATION_REQUIRED');
-                        const load=()=>read(()=>this.nativeHotels!.search(user,{locationId}));const output=await load();current();const stamp=nativeItemsStamp(output.items);
-                        return{facts:Object.fromEntries(output.items.slice(0,3).map((p:any,i:number)=>[`hotel.${i}`,`${p.name}. Giá và tồn phòng cần kiểm theo ngày; thông tin phòng từ TravelGo.`])),cards:output.items.slice(0,5).map((p:any)=>({placeId:p.placeId,name:p.name,address:p.address?.fullAddress??null,propertyAmenities:p.propertyAmenities,availability:p.availability,priceBasis:p.priceBasis,selected:p.selected,asOf:p.asOf,validUntil:p.validUntil,sourceVersion:p.sourceVersion,isDemo:p.isDemo})),
+                        const normMsg = normalizeVietnamese(body.message).normalized;
+                        const moneyList = moneyMentions(normMsg);
+                        const targetPrice = moneyList.length ? moneyList[0].amount : undefined;
+                        const starMatch = normMsg.match(/\b([1-5])\s*sao\b/);
+                        const targetStar = starMatch ? Number(starMatch[1]) : undefined;
+                        let scopedPlaceIds: string[] | undefined;
+                        let priceNote = '';
+                        if ((targetPrice && targetPrice >= 100_000) || targetStar) {
+                            const eligibleAll = await read(() => this.catalog.eligible());
+                            current();
+                            let cityHotels = eligibleAll.filter((p: any) => p.category === 'hotel' && matchesLocation(p, locationId));
+                            if (targetStar) {
+                                const byStar = cityHotels.filter((p: any) => Number(p.hotelStarRating) === targetStar);
+                                if (byStar.length) cityHotels = byStar;
+                            }
+                            if (targetPrice && targetPrice >= 100_000) {
+                                const isMax = /\b(?:duoi|toi da|khong qua|re hon|tro xuong)\b/.test(normMsg);
+                                const isMin = /\b(?:tren|tu|tro len)\b/.test(normMsg) && !isMax;
+                                const withPrice = cityHotels.filter((p: any) => typeof p.priceFrom === 'number' && p.priceFrom > 0);
+                                if (isMax) {
+                                    const m = withPrice.filter((p: any) => p.priceFrom <= targetPrice).sort((a: any, b: any) => b.priceFrom - a.priceFrom);
+                                    cityHotels = m.length ? m : withPrice.sort((a: any, b: any) => a.priceFrom - b.priceFrom);
+                                    priceNote = m.length ? `dưới ${targetPrice.toLocaleString('vi-VN')} ₫/đêm` : `giá thấp nhất gần mức ${targetPrice.toLocaleString('vi-VN')} ₫/đêm`;
+                                } else if (isMin) {
+                                    const m = withPrice.filter((p: any) => p.priceFrom >= targetPrice).sort((a: any, b: any) => a.priceFrom - b.priceFrom);
+                                    cityHotels = m.length ? m : withPrice.sort((a: any, b: any) => b.priceFrom - a.priceFrom);
+                                    priceNote = `từ ${targetPrice.toLocaleString('vi-VN')} ₫/đêm trở lên`;
+                                } else {
+                                    const near = withPrice
+                                        .filter((p: any) => p.priceFrom >= targetPrice * 0.65 && p.priceFrom <= targetPrice * 1.25)
+                                        .sort((a: any, b: any) => Math.abs(a.priceFrom - targetPrice) - Math.abs(b.priceFrom - targetPrice));
+                                    cityHotels = near.length >= 2
+                                        ? near
+                                        : withPrice.sort((a: any, b: any) => Math.abs(a.priceFrom - targetPrice) - Math.abs(b.priceFrom - targetPrice));
+                                    priceNote = `tầm giá ${targetPrice.toLocaleString('vi-VN')} ₫/đêm`;
+                                }
+                            }
+                            if (cityHotels.length) scopedPlaceIds = cityHotels.slice(0, 5).map((p: any) => p.id);
+                        }
+                        const load=()=>read(()=>this.nativeHotels!.search(user,{locationId},[],scopedPlaceIds?{placeIds:scopedPlaceIds}:undefined));const output=await load();current();const stamp=nativeItemsStamp(output.items);
+                        let chosen = [...output.items];
+                        if (scopedPlaceIds) {
+                            const order = new Map(scopedPlaceIds.map((id, idx) => [id, idx]));
+                            chosen.sort((a: any, b: any) => (order.get(a.placeId) ?? 99) - (order.get(b.placeId) ?? 99));
+                        }
+                        chosen = chosen.slice(0, 5);
+                        const locName = resolveLocation(locationId)?.catalogName || '';
+                        const amenityVi: Record<string, string> = { WIFI: 'Wi-Fi', PARKING: 'bãi đỗ xe', POOL: 'hồ bơi' };
+                        const summaryLine = `Dưới đây là ${chosen.length} khách sạn nổi bật tại ${locName}${targetStar ? ` hạng ${targetStar} sao` : ''}${priceNote ? ` phù hợp ${priceNote}` : ''} dành cho bạn:`;
+                        return{
+                            facts: {
+                                'hotel.summary': summaryLine,
+                                ...Object.fromEntries(chosen.slice(0,3).map((p:any,i:number)=>[`hotel.${i}`,`${p.name}${p.address?.streetName?` tại đường ${p.address.streetName}`:''}${p.propertyAmenities?.length?`, có ${p.propertyAmenities.map((a:string)=>amenityVi[a]||a).join(', ')}`:''}.`])),
+                            },
+                            cards: chosen.map((p:any)=>({placeId:p.placeId,name:p.name,address:p.address?.fullAddress??null,propertyAmenities:p.propertyAmenities,availability:p.availability,priceBasis:p.priceBasis,selected:p.selected,asOf:p.asOf,validUntil:p.validUntil,sourceVersion:p.sourceVersion,isDemo:p.isDemo})),
                             validateFresh:async()=>{if(nativeItemsStamp((await load()).items)!==stamp)throw new HttpError(409,'Khách sạn vừa thay đổi.','AGENT_CATALOG_CHANGED');}};
                     }:catalogAdapter('hotel'),catalog_restaurants:catalogAdapter('restaurant'),catalog_places:catalogAdapter('places'),
                     approved_knowledge:async plan=>{
@@ -891,9 +1142,10 @@ export class AgentCoreService {
                             cards:rows.map(k=>({id:k.id,title:k.title,sourceType:k.sourceType,reviewedAt:k.reviewedAt,version:k.version})),
                             validateFresh:async()=>{if(knowledgeRowsVersionStamp(await read(()=>this.knowledge.approved(locationId)))!==stamp)throw new HttpError(409,'Kiến thức vừa thay đổi; hãy tra lại.','AGENT_KNOWLEDGE_CHANGED');}};
                     },
-                    compare_listings:async plan=>{
+                    compare_listings:async (plan,prior)=>{
                         const fallbackShown=(s!.recentShownListings||[]).filter(x=>x.category===s!.recentShownListings?.[0]?.category).map(x=>x.id);
-                        const ids=(s!.ids.length>=2?s!.ids:fallbackShown).slice(0,5);if(ids.length<2)throw new HttpError(422,'Bạn chọn ít nhất hai dịch vụ để so sánh nhé.','AGENT_COMPARE_SCOPE');
+                        const priorIds=Object.values(prior||{}).flatMap((ev:any)=>Array.isArray(ev?.cards)?ev.cards.map((c:any)=>c?.id).filter((id:any)=>typeof id==='string'):[]);
+                        const ids=(s!.ids.length>=2?s!.ids:fallbackShown.length>=2?fallbackShown:priorIds).slice(0,5);if(ids.length<2)throw new HttpError(422,'Bạn chọn ít nhất hai dịch vụ để so sánh nhé.','AGENT_COMPARE_SCOPE');
                         const load=()=>read(()=>this.catalog.compare(ids));const result=await load();
                         const eligible=await read(()=>this.catalog.eligible());current();
                         const rawDestination=s!.lastPlanningInput?.destinationCity||s!.proof?.values.destinationCity||s!.filters.city;
@@ -942,9 +1194,10 @@ export class AgentCoreService {
                     const locationId=(await scopeFor(plan))||'all';
                     const load=async()=>{
                         const query={page:1,limit:20};
-                        const rows=kind==='tour'?(await read(()=>TourService.listPublic({...query,...(locationId==='all'?{}:{city:locationId})}))).items
-                            :kind==='ticket'?(await read(()=>TicketService.listPublic({...query,type:'sightseeing',...(locationId==='all'?{}:{toCity:locationId})}))).items
-                            :(await read(()=>BlogService.listPublic({...query,...(locationId==='all'?{}:{city:locationId})}))).items;
+                        const cityQuery=locationId==='all'?undefined:(resolveLocation(locationId)?.catalogName||locationId);
+                        const rows=kind==='tour'?(await read(()=>TourService.listPublic({...query,...(cityQuery?{city:cityQuery}:{})} ))).items
+                            :kind==='ticket'?(await read(()=>TicketService.listPublic({...query,type:'sightseeing',...(cityQuery?{toCity:cityQuery}:{})} ))).items
+                            :(await read(()=>BlogService.listPublic({...query,...(cityQuery?{city:cityQuery}:{})} ))).items;
                         current();
                         const eligible=kind==='ticket'?await read(()=>this.catalog.eligible()):[];
                         const tours=kind==='ticket'?(await read(()=>TourService.listPublic({page:1,limit:100}))).items:[];
@@ -999,7 +1252,7 @@ export class AgentCoreService {
                 };
                 adapters.cost_advice=async()=>{
                     const criteria=readCostCriteria(body.message,s!.proof?.values||{},s!.costCriteria);
-                    if(!criteria)return{facts:{'cost.0':'Chưa đủ yêu cầu chi phí có phạm vi rõ để tính. Hãy cho biết điểm đến, số người, số ngày và ngân sách.'}};
+                    if(!criteria)return{facts:isLocalSmartAssistantEnabled()?{}:{'cost.0':'Chưa đủ yêu cầu chi phí có phạm vi rõ để tính. Hãy cho biết điểm đến, số người, số ngày và ngân sách.'}};
                     const ids=criteria.destinationIds.length?criteria.destinationIds.slice(0,3):await read(()=>this.knowledge.costDestinations());current();
                     const scoped={...criteria,destinationIds:ids};
                     const load=async()=>ids.length?await read(()=>this.knowledge.approvedBatch(ids)):[];
@@ -1185,6 +1438,7 @@ export class AgentCoreService {
                     if(Buffer.byteLength(JSON.stringify(publicPlan))>131072)
                         throw new HttpError(502,'Lịch trình vượt giới hạn lưu tạm.','AGENT_STATE_LIMIT');
                     s.aiPreview={...proposedPreview,plan:structuredClone(publicPlan) as GeneratedItinerary};
+                    s.lastPlan=structuredClone(publicPlan) as GeneratedItinerary;
                     s.hotel=proposedHotel?.id;
                     s.restaurant=proposedPreview.plan.days.flatMap(day=>day.activities)
                         .find(activity=>activity.category==='food'&&activity.placeId)?.placeId;
@@ -1195,7 +1449,10 @@ export class AgentCoreService {
                 return reply(result.status,result.text,{orchestration:{mode:'BOUNDED_LLM_FIRST_CANDIDATE',processingMode:turnMode,modelCalls:result.modelCalls,toolCalls:result.toolCalls,cachedResponse:turnResponseCacheHit,synthesis:result.synthesis,evidenceRefs:result.evidenceRefs,mutationAuthority:false,
                     usage:{inputTokens:turnInputTokens,outputTokens:turnOutputTokens,totalTokens:turnTotalTokens,payloadBytes:turnPayloadBytes,responseMs:Math.round(performance.now()-turnStarted),cachedResponse:turnResponseCacheHit,tokenMeasured:turnInputTokens+turnOutputTokens>0}},...(result.cards.length?{result:{type:'bounded_tool_cards',items:result.cards}}:{})});
                 } catch(error) {
-                    if(!(error instanceof HttpError)||!['AGENT_TIMEOUT','AGENT_PROVIDER_UNAVAILABLE','AGENT_PROVIDER_QUOTA','AGENT_PROVIDER_USAGE_INVALID','AGENT_INVALID_PROVIDER_OUTPUT'].includes(error.code)||requestSignal.aborted)throw error;
+                    const localDevFallback = process.env.NODE_ENV === 'development' && !process.env.TRAVELGO_DEPLOYMENT_MODE
+                        ? ['AGENT_TOOL_PLAN_INVALID','AGENT_COMPARE_SCOPE','AGENT_TOOL_DEPENDENCY','AGENT_KNOWLEDGE_TOPIC','AGENT_UNVERIFIED_TOOL_INPUT','AGENT_CLARIFICATION_INVALID','AGENT_DIRECT_ADVICE_INVALID','AGENT_TURN_DEADLINE','AGENT_TOOL_FORBIDDEN','AGENT_TOOL_FAILED','AGENT_TOOL_OUTPUT_INVALID','AGENT_LOCATION_REQUIRED']
+                        : [];
+                    if(!(error instanceof HttpError)||!['AGENT_TIMEOUT','AGENT_PROVIDER_UNAVAILABLE','AGENT_PROVIDER_QUOTA','AGENT_PROVIDER_USAGE_INVALID','AGENT_INVALID_PROVIDER_OUTPUT',...localDevFallback].includes(error.code)||requestSignal.aborted)throw error;
                     providerFailed=true;
                     const kReq=knowledgeRequest(body.message,sessionLocation);
                     if(kReq.requested&&kReq.locationId){
@@ -1217,12 +1474,12 @@ export class AgentCoreService {
                             const ceiling=listingPriceCeiling(body.message),ratingFloor=category==='hotel'?reviewRatingFloor(body.message):undefined;
                             const options=await read(()=>this.catalog.search(category,{locationId:locations[0],...(ceiling!==undefined?{maxPriceFrom:ceiling}:{}),...(ratingFloor!==undefined?{minRating:ratingFloor}:{})}));current();
                             if(category==='hotel')options.items=await addReviewSummaries(options.items);
-                            return reply(options.items.length?'completed':'no_results',options.items.length?'Đây là các lựa chọn đang hiển thị trong TravelGo. Gemini tạm thời chưa hoàn tất câu trả lời; bạn có thể xem thông tin danh mục và đánh giá DEMO bên dưới.':'TravelGo chưa có lựa chọn phù hợp ở khu vực này. Gemini tạm thời chưa hoàn tất câu trả lời.',{result:options});
+                            return reply(options.items.length?'completed':'no_results',options.items.length?'Đây là các lựa chọn nổi bật từ dữ liệu HuGo Travel; bạn có thể xem thông tin chi tiết và đánh giá bên dưới.':'HuGo Travel chưa có lựa chọn phù hợp ở khu vực này.',{result:options});
                         }
                         if(!locations.length){
                             const parsedFallback=extractCatalogSearchIntent(body.message).intent;
                             s.pendingCatalogQuery={...parsedFallback,category:wantsHotel?'hotel':'restaurant'};
-                            return reply('needs_input','Bạn muốn tìm ở tỉnh hoặc thành phố nào? Gemini tạm thời chưa hoàn tất câu trả lời.');
+                            return reply('needs_input','Bạn muốn tìm dịch vụ ở tỉnh hoặc thành phố nào?');
                         }
                     }
                 }
@@ -1558,10 +1815,50 @@ export class AgentCoreService {
                 if(natural){
                     if(geoEvidence?.ambiguous&&!geoEvidence.uncertain)return reply('needs_input',`Cách viết này có thể chỉ ${[...new Set(geoEvidence.candidates.map(c=>c.name))].join(' hoặc ')}. Bạn muốn chọn địa điểm nào? Mình chưa thay đổi thông tin.`);
                     if(!privacy.text.replaceAll('[đã ẩn]','').replace(/[\s;,]+/g,''))return reply('needs_input','Bạn chỉ cần cho mình biết yêu cầu du lịch; hãy bỏ thông tin riêng tư hoặc thông tin đăng nhập nhé.');
+                    if(isLocalSmartAssistantEnabled()){
+                        const sessionLocId = resolveLocation(s.proof?.values.destinationCity || s.lastPlanningInput?.destinationCity || s.filters.locationId || s.filters.city)?.id;
+                        const smartGeneral = await answerGeneralWebsiteQuery({
+                            message: body.message,
+                            recentTurns: (s.turnMemory || []).map(t => ({ user: t.userSummary, assistant: t.botSummary })),
+                            recentShownListings: s.recentShownListings,
+                            sessionLocationId: sessionLocId,
+                            signal: requestSignal,
+                        });
+                        if (smartGeneral) {
+                            current();
+                            if (smartGeneral.suggestedPlaces?.length) {
+                                const eligible = await read(() => this.catalog.eligible());
+                                current();
+                                const items = smartGeneral.suggestedPlaces
+                                    .map(sp => eligible.find(x => x.id === sp.id))
+                                    .filter(Boolean)
+                                    .map(x => this.catalog.publicListing(x!))
+                                    .slice(0, 4);
+                                if (items.length) {
+                                    return reply('completed', smartGeneral.reply, { result: { type: 'registered_options', category: 'places', source: 'TRAVELGO_REGISTERED_CATALOG', items, warnings: [] } });
+                                }
+                            }
+                            return reply('completed', smartGeneral.reply);
+                        }
+                    }
                     if(!providerConfigured()){const clarification=fuzzyProposal();if(clarification)return clarification;const budgetQuestion=ambiguousBudgetQuestion(body.message);if(budgetQuestion){(s.natural||={}).awaiting='budget';return reply('needs_input',budgetQuestion);}return reply('needs_input',UNRECOGNIZED_CHAT_REPLY);}
                     modelRole='nlu_proposal';
-                    const raw=await modelWithin(signal=>askModel({system:CONTROLLED_NLU_SYSTEM,messages:[{role:'user',content:JSON.stringify(assembleModelContext({projection:privacy,lastCatalogOperation:s!.natural?.catalogOperation,durationDays:s!.natural?.durationDays,values:s!.proof?.values,optional:s!.proof?.optionalValues,allowed:allowedPreferences,quality:s!.consultant?.qualityOverride,pending:pendingQuestion,intentContext:intentContext(),needs:s!.consultant?.needs,language:controlledLanguageEvidence(languageResolution),dialogue:advanced&&s!.consultant?.dialogue?controlledDialogue(s!.consultant.dialogue):undefined,operations:naturalIntentEvidence(privacy.text,s!.proof?.values||{},{...intentContext(),awaiting:pendingQuestion}).permittedOperations}))}],tools:[],responseSchema:NATURAL_RESPONSE_SCHEMA},signal),15000);
-                    current();assertProjectedProposal(raw,privacy);const proposal=naturalProposal(raw,privacy.text,this.now(),s.proof?.values||{},{...intentContext(),awaiting:pendingQuestion})!;s.natural={...s.natural,proposal,awaiting:'proposal'};
+                    let proposal: ReturnType<typeof naturalProposal>;
+                    try {
+                        const raw=await modelWithin(signal=>askModel({system:CONTROLLED_NLU_SYSTEM,messages:[{role:'user',content:JSON.stringify(assembleModelContext({projection:privacy,lastCatalogOperation:s!.natural?.catalogOperation,durationDays:s!.natural?.durationDays,values:s!.proof?.values,optional:s!.proof?.optionalValues,allowed:allowedPreferences,quality:s!.consultant?.qualityOverride,pending:pendingQuestion,intentContext:intentContext(),needs:s!.consultant?.needs,language:controlledLanguageEvidence(languageResolution),dialogue:advanced&&s!.consultant?.dialogue?controlledDialogue(s!.consultant.dialogue):undefined,operations:naturalIntentEvidence(privacy.text,s!.proof?.values||{},{...intentContext(),awaiting:pendingQuestion}).permittedOperations}))}],tools:[],responseSchema:NATURAL_RESPONSE_SCHEMA},signal),15000);
+                        current();assertProjectedProposal(raw,privacy);proposal=naturalProposal(raw,privacy.text,this.now(),s.proof?.values||{},{...intentContext(),awaiting:pendingQuestion})!;
+                    } catch (err) {
+                        if (process.env.NODE_ENV === 'development' && !process.env.TRAVELGO_DEPLOYMENT_MODE && err instanceof HttpError && ['AGENT_UNVERIFIED_TOOL_INPUT', 'AGENT_INVALID_PROVIDER_OUTPUT', 'AGENT_TIMEOUT'].includes(err.code)) {
+                            current();
+                            if (pendingQuestion === 'dates' || pendingQuestion === 'endDate') {
+                                return reply('needs_input', 'Bạn vui lòng ghi rõ ngày/tháng/năm dự định đi giúp mình nhé (ví dụ: 17/12/2026 đến 19/12/2026).');
+                            }
+                            const fallbackNext = naturalQuestion(s.natural || {}, s.proof?.values || {}, s.proof?.optionalValues || {}, this.now());
+                            return reply('needs_input', fallbackNext || 'Mình chưa chắc ý bạn muốn chọn gì. Bạn nhắn rõ hơn giúp mình (ví dụ: điểm đến, ngày đi dạng DD/MM/YYYY, số người hoặc ngân sách) nhé.');
+                        }
+                        throw err;
+                    }
+                    s.natural={...s.natural,proposal,awaiting:'proposal'};
                     if(proposal.operation==='chat'&&!Object.keys(proposal.updates).length&&!proposal.change){
                         s.natural.proposal=undefined;s.natural.awaiting=undefined;
                         const budgetQuestion=ambiguousBudgetQuestion(body.message);

@@ -1,6 +1,6 @@
 import {validTimeAwarePlan} from '../utils/plannerContract';
 import { api } from './api';
-import { TourPackage, PlannerInput, GeneratedItinerary } from '../types';
+import { TourPackage, PlannerInput, GeneratedItinerary, Review } from '../types';
 
 export const TourService = {
   async getTours(params?: {
@@ -17,6 +17,16 @@ export const TourService = {
 
   async getTourById(id: string): Promise<TourPackage> {
     const res: any = await api.get(`/tours/${id}`);
+    return res.data;
+  },
+
+  async getReviews(tourId: string): Promise<Review[]> {
+    const res: any = await api.get(`/tours/${tourId}/reviews`);
+    return res.data || [];
+  },
+
+  async addReview(tourId: string, data: { rating: number; comment: string }): Promise<Review> {
+    const res: any = await api.post(`/tours/${tourId}/reviews`, data);
     return res.data;
   },
 

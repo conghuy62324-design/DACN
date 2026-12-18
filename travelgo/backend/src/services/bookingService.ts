@@ -98,7 +98,24 @@ export class BookingService {
       },{transaction});
       await BookingStatusHistory.create({bookingId:booking.id,newStatus:'PENDING',actorUserId:userId,reason:'Customer created booking'},{transaction});
       await TelemetryService.recordBookingEvent({userId,bookingId:booking.id,eventType:'BOOKING_CREATED',transaction});
-      return serialize(booking);
+      const expiresAtIso = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      await sequelize.query(`UPDATE bookings SET payment_expires_at = $2 WHERE id = $1`, { bind: [booking.id, expiresAtIso], transaction });
+      const created = serialize(booking);
+      if (user.email) {
+        void import('./emailService.js').then(({ EmailService }) =>
+          EmailService.sendBookingConfirmation({
+            to: user.email,
+            customerName: user.fullName || 'Quý khách',
+            bookingCode: booking.bookingCode,
+            serviceName: service.serviceName,
+            bookingDate: String(payload.bookingDate),
+            totalAmount: Number(price.totalAmount || 0),
+            expiresAt: expiresAtIso,
+            bookingId: booking.id,
+          })
+        ).catch(() => {});
+      }
+      return { ...created, paymentExpiresAt: expiresAtIso };
     });
   }
   static async getBookingsByUser(userId:string){return attachHotelStays((await Booking.findAll({where:{userId},order:[['createdAt','DESC']]})).map(serialize));}

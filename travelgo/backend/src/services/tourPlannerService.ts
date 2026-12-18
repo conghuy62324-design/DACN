@@ -181,7 +181,7 @@ export class TourPlannerService {
     options?: { catalog: PlaceData[];allowEmptySightseeing?:boolean;omittedSlots?:ItineraryActivity['timeSlot'][];hybridCandidateIds?:string[] }
   ): Promise<GeneratedItinerary> {
     const input = validatePlannerInput(rawInput);
-    const timeAware=input.planningVersion===TIME_AWARE_V2,policy=pacePolicy(input.pacing),dayCapacity=timeAware?policy.maxSightseeing:2;
+    const timeAware=input.planningVersion===TIME_AWARE_V2,policy=pacePolicy(input.pacing),dayCapacity=timeAware?policy.maxSightseeing:5;
     const scheduleWarnings:string[]=[],route:{beforeKm:number|null;afterKm:number|null}={beforeKm:0,afterKm:0};
     const daysCount = this.calculateDaysBetween(input.startDate, input.endDate);
     const nightsCount = Math.max(daysCount - 1, 0);
@@ -272,8 +272,19 @@ export class TourPlannerService {
       }
     );
 
-    // 3. Phân cụm các điểm tham quan theo ngày dựa vào GIS GeoService
+    // 3. Khách sạn lưu trú phù hợp (chọn trước để làm điểm neo tối ưu lộ trình từng ngày)
     const mandatorySet = new Set(mandatoryIds);
+    const recommendedHotels = RecommendationService.recommendPlaces(
+      hotelCandidates,
+      {
+        destinationCity: input.destinationCity,
+        preferences: ['Nghỉ dưỡng', ...input.preferences],
+        dailyBudgetPerPerson: dailyBudgetPerPerson * 0.8,
+      }
+    );
+    const selectedHotel = mandatoryHotels[0] || recommendedHotels.find((result) => !mandatorySet.has(result.place.id))?.place;
+
+    // 4. Phân cụm các điểm tham quan theo hướng/cụm địa lý (Angular Corridor + 2-opt TSP)
     let ranked=prioritizePlannerCandidates(recommendedAttractions.map(r=>r.place),options?.hybridCandidateIds);
     // Source classifications support preferences, never listing names.
     if(timeAware&&input.preferences.some(p=>p==='thien-nhien'||p==='van-hoa')){
@@ -284,18 +295,9 @@ export class TourPlannerService {
       ...mandatoryAttractions,
       ...ranked.filter((place) => !mandatorySet.has(place.id)),
     ].slice(0, daysCount * dayCapacity);
-    const dailyClusters = GeoService.clusterPlacesIntoDays(spotsToSchedule, daysCount);
+    const dailyClusters = GeoService.clusterPlacesIntoDays(spotsToSchedule, daysCount, selectedHotel);
 
-    // 4. Khách sạn lưu trú phù hợp
-    const recommendedHotels = RecommendationService.recommendPlaces(
-      hotelCandidates,
-      {
-        destinationCity: input.destinationCity,
-        preferences: ['Nghỉ dưỡng', ...input.preferences],
-        dailyBudgetPerPerson: dailyBudgetPerPerson * 0.8,
-      }
-    );
-    const selectedHotel = mandatoryHotels[0] || recommendedHotels.find((result) => !mandatorySet.has(result.place.id))?.place;
+    // 5. Gợi ý nhà hàng "ăn ngon + tiện đường" cho từng bữa ăn
     const recommendedRestaurants = RecommendationService.recommendPlaces(
       restaurantCandidates,
       {
@@ -308,6 +310,92 @@ export class TourPlannerService {
       ...mandatoryRestaurants,
       ...recommendedRestaurants.filter((place) => !mandatorySet.has(place.id)),
     ];
+
+    // Gán trước các nhà hàng bắt buộc vào ngày có cụm tham quan gần nhất
+    const mandatoryLunchByDay = new Map<number, PlaceData>();
+    const usedRestaurantIds = new Set<string>();
+    const dayCentroids = dailyClusters.map((cluster) => {
+      const valid = cluster.filter((p) => validCoordinate(p));
+      if (valid.length > 0) return GeoService.calculateCentroid(valid);
+      if (validCoordinate(selectedHotel)) return { latitude: selectedHotel!.latitude, longitude: selectedHotel!.longitude };
+      return null;
+    });
+    for (const mRest of mandatoryRestaurants) {
+      let bestDay = 0;
+      let bestDist = Infinity;
+      for (let d = 0; d < daysCount; d++) {
+        if (mandatoryLunchByDay.has(d)) continue;
+        const c = dayCentroids[d];
+        const dist = c && validCoordinate(mRest)
+          ? GeoService.calculateHaversineDistance(c, mRest)
+          : d;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestDay = d;
+        }
+      }
+      mandatoryLunchByDay.set(bestDay, mRest);
+      usedRestaurantIds.add(mRest.id);
+    }
+
+    const computeAnchor = (points: Array<PlaceData | null | undefined>) => {
+      const valid = points.filter((p): p is PlaceData => Boolean(p && validCoordinate(p)));
+      return valid.length ? GeoService.calculateCentroid(valid) : null;
+    };
+
+    const pickSmartRestaurant = (
+      anchor: { latitude: number; longitude: number } | null,
+      fallbackIndex: number
+    ): { place: PlaceData | null; distanceKm: number | null } => {
+      if (!restaurantsToSchedule.length) return { place: null, distanceKm: null };
+      const unused = restaurantsToSchedule.filter((r) => !usedRestaurantIds.has(r.id));
+      const pool = unused.length ? unused : restaurantsToSchedule;
+
+      if (!anchor) {
+        const chosen = pool[fallbackIndex % pool.length];
+        usedRestaurantIds.add(chosen.id);
+        return { place: chosen, distanceKm: null };
+      }
+
+      const rankLookup = new Map(restaurantsToSchedule.map((r, idx) => [r.id, idx]));
+      let best = pool[0];
+      let bestScore = -Infinity;
+      let bestDist: number | null = null;
+
+      for (const candidate of pool) {
+        const dist = validCoordinate(candidate)
+          ? GeoService.calculateHaversineDistance(anchor, candidate)
+          : 12;
+
+        // Điểm tiện đường: ưu tiên quán trong bán kính 0–5 km trên tuyến đi, phạt mạnh nếu đi ngược > 8 km
+        let proximityScore: number;
+        if (dist <= 2) proximityScore = 1.0;
+        else if (dist <= 5) proximityScore = 1.0 - ((dist - 2) / 3) * 0.26;
+        else if (dist <= 10) proximityScore = 0.74 - ((dist - 5) / 5) * 0.44;
+        else proximityScore = 0.3 / (1 + (dist - 10) / 5);
+
+        // Điểm "ăn ngon": kết hợp rating, độ phổ biến, thứ hạng recommendation và độ phù hợp bữa chính
+        const ratingNorm = Math.min(1, Math.max(0, ((candidate.rating ?? 4.2) - 3.0) / 2.0));
+        const reviewBoost = Math.min(1, Math.log10((candidate.reviewCount ?? 20) + 1) / 3);
+        const rankIdx = rankLookup.get(candidate.id) ?? pool.length;
+        const rankNorm = 1 - rankIdx / Math.max(restaurantsToSchedule.length, 1);
+        const nameLower = normalizedText(candidate.name);
+        const isCafeOnly = /(?:^|\s)(?:cà phê|ca phe|coffee|trà sữa|tra sua|bakery|tiệm bánh)(?:\s|$)/i.test(nameLower)
+          && !/(?:nhà hàng|nha hang|cơm|phở|bún|mì|lẩu|nướng|hải sản|quán ăn|bếp)/i.test(nameLower);
+        const mealFitPenalty = isCafeOnly ? -0.35 : 0;
+        const qualityScore = 0.5 * ratingNorm + 0.2 * reviewBoost + 0.3 * rankNorm;
+
+        const score = 0.62 * proximityScore + 0.38 * qualityScore + mealFitPenalty;
+        if (score > bestScore) {
+          bestScore = score;
+          best = candidate;
+          bestDist = validCoordinate(candidate) ? dist : null;
+        }
+      }
+
+      usedRestaurantIds.add(best.id);
+      return { place: best, distanceKm: bestDist };
+    };
 
     // 5. Xây dựng chi tiết từng ngày (Morning, Lunch, Afternoon, Dinner)
     const days: ItineraryDay[] = [];
@@ -326,7 +414,7 @@ export class TourPlannerService {
       let travelWindow:{start:number;end:number}|undefined;
       let dayCost = 0;
 
-      // Buổi sáng: Điểm tham quan 1
+      // Buổi sáng 1: Điểm tham quan 1 (07:30 – 09:00)
       const morningSpot = daySpots[0];
       if (morningSpot) {
         const estimate = priceEstimate(morningSpot, 300000, 'người lớn quy đổi/lượt tham quan');
@@ -338,7 +426,7 @@ export class TourPlannerService {
           title: `Khám phá ${morningSpot.name}`,
           description: morningSpot.summary || 'Tham quan và trải nghiệm văn hóa cảnh quan đặc sắc.',
           category: 'sightseeing',
-          durationMinutes: 180,
+          durationMinutes: 90,
           estimatedCostVND: morningCost,
           costSource: estimate.source,
           latitude: morningSpot.latitude,
@@ -351,18 +439,54 @@ export class TourPlannerService {
         dayCost += morningCost;
       }
 
-      // Buổi trưa: Ăn trưa tại nhà hàng đặc sản
-      const lunchRestaurant = restaurantsToSchedule[dayIdx] || null;
+      // Buổi sáng 2: Điểm tham quan 2 (09:30 – 11:00)
+      const lateMorningSpot = daySpots[1];
+      if (lateMorningSpot) {
+        const estimate = priceEstimate(lateMorningSpot, 300000, 'người lớn quy đổi/lượt tham quan');
+        const lateMorningCost = groupCost(estimate.amount);
+        activities.push({
+          id: `act-${dayNumber}-morning2`,
+          placeId: lateMorningSpot.id,
+          timeSlot: 'morning',
+          title: `Tham quan ${lateMorningSpot.name}`,
+          description: lateMorningSpot.summary || 'Khám phá thêm điểm nhấn nổi bật vào buổi sáng.',
+          category: 'sightseeing',
+          durationMinutes: 90,
+          estimatedCostVND: lateMorningCost,
+          costSource: estimate.source,
+          latitude: lateMorningSpot.latitude,
+          longitude: lateMorningSpot.longitude,
+          imageUrl: lateMorningSpot.heroImage,
+          recommendationReason: mandatorySet.has(lateMorningSpot.id)
+            ? 'Địa điểm bắt buộc do bạn chọn từ trang chi tiết.'
+            : 'Điểm dừng buổi sáng gần cụm tham quan trong ngày.',
+        });
+        dayCost += lateMorningCost;
+      }
+
+      // Buổi trưa: Ăn trưa tại nhà hàng / quán ăn ngon thuận đường giữa điểm sáng & chiều (12:00 – 13:15)
+      const lunchAnchor = computeAnchor([lateMorningSpot || morningSpot, daySpots[2] || lateMorningSpot || morningSpot]);
+      const pinnedLunch = mandatoryLunchByDay.get(dayIdx) || null;
+      const lunchPick = pinnedLunch
+        ? {
+            place: pinnedLunch,
+            distanceKm:
+              lunchAnchor && validCoordinate(pinnedLunch)
+                ? GeoService.calculateHaversineDistance(lunchAnchor, pinnedLunch)
+                : null,
+          }
+        : pickSmartRestaurant(lunchAnchor, dayIdx * 2);
+      const lunchRestaurant = lunchPick.place;
       const lunchEstimate = priceEstimate(lunchRestaurant, 150000, 'người lớn quy đổi/bữa trưa');
       const lunchCost = groupCost(lunchEstimate.amount);
       activities.push({
         id: `act-${dayNumber}-lunch`,
         placeId: lunchRestaurant?.id,
         timeSlot: 'lunch',
-        title: lunchRestaurant ? `Thưởng thức ẩm thực tại ${lunchRestaurant.name}` : 'Nghỉ ngơi và dùng bữa trưa đặc sản địa phương',
+        title: lunchRestaurant ? `Ăn trưa – ${lunchRestaurant.name}` : 'Nghỉ ngơi và dùng bữa trưa đặc sản địa phương',
         description: lunchRestaurant?.summary || 'Thưởng thức các món ngon truyền thống nổi tiếng chuẩn vị bản địa.',
         category: 'food',
-        durationMinutes: 90,
+        durationMinutes: 75,
         estimatedCostVND: lunchCost,
         costSource: lunchEstimate.source,
         latitude: lunchRestaurant ? lunchRestaurant.latitude : (morningSpot?.latitude || 16.0544) + 0.005,
@@ -370,12 +494,14 @@ export class TourPlannerService {
         imageUrl: lunchRestaurant?.heroImage || 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=600&q=80',
         recommendationReason: lunchRestaurant && mandatorySet.has(lunchRestaurant.id)
           ? 'Nhà hàng bắt buộc do bạn chọn từ trang chi tiết.'
-          : 'Gợi ý ẩm thực phù hợp với điểm đến và ngân sách ước tính.',
+          : lunchRestaurant && lunchPick.distanceKm !== null
+            ? `Quán ngon được đánh giá cao${lunchRestaurant.rating ? ` (${Number(lunchRestaurant.rating).toFixed(1)}★)` : ''}, thuận đường chỉ cách cụm tham quan ~${lunchPick.distanceKm.toFixed(1)} km.`
+            : 'Địa điểm ăn uống nổi tiếng có thật tại điểm đến.',
       });
       dayCost += lunchCost;
 
-      // Buổi chiều: Điểm tham quan 2 / Check-in
-      const afternoonSpot = daySpots[1];
+      // Buổi chiều 1: Điểm tham quan 3 (13:50 – 15:20)
+      const afternoonSpot = daySpots[2];
       if (afternoonSpot) {
         const estimate = priceEstimate(afternoonSpot, 300000, 'người lớn quy đổi/lượt tham quan');
         const afternoonCost = groupCost(estimate.amount);
@@ -386,7 +512,7 @@ export class TourPlannerService {
           title: `Check-in ${afternoonSpot.name}`,
           description: afternoonSpot.summary || 'Trải nghiệm buổi chiều thư giãn, chụp ảnh lưu niệm.',
           category: 'sightseeing',
-          durationMinutes: 150,
+          durationMinutes: 90,
           estimatedCostVND: afternoonCost,
           costSource: estimate.source,
           latitude: afternoonSpot.latitude,
@@ -399,27 +525,101 @@ export class TourPlannerService {
         dayCost += afternoonCost;
       }
 
-      if(timeAware)for(const spot of daySpots.slice(2,dayCapacity)){
-        const estimate=priceEstimate(spot,300000,'người lớn quy đổi/lượt tham quan');
-        activities.push({id:'act-'+dayNumber+'-visit-'+spot.id,placeId:spot.id,timeSlot:'afternoon',title:spot.name,description:spot.summary||'Điểm trong catalog TravelGo.',category:'sightseeing',durationMinutes:150,estimatedCostVND:groupCost(estimate.amount),costSource:estimate.source,latitude:spot.latitude,longitude:spot.longitude,imageUrl:spot.heroImage,recommendationReason:'Địa điểm trong tập ứng viên; lịch được kiểm quỹ thời gian.'});
+      // Buổi chiều 2: Điểm tham quan 4 / Hoàng hôn (15:45 – 17:15)
+      const lateAfternoonSpot = daySpots[3];
+      if (lateAfternoonSpot) {
+        const estimate = priceEstimate(lateAfternoonSpot, 300000, 'người lớn quy đổi/lượt tham quan');
+        const lateAfternoonCost = groupCost(estimate.amount);
+        activities.push({
+          id: `act-${dayNumber}-afternoon2`,
+          placeId: lateAfternoonSpot.id,
+          timeSlot: 'afternoon',
+          title: `Thư giãn & ngắm cảnh ${lateAfternoonSpot.name}`,
+          description: lateAfternoonSpot.summary || 'Đón hoàng hôn dịu mát và tận hưởng không khí buổi chiều.',
+          category: 'sightseeing',
+          durationMinutes: 90,
+          estimatedCostVND: lateAfternoonCost,
+          costSource: estimate.source,
+          latitude: lateAfternoonSpot.latitude,
+          longitude: lateAfternoonSpot.longitude,
+          imageUrl: lateAfternoonSpot.heroImage,
+          recommendationReason: mandatorySet.has(lateAfternoonSpot.id)
+            ? 'Địa điểm bắt buộc do bạn chọn từ trang chi tiết.'
+            : 'Điểm ngắm cảnh chiều muộn phù hợp lộ trình trong ngày.',
+        });
+        dayCost += lateAfternoonCost;
       }
-      // Buổi tối: Dạo phố / Ăn tối & Khách sạn
-      const dinnerCost = groupCost(200000);
+
+      // Buổi tối: Ăn tối tại nhà hàng / quán ăn ngon thuận đường gần điểm chiều/tối hoặc khách sạn (18:30 – 19:45)
+      const dinnerAnchor = computeAnchor([lateAfternoonSpot || afternoonSpot || morningSpot, daySpots[4], selectedHotel]);
+      const dinnerPick = pickSmartRestaurant(dinnerAnchor, dayIdx * 2 + 1);
+      const dinnerRestaurant = dinnerPick.place;
+      const dinnerEstimate = priceEstimate(dinnerRestaurant, 200000, 'người lớn quy đổi/bữa tối');
+      const dinnerCost = groupCost(dinnerEstimate.amount);
       activities.push({
         id: `act-${dayNumber}-dinner`,
+        placeId: dinnerRestaurant?.id,
         timeSlot: 'dinner',
-        title: 'Ăn tối, dạo chợ đêm & Thưởng ngoạn phố lên đèn',
-        description: 'Tận hưởng không khí đêm náo nhiệt, thưởng thức đồ ăn vặt và mua sắm đặc sản.',
+        title: dinnerRestaurant ? `Ăn tối – ${dinnerRestaurant.name}` : 'Ăn tối, dạo chợ đêm & Thưởng ngoạn phố lên đèn',
+        description: dinnerRestaurant?.summary || 'Tận hưởng không khí đêm náo nhiệt, thưởng thức đồ ăn vặt và mua sắm đặc sản.',
         category: 'food',
-        durationMinutes: 120,
+        durationMinutes: 75,
         estimatedCostVND: dinnerCost,
-        costSource: 'Giả định planner T11-B: 200000 VND/người lớn quy đổi/bữa tối; chưa chọn dịch vụ, chưa xác minh giá.',
-        latitude: (afternoonSpot?.latitude || 16.0544) - 0.004,
-        longitude: (afternoonSpot?.longitude || 108.2022) + 0.003,
-        imageUrl: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=600&q=80',
-        recommendationReason: 'Hoạt động trải nghiệm không gian về đêm đặc trưng của điểm đến.',
+        costSource: dinnerEstimate.source,
+        latitude: dinnerRestaurant ? dinnerRestaurant.latitude : (afternoonSpot?.latitude || 16.0544) - 0.004,
+        longitude: dinnerRestaurant ? dinnerRestaurant.longitude : (afternoonSpot?.longitude || 108.2022) + 0.003,
+        imageUrl: dinnerRestaurant?.heroImage || 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=600&q=80',
+        recommendationReason: dinnerRestaurant && dinnerPick.distanceKm !== null
+          ? `Quán ăn tối nổi bật${dinnerRestaurant.rating ? ` (${Number(dinnerRestaurant.rating).toFixed(1)}★)` : ''}, tiện đường gần điểm chiều tối (~${dinnerPick.distanceKm.toFixed(1)} km).`
+          : 'Địa điểm ăn tối đặc sản nổi tiếng có thật tại điểm đến.',
       });
       dayCost += dinnerCost;
+
+      // Điểm tham quan 5 (buổi tối muộn / dạo tối đến 22:00)
+      const eveningSpot = daySpots[4];
+      if (eveningSpot) {
+        const estimate = priceEstimate(eveningSpot, 250000, 'người lớn quy đổi/lượt tham quan');
+        const eveningCost = groupCost(estimate.amount);
+        activities.push({
+          id: `act-${dayNumber}-evening`,
+          placeId: eveningSpot.id,
+          timeSlot: 'evening',
+          title: `Khám phá ${eveningSpot.name}`,
+          description: eveningSpot.summary || 'Trải nghiệm không gian đặc sắc và check-in lưu niệm tại điểm đến.',
+          category: 'sightseeing',
+          durationMinutes: 90,
+          estimatedCostVND: eveningCost,
+          costSource: estimate.source,
+          latitude: eveningSpot.latitude,
+          longitude: eveningSpot.longitude,
+          imageUrl: eveningSpot.heroImage,
+          recommendationReason: mandatorySet.has(eveningSpot.id)
+            ? 'Địa điểm bắt buộc do bạn chọn từ trang chi tiết.'
+            : 'Điểm vui chơi bổ sung giúp lịch trình trọn vẹn từ sáng đến 22:00.',
+        });
+        dayCost += eveningCost;
+      }
+
+      if (timeAware) {
+        for (const spot of daySpots.slice(5, dayCapacity)) {
+          const estimate = priceEstimate(spot, 300000, 'người lớn quy đổi/lượt tham quan');
+          activities.push({
+            id: 'act-' + dayNumber + '-visit-' + spot.id,
+            placeId: spot.id,
+            timeSlot: 'afternoon',
+            title: spot.name,
+            description: spot.summary || 'Điểm trong catalog TravelGo.',
+            category: 'sightseeing',
+            durationMinutes: 90,
+            estimatedCostVND: groupCost(estimate.amount),
+            costSource: estimate.source,
+            latitude: spot.latitude,
+            longitude: spot.longitude,
+            imageUrl: spot.heroImage,
+            recommendationReason: 'Địa điểm trong tập ứng viên; lịch được kiểm quỹ thời gian.',
+          });
+        }
+      }
 
       if (dayIdx === 0 && mandatoryHotels[0]) {
         activities.push({
@@ -444,7 +644,7 @@ export class TourPlannerService {
         const scheduled=schedulePlannerDay(activities,allPlaces,input,dayIdx,daysCount,mandatorySet,selectedHotel);activities=scheduled.activities;for(const activity of activities)if(activity.imageUrl==null)delete activity.imageUrl;travelWindow=scheduled.window;scheduleWarnings.push(...scheduled.warnings);route.beforeKm=route.beforeKm===null||scheduled.route.beforeKm===null?null:route.beforeKm+scheduled.route.beforeKm;route.afterKm=route.afterKm===null||scheduled.route.afterKm===null?null:route.afterKm+scheduled.route.afterKm;
         for(const a of activities)if(a.category==='sightseeing'||a.category==='food'){
           const place=allPlaces.find(p=>p.id===a.placeId),fallback=a.category==='sightseeing'?300000:a.timeSlot==='dinner'?200000:150000;
-          const estimate=priceEstimate(a.timeSlot==='dinner'?null:place,fallback,a.category==='sightseeing'?'người lớn quy đổi/lượt tham quan':'người lớn quy đổi/bữa ăn');a.estimatedCostVND=groupCost(estimate.amount);a.costSource=estimate.source;
+          const estimate=priceEstimate(place,fallback,a.category==='sightseeing'?'người lớn quy đổi/lượt tham quan':'người lớn quy đổi/bữa ăn');a.estimatedCostVND=groupCost(estimate.amount);a.costSource=estimate.source;
         }
         dayCost=activities.reduce((sum,a)=>sum+a.estimatedCostVND,0);
       }

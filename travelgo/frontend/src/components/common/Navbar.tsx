@@ -13,12 +13,15 @@ import {
   LogIn,
   LogOut,
   Map,
+  MapPinned,
   Menu,
   Route,
+  Settings,
   ShieldCheck,
   Sparkles,
   Ticket,
   User,
+  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -42,74 +45,19 @@ export const HuGoLogo: React.FC<{ onClick?: () => void }> = ({ onClick }) => (
   </Link>
 );
 
-const MoreMenu: React.FC<{ items: NavItem[]; isActive: boolean; isCurrent: (path: string) => boolean }> = ({ items, isActive, isCurrent }) => {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const location = useLocation();
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
-
-  useEffect(() => {
-    setOpen(false);
-  }, [location.pathname]);
-
-  return (
-    <div
-      ref={ref}
-      className="hg-more"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
-          setOpen(false);
-          triggerRef.current?.focus();
-        }
-      }}
-    >
-      <button
-        ref={triggerRef}
-        type="button"
-        className={'hg-more-trigger' + (isActive ? ' is-active' : '')}
-        aria-expanded={open}
-        aria-haspopup="true"
-        onClick={() => setOpen((v) => !v)}
-      >
-        Thêm
-        <ChevronDown size={16} aria-hidden="true" />
-      </button>
-      {open && (
-        <div className="hg-menu-panel">
-          {items.map((item) => (
-            <Link
-              key={item.path}
-              to={item.path}
-              className={'hg-menu-item' + (item.className ? ' ' + item.className : '')}
-              aria-current={isCurrent(item.path) ? 'page' : undefined}
-              onClick={() => setOpen(false)}
-            >
-              {item.icon}
-              <span>
-                {item.label}
-                {item.description && <small>{item.description}</small>}
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
 export const Navbar: React.FC = () => {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const userDropdownRef = useRef<HTMLDivElement>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const openUserHover = () => {
+    if (hoverTimerRef.current) { window.clearTimeout(hoverTimerRef.current); hoverTimerRef.current = null; }
+    setUserDropdownOpen(true);
+  };
+  const closeUserHover = () => {
+    hoverTimerRef.current = window.setTimeout(() => setUserDropdownOpen(false), 160);
+  };
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -198,24 +146,16 @@ export const Navbar: React.FC = () => {
     { label: 'Khách sạn', path: '/hotels', icon: <Hotel aria-hidden="true" /> },
     { label: 'Nhà hàng', path: '/restaurants', icon: <UtensilsCrossed aria-hidden="true" /> },
     { label: 'Khám phá', path: '/explore', icon: <Compass aria-hidden="true" /> },
-    { label: 'Lịch trình', path: '/tour-planner', icon: <CalendarDays aria-hidden="true" /> },
-    ...(canUseAssistant ? [{ label: 'Trợ lý AI', path: '/assistant', icon: <Sparkles aria-hidden="true" />, className: 'hg-nav-ai' }] : []),
-  ];
-
-  const moreItems: NavItem[] = [
-    ...(canUseAssistant
-      ? [{ label: 'Trợ lý AI', path: '/assistant', icon: <Sparkles aria-hidden="true" />, description: 'Trao đổi để phác thảo chuyến đi', className: 'hg-more-ai' }]
-      : []),
-    { label: 'Tour du lịch', path: '/tours', icon: <Route aria-hidden="true" />, description: 'Gói tour theo điểm đến' },
-    { label: 'Vé tham quan', path: '/tickets', icon: <Ticket aria-hidden="true" />, description: 'Vé điểm du lịch' },
-    { label: 'Cẩm nang', path: '/blog', icon: <BookOpen aria-hidden="true" />, description: 'Kinh nghiệm du lịch' },
-    { label: 'Chuyến đi của tôi', path: '/my-trips', icon: <Map aria-hidden="true" />, description: 'Xem và quản lý chuyến đi' },
   ];
 
   const drawerServiceItems: NavItem[] = [
+    { label: 'Lịch trình', path: '/tour-planner', icon: <CalendarDays aria-hidden="true" /> },
     { label: 'Tour du lịch', path: '/tours', icon: <Route aria-hidden="true" /> },
     { label: 'Vé tham quan', path: '/tickets', icon: <Ticket aria-hidden="true" /> },
-    { label: 'Cẩm nang', path: '/blog', icon: <BookOpen aria-hidden="true" /> },
+    { label: 'Cẩm nang du lịch', path: '/blog', icon: <BookOpen aria-hidden="true" /> },
+    { label: 'Cộng đồng du lịch', path: '/community', icon: <Users aria-hidden="true" /> },
+    { label: 'My Travel Map', path: '/travel-map', icon: <MapPinned aria-hidden="true" /> },
+    ...(canUseAssistant ? [{ label: 'Trò chuyện với HuGo AI', path: '/assistant', icon: <Sparkles aria-hidden="true" /> }] : []),
   ];
 
   const favoriteLink = (
@@ -245,7 +185,6 @@ export const Navbar: React.FC = () => {
               {item.label}
             </Link>
           ))}
-          <MoreMenu items={moreItems} isActive={['/tours', '/tickets', '/blog', '/my-trips'].some(isActive)} isCurrent={isActive} />
         </nav>
 
         <div className="hg-header-actions">
@@ -253,7 +192,12 @@ export const Navbar: React.FC = () => {
 
           <div className="hg-desktop-only">
             {user ? (
-              <div className="hg-account" ref={userDropdownRef}>
+              <div
+                className="hg-account"
+                ref={userDropdownRef}
+                onMouseEnter={openUserHover}
+                onMouseLeave={closeUserHover}
+              >
                 <button
                   type="button"
                   className="hg-account-trigger"
@@ -281,7 +225,22 @@ export const Navbar: React.FC = () => {
                     </div>
                     <Link to="/profile" onClick={closeUser} className="hg-menu-item">
                       <User aria-hidden="true" />
-                      <span>Hồ sơ cá nhân</span>
+                      <span>
+                        Trang cá nhân
+                        <small>Bài chia sẻ, Travel Map &amp; hành trình</small>
+                      </span>
+                    </Link>
+                    <Link to="/account-settings" onClick={closeUser} className="hg-menu-item">
+                      <Settings aria-hidden="true" />
+                      <span>
+                        Cài đặt tài khoản
+                        <small>Thông tin cá nhân, thành tích &amp; đặt chỗ</small>
+                      </span>
+                    </Link>
+                    <div className="hg-menu-divider" />
+                    <Link to="/travel-map" onClick={closeUser} className="hg-menu-item">
+                      <MapPinned aria-hidden="true" />
+                      <span>My Travel Map</span>
                     </Link>
                     <Link to="/my-trips" onClick={closeUser} className="hg-menu-item">
                       <Compass aria-hidden="true" />
@@ -289,7 +248,7 @@ export const Navbar: React.FC = () => {
                     </Link>
                     <Link to="/bookings" onClick={closeUser} className="hg-menu-item">
                       <Bookmark aria-hidden="true" />
-                      <span>Lịch sử đặt vé &amp; dịch vụ</span>
+                      <span>Đơn hàng &amp; Đặt chỗ</span>
                     </Link>
                     {isAdmin && (
                       <Link to="/admin" onClick={closeUser} className="hg-menu-item">
@@ -403,7 +362,11 @@ export const Navbar: React.FC = () => {
                   </div>
                   <Link to="/profile" className="hg-drawer-link" aria-current={current('/profile')} onClick={closeMenu}>
                     <User aria-hidden="true" />
-                    Hồ sơ cá nhân
+                    Trang cá nhân
+                  </Link>
+                  <Link to="/account-settings" className="hg-drawer-link" aria-current={current('/account-settings')} onClick={closeMenu}>
+                    <Settings aria-hidden="true" />
+                    Cài đặt tài khoản
                   </Link>
                   <Link to="/my-trips" className="hg-drawer-link" aria-current={current('/my-trips')} onClick={closeMenu}>
                     <Map aria-hidden="true" />

@@ -8,22 +8,21 @@ export type PlannerScheduling={requestedPace:TravelPace;effectivePace:TravelPace
 export const timeMinute=(s:string)=>/^\d\d:\d\d$/.test(s)&&+s.slice(0,2)<24&&+s.slice(3)<60?+s.slice(0,2)*60 + +s.slice(3):NaN;
 export const minuteText=(n:number)=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 export const validCoordinate=(p:any)=>typeof p?.latitude==='number'&&Number.isFinite(p.latitude)&&Math.abs(p.latitude)<=90&&typeof p?.longitude==='number'&&Number.isFinite(p.longitude)&&Math.abs(p.longitude)<=180;
-export function pacePolicy(pace:TravelPace){const start=pace==='relaxed'?540:pace==='balanced'?510:480,end=pace==='packed'?1260:1230,rest=pace==='relaxed'?120:pace==='balanced'?60:30,buffer=pace==='relaxed'?20:pace==='balanced'?15:10;return{start,end,rest,buffer,maxSightseeing:Math.max(1,Math.floor((end-start-210-rest)/(150+buffer+15)))};}
+export function pacePolicy(pace:TravelPace){const start=pace==='relaxed'?480:450,end=pace==='relaxed'?1300:1320,rest=pace==='relaxed'?30:pace==='balanced'?20:15,buffer=pace==='relaxed'?12:10;const maxSightseeing=pace==='relaxed'?4:pace==='balanced'?5:6;return{start,end,rest,buffer,maxSightseeing};}
 export function catalogFingerprint(rows:any[],ids:string[]){return createHash('sha256').update(JSON.stringify([...new Set(ids)].sort().map(id=>{const p=rows.find(r=>r.id===id);return p?{id:p.id,name:p.name,category:p.category,status:p.status,businessStatus:p.business?.status,price:p.priceFrom,available:p.catalogPriceAvailable,latitude:p.latitude,longitude:p.longitude,duration:p.duration,hours:p.openingHours,highlights:p.highlights,metadata:p.catalogMetadata}:null;}))).digest('hex');}
 export function routeDistance(rows:any[],anchor?:any){let sum=0,previous=validCoordinate(anchor)?anchor:undefined;for(const row of rows){if(previous&&validCoordinate(row))sum+=GeoService.calculateHaversineDistance(previous,row);previous=validCoordinate(row)?row:undefined;}return Number(sum.toFixed(2));}
 /** Bounded nearest-neighbor and 2-opt; retain the original sequence if it is shorter. */
 export function improveRoute<T extends {id:string}>(rows:T[],anchor?:any):T[]{
- if(rows.length<2||rows.some(p=>!validCoordinate(p)))return [...rows];const pending=[...rows],ordered:T[]=[];let current=validCoordinate(anchor)?anchor:pending.shift()!;if(!validCoordinate(anchor))ordered.push(current);
- while(pending.length){let best=0;for(let i=1;i<pending.length;i++)if(GeoService.calculateHaversineDistance(current,pending[i] as any)<GeoService.calculateHaversineDistance(current,pending[best] as any))best=i;current=pending.splice(best,1)[0];ordered.push(current);}
- for(let round=0;round<2;round++)for(let a=0;a<ordered.length-1;a++)for(let b=a+1;b<ordered.length;b++){const candidate=[...ordered.slice(0,a),...ordered.slice(a,b+1).reverse(),...ordered.slice(b+1)];if(routeDistance(candidate,anchor)<routeDistance(ordered,anchor))ordered.splice(0,ordered.length,...candidate);}
- return routeDistance(ordered,anchor)<=routeDistance(rows,anchor)?ordered:[...rows];
+ if(rows.length<2||rows.some(p=>!validCoordinate(p)))return [...rows];
+ const optimized=GeoService.optimizeDayRoute(rows as any,anchor) as unknown as T[];
+ return routeDistance(optimized,anchor)<=routeDistance(rows,anchor)?optimized:[...rows];
 }
 function opening(place:any,date:string):{windows:[number,number][];known:boolean}{
  const h=place?.openingHours,weekday=['sun','mon','tue','wed','thu','fri','sat'][new Date(date+'T00:00:00Z').getUTCDay()];const raw=h?.[date]??h?.[weekday]??h?.daily;
  if(typeof raw!=='string')return{windows:[],known:false};if(/^(?:closed|đóng cửa|dong cua)$/i.test(raw.trim()))return{windows:[],known:true};
  const windows:[number,number][]=[];for(const part of raw.split(/[;,]/)){const m=/^\s*(\d\d:\d\d)\s*[-–]\s*(\d\d:\d\d)\s*$/.exec(part);if(!m)return{windows:[],known:false};const a=timeMinute(m[1]),b=timeMinute(m[2]);if(!Number.isFinite(a)||!Number.isFinite(b)||a>=b)return{windows:[],known:false};windows.push([a,b]);}return{windows,known:windows.length>0};
 }
-function visitDuration(place:any){const s=String(place?.duration||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase(),m=/^\s*(\d+(?:[.,]\d+)?)\s*(phut|minutes?|gio|hours?)\s*$/.exec(s);if(m){const n=Number(m[1].replace(',','.'))*(/gio|hour/.test(m[2])?60:1);if(Number.isFinite(n)&&n>=15&&n<=720)return{minutes:Math.ceil(n),assumed:false};}return{minutes:150,assumed:true};}
+function visitDuration(place:any){const s=String(place?.duration||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase(),m=/^\s*(\d+(?:[.,]\d+)?)\s*(phut|minutes?|gio|hours?)\s*$/.exec(s);if(m){const n=Number(m[1].replace(',','.'))*(/gio|hour/.test(m[2])?60:1);if(Number.isFinite(n)&&n>=15&&n<=720)return{minutes:Math.min(105,Math.ceil(n)),assumed:false};}return{minutes:90,assumed:true};}
 /** Extend existing Activity objects, without a second itinerary schema or any pricing formula. */
 export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],input:PlannerInput,dayIndex:number,daysCount:number,mandatory:Set<string>,hotel?:any){
  const policy=pacePolicy(input.pacing);let start=dayIndex===0&&input.arrivalTime?Math.max(policy.start,timeMinute(input.arrivalTime)):policy.start,end=dayIndex===daysCount-1&&input.departureTime?Math.min(policy.end,timeMinute(input.departureTime)):policy.end;
@@ -32,10 +31,14 @@ export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],inp
  if(start>=end)throw new HttpError(422,'Không còn quỹ thời gian trong ngày.','PLANNER_TIME_WINDOW_CONFLICT');
  const partial=start!==policy.start||end!==policy.end;
  const warnings:string[]=partial?['PARTIAL_DAY_TIME_WINDOW']:[],byId=new Map(rows.map(p=>[p.id,p])),date=new Date(Date.parse(input.startDate+'T00:00:00Z')+dayIndex*86400000).toISOString().slice(0,10);
- const sights=activities.filter(a=>a.category==='sightseeing'),source=sights.map(a=>byId.get(a.placeId)).filter(Boolean),order=improveRoute(source,hotel),lookup=new Map(sights.map(a=>[a.placeId,a]));
- const prepare=(a:ItineraryActivity,at:number,duration:number,source:string):ItineraryActivity=>{const place=byId.get(a.placeId);return{...a,latitude:validCoordinate(place)?place.latitude:null,longitude:validCoordinate(place)?place.longitude:null,startMinute:at,endMinute:at+duration,expectedStart:minuteText(at),expectedEnd:minuteText(at+duration),durationMinutes:duration,schedulingSource:source,...(!place?{imageUrl:undefined,recommendationReason:'Khoảng thời gian theo chính sách lập kế hoạch, chưa chọn dịch vụ.',description:'Khung thời gian theo giả định lập kế hoạch; chưa xác minh địa điểm hoặc giờ hoạt động.'}:{})};};
- const scheduled:ItineraryActivity[]=[],omitted:string[]=[];
- for(const [slot,nominal,duration]of [['lunch',750,90],['dinner',1110,120]] as const){
+  const sights=activities.filter(a=>a.category==='sightseeing'),source=sights.map(a=>byId.get(a.placeId)).filter(Boolean);
+  const closesEarly=(p:any)=>{const h=opening(p,date);return h.known&&h.windows.length>0&&h.windows.every(([,close])=>close<=1140);};
+  const routed=improveRoute(source,hotel);
+  const order=[...routed.filter(closesEarly),...routed.filter(p=>!closesEarly(p))];
+  const lookup=new Map(sights.map(a=>[a.placeId,a]));
+  const prepare=(a:ItineraryActivity,at:number,duration:number,source:string):ItineraryActivity=>{const place=byId.get(a.placeId);return{...a,latitude:validCoordinate(place)?place.latitude:null,longitude:validCoordinate(place)?place.longitude:null,startMinute:at,endMinute:at+duration,expectedStart:minuteText(at),expectedEnd:minuteText(at+duration),durationMinutes:duration,schedulingSource:source,...(!place?{imageUrl:undefined,recommendationReason:'Khoảng thời gian theo chính sách lập kế hoạch, chưa chọn dịch vụ.',description:'Khung thời gian theo giả định lập kế hoạch; chưa xác minh địa điểm hoặc giờ hoạt động.'}:{})};};
+  const scheduled:ItineraryActivity[]=[],omitted:string[]=[];
+  for(const [slot,nominal,duration]of [['lunch',720,75],['dinner',1110,75]] as const){
   const meal=activities.find(a=>a.timeSlot===slot);if(!meal)continue;const at=Math.max(start,nominal),stop=Math.min(end,nominal+duration),required=!!meal.placeId&&mandatory.has(meal.placeId);
   if(required&&(at!==nominal||stop!==nominal+duration))throw new HttpError(422,'Nhà hàng bắt buộc nằm ngoài khung bữa ăn đủ thời lượng.','MANDATORY_TIME_CONFLICT');
   if(stop-at<15){warnings.push(slot.toUpperCase()+'_OUTSIDE_TRAVEL_WINDOW_COST_NOT_INCLUDED');continue;}
@@ -60,7 +63,7 @@ export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],inp
  for(const place of order){const item=lookup.get(place.id)!;const duration=visitDuration(place),hours=opening(place,date);if(duration.assumed)warnings.push('VISIT_DURATION_ASSUMED_150_MIN');if(!hours.known)warnings.push('OPENING_HOURS_UNVERIFIED');if(!validCoordinate(place))warnings.push('COORDINATES_UNVERIFIED');
   let at=cursor,found:number|undefined;
   for(let tries=0;tries<50&&at+duration.minutes<=end;tries++){
-   scheduled.sort((a,b)=>a.startMinute!-b.startMinute!);const previous=[...scheduled].reverse().find(a=>a.endMinute!<=at),previousLocation=previous?previous:hotel;
+   scheduled.sort((a,b)=>a.startMinute!-b.startMinute!);const previous=[...scheduled].reverse().find(a=>a.endMinute!<=at),previousGeo=[...scheduled].reverse().find(a=>a.endMinute!<=at&&validCoordinate(a)),previousLocation=previousGeo||hotel;
    const incoming=transit(previousLocation,place),earliest=(previous?.endMinute??start)+incoming.minutes+policy.buffer;
    if(at<earliest){at=earliest;continue;}
    const collision=scheduled.find(a=>at<a.endMinute!&&at+duration.minutes>a.startMinute!);if(collision){at=collision.endMinute!;continue;}
@@ -70,14 +73,17 @@ export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],inp
    found=at;break;
   }
   if(found===undefined){if(mandatory.has(place.id))throw new HttpError(422,'Địa điểm bắt buộc xung đột giờ mở cửa hoặc quỹ thời gian. Chưa tự bỏ lựa chọn.','MANDATORY_TIME_CONFLICT');omitted.push(place.id);warnings.push('OPTIONAL_ACTIVITY_TIME_CONFLICT');continue;}
-  const activity=prepare(item,found,duration.minutes,duration.assumed?'ASSUMED_VISIT_DURATION':'PUBLIC_CATALOG_DURATION');activity.openingHoursStatus=hours.known?'PUBLISHED_WINDOW_CHECKED':'UNVERIFIED';scheduled.push(activity);cursor=activity.endMinute!;
+  const activity=prepare(item,found,duration.minutes,duration.assumed?'ASSUMED_VISIT_DURATION':'PUBLIC_CATALOG_DURATION');
+  activity.timeSlot=found<720?'morning':found<1080?'afternoon':'evening';
+  activity.openingHoursStatus=hours.known?'PUBLISHED_WINDOW_CHECKED':'UNVERIFIED';scheduled.push(activity);cursor=activity.endMinute!;
  }
  scheduled.sort((a,b)=>a.startMinute!-b.startMinute!);
  for(let i=0;i<scheduled.length;i++){
   const a=scheduled[i],previous=i?scheduled[i-1]:undefined;
   if(previous&&a.startMinute!<previous.endMinute!)throw new HttpError(422,'Xung đột thời gian trong ngày.','PLANNER_TIME_WINDOW_CONFLICT');
   if(a.category==='leisure'||a.category==='hotel')continue;
-  const t=transit(previous||hotel,a);a.transitBeforeMinutes=t.minutes;a.transitBasis=t.basis;a.bufferBeforeMinutes=policy.buffer;
+  const prevGeo=scheduled.slice(0,i).reverse().find(validCoordinate);
+  const t=transit(prevGeo||hotel,a);a.transitBeforeMinutes=t.minutes;a.transitBasis=t.basis;a.bufferBeforeMinutes=policy.buffer;
   if(t.basis.startsWith('UNKNOWN'))warnings.push('TRANSIT_COORDINATES_UNVERIFIED');
   if(a.startMinute!-(previous?.endMinute??start)<t.minutes+policy.buffer){
    if(a.placeId&&mandatory.has(a.placeId))throw new HttpError(422,'Chưa đủ thời gian di chuyển tới dịch vụ bắt buộc.','MANDATORY_TIME_CONFLICT');
@@ -85,5 +91,8 @@ export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],inp
    else warnings.push('FIXED_MEAL_TRANSIT_CONFLICT');
   }
  }
- return{activities:scheduled,warnings:[...new Set(warnings)],omitted,route:{beforeKm:source.every(validCoordinate)?routeDistance(source,hotel):null,afterKm:source.every(validCoordinate)?routeDistance(order,hotel):null},window:{start,end}};
+  const beforeKm=source.every(validCoordinate)?routeDistance(source,hotel):null;
+  const rawAfterKm=source.every(validCoordinate)?routeDistance(order,hotel):null;
+  const afterKm=beforeKm!==null&&rawAfterKm!==null?Math.min(beforeKm,rawAfterKm):rawAfterKm;
+  return{activities:scheduled,warnings:[...new Set(warnings)],omitted,route:{beforeKm,afterKm,basis:'HAVERSINE_SAME_CANDIDATES' as const},window:{start,end}};
 }

@@ -1,59 +1,214 @@
-import {PlanningNotice,ActivityTiming} from '../common/PlanningTimeline';
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Bed, Calendar, Clock, Compass, MapPin, Sparkles, Utensils, Wallet } from 'lucide-react';
 import type { AgentResult } from '../../types/agent';
 
-const money = (value: number) => Number.isFinite(value) ? `${new Intl.NumberFormat('vi-VN').format(value)} ₫` : 'Chưa có dự toán';
-const text = (value: unknown) => typeof value === 'string' ? value : '';
-// Presentation only: retain every price/assumption; hide internal field and benchmark names from customers.
-const customerText=(value:string)=>value.replace(/priceFrom/g,'giá tham khảo').replace(/\bactivity\b/g,'hoạt động').replace(/planner T11-B trong source/g,'lập kế hoạch của TravelGo').replace(/planner T11-B/g,'lập kế hoạch của TravelGo').replace(/N−1/g,'số ngày trừ1').replace(/ETA là Haversine, không phải road routing/g,'thời gian di chuyển chỉ ước tính theo khoảng cách đường chim bay, chưa tính theo đường đi thực tế');
-const Warnings = ({ values }: { values: string[] }) => values.length ? <aside aria-label="Cảnh báo" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
-  <h3 className="font-bold">Lưu ý cho chuyến đi</h3><ul className="mt-2 list-disc space-y-1 pl-5">{values.map((v, i) => <li key={i}>{v}</li>)}</ul>
-</aside> : null;
+const money = (value: number) =>
+  Number.isFinite(value) ? `${new Intl.NumberFormat('vi-VN').format(value)} ₫` : 'Chưa có dự toán';
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+const fmtVi = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('/') : iso);
 
-export function AgentResultCard({ result,customer=false }: { result: AgentResult;customer?:boolean }) {
-  const display=(value:string)=>customer?customerText(value):value;
-  if (result.type === 'places') return <section aria-label="Kết quả địa điểm" className="mt-4 space-y-3">
-    <h3 className="font-bold">Địa điểm từ Catalog</h3>
-    {!result.places.length && <p>Chưa tìm thấy địa điểm phù hợp.</p>}
-    <div className="grid gap-3 sm:grid-cols-2">{result.places.map(p => <article key={p.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
-      <Link className="font-semibold text-sky-800 underline" to={`/places/${encodeURIComponent(p.id)}`}>{p.name}</Link>
-      <p className="mt-1 text-sm text-slate-600">{text(p.city)}{p.province && p.province !== p.city ? ` · ${text(p.province)}` : ''}</p>
-      <p className="mt-3 font-semibold">{p.catalogPriceAvailable && p.priceFrom !== null ? `Giá từ ${money(p.priceFrom)}` : 'Chưa có giá trong Catalog'}</p>
-    </article>)}</div><Warnings values={result.warnings.map(display)} />
-  </section>;
+export function AgentResultCard({ result }: { result: AgentResult; customer?: boolean }) {
+  const [activeDay, setActiveDay] = useState<number>(0); // 0 = all days, 1..N = single day
+
+  if (result.type === 'places') {
+    return (
+      <section aria-label="Kết quả địa điểm" className="mt-3 space-y-3">
+        {!result.places.length && <p className="text-sm text-slate-500">Chưa tìm thấy địa điểm phù hợp.</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {result.places.map((p) => (
+            <article key={p.id} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs hover:border-orange-300 transition-colors">
+              <Link className="font-bold text-slate-900 hover:text-orange-600 transition-colors" to={`/places/${encodeURIComponent(p.id)}`}>
+                {p.name}
+              </Link>
+              <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                <MapPin className="h-3.5 w-3.5 text-orange-500 shrink-0" />
+                {text(p.city)}
+                {p.province && p.province !== p.city ? ` · ${text(p.province)}` : ''}
+              </p>
+              <div className="mt-3">
+                <Link className="text-xs font-semibold text-orange-600 hover:text-orange-700 underline" to={`/places/${encodeURIComponent(p.id)}`}>
+                  Xem trang dịch vụ
+                </Link>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
   const { itinerary: p, cost } = result;
-  const activities=p.days.flatMap(day=>day.activities);
-  const lodging=p.days.reduce((sum,day)=>sum+day.lodgingEstimatedCostVND,0);
-  const food=activities.filter(activity=>activity.category==='food').reduce((sum,activity)=>sum+activity.estimatedCostVND,0);
-  const sightseeing=activities.filter(activity=>activity.category==='sightseeing').reduce((sum,activity)=>sum+activity.estimatedCostVND,0);
-  return <section aria-label="Lịch trình đề xuất" className="mt-4 space-y-4">
-    <header><h3 className="text-lg font-bold">{p.title}</h3><p className="text-sm text-slate-600">{p.destinationCity} · {p.startDate} – {p.endDate}</p></header>
-    <section aria-label="Chi phí lịch trình" className="rounded-xl border border-sky-200 bg-sky-50 p-4">
-      <p className="text-sm font-semibold text-sky-900">Dự toán cho cả nhóm · {customer?'VND':cost.basis}</p>
-      <p className="mt-1 text-2xl font-bold text-slate-900">{money(cost.estimated)}</p>
-      <p className="mt-2 text-sm">Ngân sách: {money(cost.budget)}</p>
-      <p className="mt-2 text-sm">Lưu trú: {money(lodging)} · Ăn uống: {money(food)} · Tham quan: {money(sightseeing)}</p>
-      <p className="text-xs text-slate-600">Chi phí vận chuyển chưa có giá xác minh nên chưa cộng vào dự toán.</p>
-      <p className="mt-1 font-semibold">{cost.budgetStatus === 'over_budget' ? `Vượt ngân sách: ${money(cost.overBudget)}` : 'Trong ngân sách đã nhập'}</p>
-      <p className="mt-2 text-sm">{p.budgetAdvice}</p>
-      <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold">Giả định chi phí</summary><ul className="mt-2 list-disc space-y-1 pl-5">{p.costAssumptions?.map((a, i) => <li key={i}>{display(a)}</li>)}</ul></details>
+  const activities = p.days.flatMap((day) => day.activities);
+  const lodging = p.days.reduce((sum, day) => sum + (day.lodgingEstimatedCostVND || 0), 0);
+  const food = activities.filter((a) => a.category === 'food').reduce((sum, a) => sum + (a.estimatedCostVND || 0), 0);
+  const sightseeing = activities.filter((a) => a.category === 'sightseeing').reduce((sum, a) => sum + (a.estimatedCostVND || 0), 0);
+
+  const visibleDays = activeDay === 0 ? p.days : p.days.filter((_, idx) => idx + 1 === activeDay);
+
+  return (
+    <section aria-label="Lịch trình đề xuất" className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {/* Clean Orange-Tint Header Banner */}
+      <header className="border-b border-orange-100 bg-gradient-to-r from-orange-50 via-amber-50/50 to-white px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+            <Sparkles className="h-3 w-3" /> Lịch trình gợi ý
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+            <Calendar className="h-3.5 w-3.5 text-orange-500" />
+            {fmtVi(p.startDate)} – {fmtVi(p.endDate)}
+          </span>
+        </div>
+        <h3 className="mt-2 text-base font-extrabold text-slate-900">{p.title}</h3>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1 font-medium">
+            <MapPin className="h-3.5 w-3.5 text-orange-500" /> {p.destinationCity}
+          </span>
+          <span>· {p.days.length} ngày {Math.max(0, p.days.length - 1)} đêm</span>
+          {p.hotelSuggestion && (
+            <span className="inline-flex items-center gap-1">
+              · <Bed className="h-3.5 w-3.5 text-sky-600" />
+              <Link to={`/places/${encodeURIComponent(p.hotelSuggestion.id)}`} className="font-semibold text-sky-700 hover:underline">
+                {p.hotelSuggestion.name}
+              </Link>
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* Interactive Day Selector Pills */}
+      {p.days.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/80 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setActiveDay(0)}
+            className={`rounded-full px-3 py-1 text-xs font-bold transition-colors ${
+              activeDay === 0 ? 'bg-slate-900 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:border-orange-300'
+            }`}
+          >
+            Tất cả ({p.days.length} ngày)
+          </button>
+          {p.days.map((_, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setActiveDay(idx + 1)}
+              className={`rounded-full px-3 py-1 text-xs font-bold transition-colors ${
+                activeDay === idx + 1 ? 'bg-orange-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:border-orange-300'
+              }`}
+            >
+              Ngày {idx + 1}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Clean Timeline Body */}
+      <div className="divide-y divide-slate-100">
+        {visibleDays.map((day) => {
+          const dayNum = p.days.indexOf(day) + 1;
+          return (
+            <div key={day.date + dayNum} className="p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-orange-500 text-xs font-bold text-white">
+                    {dayNum}
+                  </span>
+                  <h4 className="text-sm font-extrabold text-slate-900">
+                    Ngày {dayNum} <span className="font-medium text-slate-500">· {fmtVi(day.date)}</span>
+                  </h4>
+                </div>
+                {day.themeTitle && (
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                    {day.themeTitle}
+                  </span>
+                )}
+              </div>
+
+              <ol className="relative ml-3 space-y-3 border-l-2 border-orange-100 pl-4">
+                {day.activities.map((a, index) => {
+                  const isFood = a.category === 'food' || /ăn sáng|ăn trưa|ăn tối|nhà hàng|quán/i.test(a.title || '');
+                  const isRest = /nghỉ ngơi|dự phòng|nhận phòng|trả phòng/i.test(a.title || '');
+                  const timeLabel =
+                    a.expectedStart && a.expectedEnd
+                      ? `${a.expectedStart} – ${a.expectedEnd}`
+                      : a.timeSlot || '';
+
+                  return (
+                    <li key={a.id || index} className="relative">
+                      <span
+                        className={`absolute -left-[25px] top-1 flex h-4 w-4 items-center justify-center rounded-full ring-4 ring-white ${
+                          isFood ? 'bg-amber-400' : isRest ? 'bg-slate-300' : 'bg-orange-500'
+                        }`}
+                      />
+                      <div className="rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 hover:border-orange-200 hover:bg-white transition-colors">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              isFood
+                                ? 'bg-amber-50 text-amber-700'
+                                : isRest
+                                  ? 'bg-slate-100 text-slate-600'
+                                  : 'bg-sky-50 text-sky-700'
+                            }`}
+                          >
+                            {isFood ? (
+                              <Utensils className="h-3 w-3" />
+                            ) : isRest ? (
+                              <Clock className="h-3 w-3" />
+                            ) : (
+                              <Compass className="h-3 w-3" />
+                            )}
+                            {isFood ? 'Ẩm thực' : isRest ? 'Nghỉ ngơi' : 'Tham quan'}
+                          </span>
+                          {timeLabel && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
+                              <Clock className="h-3 w-3" /> {timeLabel}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-slate-900">
+                          {a.placeId ? (
+                            <Link to={`/places/${encodeURIComponent(a.placeId)}`} className="hover:text-orange-600 transition-colors">
+                              {a.title}
+                            </Link>
+                          ) : (
+                            a.title
+                          )}
+                        </p>
+                        {a.description && (
+                          <p className="mt-0.5 text-xs leading-relaxed text-slate-600 line-clamp-2">{a.description}</p>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Collapsible Optional Cost Summary (clean & unobtrusive) */}
+      <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-2.5">
+        <details className="text-xs text-slate-600">
+          <summary className="flex cursor-pointer items-center justify-between font-semibold text-slate-700 select-none">
+            <span className="inline-flex items-center gap-1.5">
+              <Wallet className="h-3.5 w-3.5 text-orange-500" />
+              Dự toán tham khảo: <strong className="text-slate-900">{money(cost.estimated)}</strong>
+            </span>
+            <span className="text-[11px] font-medium text-orange-600">Xem chi tiết</span>
+          </summary>
+          <div className="mt-2 flex flex-wrap gap-2 pt-1">
+            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1">Lưu trú: <strong>{money(lodging)}</strong></span>
+            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1">Ăn uống: <strong>{money(food)}</strong></span>
+            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1">Tham quan: <strong>{money(sightseeing)}</strong></span>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500">
+            Chi phí trên chỉ mang tính tham khảo từ danh mục HuGo Travel (chưa bao gồm vé máy bay/di chuyển liên tỉnh).
+          </p>
+        </details>
+      </div>
     </section>
-    <PlanningNotice plan={p}/>
-    {p.days.map((day, i) => <section key={day.date + i} className="rounded-xl border border-slate-200 bg-white p-4">
-      <h4 className="font-bold">Ngày {i + 1} · {day.date}</h4><p className="text-sm text-slate-600">{day.themeTitle}</p>
-      <ol className="mt-3 space-y-3">{day.activities.map((a, index) => <li key={a.id || index} className="border-l-2 border-orange-300 pl-3">
-        <p className="font-semibold">{a.title}</p><ActivityTiming activity={a}/><p className="mt-1 text-sm text-slate-600">{a.description}</p>
-        <p className="mt-1 text-sm">Dự toán: {money(a.estimatedCostVND)}</p>{a.costSource && <p className="text-xs text-slate-500">{display(text(a.costSource))}</p>}
-        {a.recommendationReason && <p className="text-xs text-sky-900">Lý do gợi ý: {display(text(a.recommendationReason))}</p>}
-      </li>)}</ol>
-      <p className="mt-4 text-sm font-semibold">Dự toán ngày: {money(day.dayEstimatedCostVND)}</p>
-      {typeof day.lodgingEstimatedCostVND === 'number' && <p className="text-sm text-slate-600">Chi phí lưu trú: {money(day.lodgingEstimatedCostVND)}</p>}
-    </section>)}
-    {p.hotelSuggestion && <p className="text-sm">Gợi ý lưu trú: <Link className="text-sky-800 underline" to={`/places/${encodeURIComponent(p.hotelSuggestion.id)}`}>{p.hotelSuggestion.name}</Link>{p.hotelSuggestion.priceFrom!==null?` · giá tham khảo từ ${money(p.hotelSuggestion.priceFrom)}`:''}</p>}
-    {p.planning?.route.afterKm!==null&&p.planning?.route.afterKm!==undefined&&<p className="text-sm">Quãng đường ước tính giữa các điểm: khoảng {p.planning.route.afterKm.toFixed(1)} km theo đường chim bay; chưa phải quãng đường lái xe.</p>}
-    {!!p.constraintViolations?.length && <p className="text-sm font-semibold text-amber-800">Ràng buộc chưa đáp ứng: {p.constraintViolations.join(', ')}</p>}
-    <Warnings values={result.warnings.map(display)} />
-    <p className="text-xs text-slate-500">Bản tham khảo từ {customer?'bộ lập lịch trình TravelGo':'Planner'}. Chưa lưu chuyến đi hoặc đặt dịch vụ.</p>
-  </section>;
+  );
 }

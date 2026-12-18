@@ -22,8 +22,11 @@ import {
   Flag,
   PenTool,
   Check,
-  Send
+  Send,
+  Download
 } from 'lucide-react';
+import { ItineraryExportModal } from '../components/common/ItineraryExportModal';
+import { fromTripSession } from '../utils/itineraryExport';
 import { TripService } from '../services/tripService';
 import { TripSession, TripCheckin, ItineraryDay, ItineraryActivity } from '../types';
 import { PREFERENCE_OPTIONS } from '../constants/travelPreferences';
@@ -49,6 +52,7 @@ export const TripDetailPage: React.FC = () => {
   const [editingItinerary, setEditingItinerary] = useState(false);
   const [isSavingItinerary, setIsSavingItinerary] = useState(false);
   const [itineraryMessage, setItineraryMessage] = useState<string | null>(null);
+  const [showExportModal, setShowExportModal] = useState(false);
 
   // Map References
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -192,11 +196,11 @@ export const TripDetailPage: React.FC = () => {
       if (result.success && result.blogDraft) {
         navigate('/blog/create', { state: { prefilledDraft: result.blogDraft } });
       } else {
-        alert(result.message || 'Không thể tạo bản nháp Blog.');
+        setActionError(result.message || 'Không thể tạo bản nháp Blog.');
       }
     } catch (err) {
       console.error('Failed to convert to blog:', err);
-      alert('Không thể chuyển đổi hành trình sang Blog.');
+      setActionError('Không thể chuyển đổi hành trình sang Blog.');
     } finally {
       setIsConvertingToBlog(false);
     }
@@ -339,6 +343,14 @@ export const TripDetailPage: React.FC = () => {
 
             {/* Status & Control Actions */}
             <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowExportModal(true)}
+                className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm shadow-sm transition-all flex items-center gap-2"
+              >
+                <Download className="w-4 h-4 text-orange-600" />
+                <span>Tải lịch trình</span>
+              </button>
               {trip.costBasis==='GROUP_VND_V1'&&<Link to={'/assistant?trip='+encodeURIComponent(trip.id)} className="rounded-xl border border-sky-300 bg-white px-4 py-2.5 font-bold text-sky-800">Tiếp tục với trợ lý</Link>}
               {trip.costBasis === 'GROUP_VND_V1' && <button type="button" data-testid="edit-trip-itinerary" disabled={editingItinerary || actionBusy || isSavingPreferences} onClick={() => { setItineraryMessage(null); setEditingItinerary(true); }} className="bg-white border border-sky-300 text-sky-800 font-bold px-4 py-2.5 rounded-xl disabled:opacity-50">Chỉnh sửa lịch trình</button>}
               {trip.status === 'upcoming' && (
@@ -664,6 +676,12 @@ export const TripDetailPage: React.FC = () => {
           </div>
         </div>
       </div>
+      {showExportModal && (
+        <ItineraryExportModal
+          doc={fromTripSession(trip)}
+          onClose={() => setShowExportModal(false)}
+        />
+      )}
     </div>
   );
 };

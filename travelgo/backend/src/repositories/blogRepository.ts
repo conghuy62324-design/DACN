@@ -13,7 +13,7 @@ export class BlogRepository {
     if (scope.authorId) where.authorId = scope.authorId;
     if (query.status) where.status = query.status;
     if (query.search) where[Op.or] = [{ title: searchLike(query.search) }, { excerpt: searchLike(query.search) }, { destinationName: searchLike(query.search) }];
-    if(query.city&&query.city!=='all')where[Op.and]=[resolveLocation(query.city)?locationWhere(query.city,'BlogPost.destinationName'):{destinationName:searchLike(query.city)}];
+    if(query.city&&query.city!=='all')where[Op.and]=[resolveLocation(query.city)?locationWhere(query.city,'BlogPost.destination_name'):{destinationName:searchLike(query.city)}];
     if (query.tag) where.tags = { [Op.contains]: [query.tag] };
     const result = await BlogPost.findAndCountAll({ where, include: [{ model: Business, as: 'business', attributes: ['id','name','type'], required: false }], order: [['createdAt','DESC']], limit, offset, distinct: true });
     return paged(result.rows, result.count, page, limit);

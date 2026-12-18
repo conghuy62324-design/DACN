@@ -10,12 +10,20 @@ import {
   Info,
   Compass,
   Plane,
+  Download,
 } from 'lucide-react';
+import { ItineraryExportModal } from '../components/common/ItineraryExportModal';
+import { fromTourPackage } from '../utils/itineraryExport';
 import { TourService } from '../services/tourService';
-import { TourPackage } from '../types';
+import { PlaceService } from '../services/placeService';
+import { TourPackage, Review, Place } from '../types';
 import { useBooking } from '../context/BookingContext';
 import { useTelemetry } from '../context/TelemetryContext';
 import { useTelemetryView } from '../hooks/useTelemetryView';
+import { useAuth } from '../context/AuthContext';
+import { formatCurrencyVND } from '../utils/formatters';
+import { TourItineraryMap } from '../components/tours/TourItineraryMap';
+import { GodyItinerarySplitView } from '../components/tours/GodyItinerarySplitView';
 import {CatalogBreadcrumb,CatalogState,catalogErrorText} from '../components/explore/CatalogPageFilters';
 import '../styles/hg-catalog.css';
 
@@ -24,10 +32,20 @@ export const TourDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { openBooking } = useBooking();
   const { track } = useTelemetry();
+  const { user } = useAuth();
   const [tour, setTour] = useState<TourPackage | null>(null);
+  const [suggestedPlaces, setSuggestedPlaces] = useState<Place[]>([]);
+  const [placeTab, setPlaceTab] = useState<'all' | 'attraction' | 'restaurant' | 'hotel'>('all');
+  const [selectedMapPlaceId, setSelectedMapPlaceId] = useState<string | null>(null);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [newRating, setNewRating] = useState(5);
+  const [newComment, setNewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewMsg, setReviewMsg] = useState('');
+  const [reviewErr, setReviewErr] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [activeDay, setActiveDay] = useState(1);
+  const [showExportModal, setShowExportModal] = useState(false);
   const viewRef = useTelemetryView(!loading ? tour?.id : undefined, 'tour', 'tour_detail');
 
 
@@ -43,6 +61,12 @@ export const TourDetailPage: React.FC = () => {
     try {
       const data = await TourService.getTourById(tourId);
       setTour(data);
+      const [revData, placesData] = await Promise.all([
+        TourService.getReviews(data.id).catch(() => []),
+        PlaceService.getPlaces({ city: data.destinationCity }).catch(() => []),
+      ]);
+      setReviews(revData);
+      setSuggestedPlaces(placesData);
     } catch (err: any) {
       console.error('Failed to load tour details:', err);
       // 404 trả câu "Không tìm thấy…" → hiển thị trạng thái không tìm thấy; lỗi khác → trạng thái lỗi kết nối.
@@ -51,6 +75,28 @@ export const TourDetailPage: React.FC = () => {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const submitTourReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tour || !user || newComment.trim().length < 10) {
+      setReviewErr('Vui lòng nhập nội dung đánh giá tối thiểu 10 ký tự.');
+      return;
+    }
+    setSubmittingReview(true);
+    setReviewErr('');
+    setReviewMsg('');
+    try {
+      const created = await TourService.addReview(tour.id, { rating: newRating, comment: newComment.trim() });
+      setReviews((prev) => [created, ...prev]);
+      setNewComment('');
+      setNewRating(5);
+      setReviewMsg('Cảm ơn bạn đã gửi đánh giá cho tour!');
+    } catch (err: any) {
+      setReviewErr(err?.message || 'Chưa thể gửi đánh giá lúc này.');
+    } finally {
+      setSubmittingReview(false);
     }
   };
 
@@ -137,6 +183,27 @@ export const TourDetailPage: React.FC = () => {
           ))}
         </div>
 
+        {/* Full-Width Gody-Style Split View: Detailed Day-by-Day Timeline (Left) + Color-Coded Interactive Map (Right) */}
+        <section style={{ margin: '24px 0 28px' }} aria-label="Lịch trình chi tiết và bản đồ lộ trình">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a' }}>
+                Lịch trình chi tiết &amp; Bản đồ tuyến điểm ({tour.durationDays} ngày {tour.durationNights} đêm)
+              </h2>
+              <p style={{ margin: '4px 0 0', fontSize: 14, color: '#64748b' }}>
+                Xem đầy đủ từng khung giờ Sáng · Trưa · Chiều · Tối bên trái và lộ trình di chuyển đánh số theo ngày trên bản đồ bên phải.
+              </p>
+            </div>
+          </div>
+          <GodyItinerarySplitView
+            days={tour.itineraryDays as any}
+            destinationCity={tour.destinationCity}
+            suggestedPlaces={suggestedPlaces}
+            onAddPlaceClick={() => navigate('/tour-planner', { state: { templateTour: tour } })}
+            addPlaceLabel="Tùy biến lịch trình này"
+          />
+        </section>
+
         <div className="hg-cat-layout">
           <div className="hg-cat-stack">
             <section className="hg-cat-box hg-cat-box--muted" aria-label="Cách tính điểm đánh giá">
@@ -173,51 +240,126 @@ export const TourDetailPage: React.FC = () => {
               )}
             </section>
 
-            <section className="hg-cat-box">
+            <section id="tour-map-section" className="hg-cat-box" aria-label="Gợi ý địa điểm đi, ăn, ở">
               <div className="hg-cat-box__head">
-                <h2>Lịch trình chi tiết từng ngày</h2>
-                <span className="hg-cat-count">{tour.itineraryDays.length} ngày</span>
+                <h2>Gợi ý thêm chỗ đi, ăn uống &amp; lưu trú tại {tour.destinationCity}</h2>
+                <span className="hg-cat-count">{suggestedPlaces.length} địa điểm gợi ý</span>
               </div>
+              <p className="hg-cat-note" style={{ marginBottom: 14 }}>
+                Khám phá thêm các điểm tham quan, quán ăn đặc sản và khách sạn được đánh giá cao quanh khu vực {tour.destinationCity} để tham khảo kết hợp vào chuyến đi.
+              </p>
 
-              <div className="hg-cat-chips hg-cat-chips--scroll" role="tablist" aria-label="Chọn ngày">
-                {tour.itineraryDays.map((d) => (
-                  <button
-                    type="button"
-                    role="tab"
-                    key={d.day}
-                    aria-selected={activeDay === d.day}
-                    onClick={() => setActiveDay(d.day)}
-                    className="hg-cat-tab"
-                  >
-                    Ngày {d.day}
-                  </button>
-                ))}
-              </div>
+              <TourItineraryMap
+                destinationCity={tour.destinationCity}
+                places={suggestedPlaces}
+                selectedPlaceId={selectedMapPlaceId}
+                onSelectPlace={(p) => setSelectedMapPlaceId(p.id)}
+                height={360}
+              />
 
-              {tour.itineraryDays
-                .filter((d) => d.day === activeDay)
-                .map((day) => (
-                  <div key={day.day} className="hg-cat-day" role="tabpanel">
-                    <span className="hg-cat-day__num">N{day.day}</span>
-                    <div>
-                      <h3>{day.title}</h3>
-                      <p>{day.description}</p>
-                      {day.places.length > 0 && (
-                        <>
-                          <p className="hg-cat-day__label">Điểm ghé thăm chính</p>
-                          <div className="hg-cat-card__tags">
-                            {day.places.map((place, idx) => (
-                              <span key={idx} className="hg-cat-tag">
-                                <MapPin size={14} aria-hidden="true" />
-                                {place}
-                              </span>
-                            ))}
-                          </div>
-                        </>
-                      )}
+              {suggestedPlaces.length > 0 && (
+                <div style={{ marginTop: 18 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
+                    <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                      Tất cả địa điểm gợi ý tham khảo ({suggestedPlaces.filter((p) => placeTab === 'all' || p.category === placeTab).length})
+                    </h3>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {([
+                        ['all', 'Tất cả'],
+                        ['attraction', 'Điểm tham quan'],
+                        ['restaurant', 'Nhà hàng & Ăn uống'],
+                        ['hotel', 'Khách sạn & Lưu trú'],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setPlaceTab(key)}
+                          className="hg-cat-chip"
+                          aria-pressed={placeTab === key}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                ))}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
+                    {suggestedPlaces
+                      .filter((p) => placeTab === 'all' || p.category === placeTab)
+                      .map((place) => {
+                        const active = selectedMapPlaceId === place.id;
+                        const detailHref = place.category === 'hotel' ? `/places/${place.id}?hotel=1` : `/places/${place.id}`;
+                        const catLabel = place.category === 'hotel' ? 'Khách sạn' : place.category === 'restaurant' ? 'Nhà hàng' : 'Điểm tham quan';
+                        return (
+                          <article
+                            key={place.id}
+                            style={{
+                              border: active ? '2px solid #0f766e' : '1px solid #e2e8f0',
+                              borderRadius: 12,
+                              overflow: 'hidden',
+                              background: '#fff',
+                              display: 'flex',
+                              flexDirection: 'column',
+                            }}
+                          >
+                            <div style={{ position: 'relative', height: 132, background: '#f1f5f9' }}>
+                              <img
+                                src={place.heroImage}
+                                alt={place.name}
+                                loading="lazy"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                              <span
+                                style={{
+                                  position: 'absolute',
+                                  top: 8,
+                                  left: 8,
+                                  padding: '3px 8px',
+                                  borderRadius: 999,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  background: place.category === 'hotel' ? '#4f46e5' : place.category === 'restaurant' ? '#d97706' : '#0f766e',
+                                  color: '#fff',
+                                }}
+                              >
+                                {catLabel}
+                              </span>
+                            </div>
+                            <div style={{ padding: 12, flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <strong style={{ fontSize: 14, color: '#0f172a', lineHeight: 1.35 }}>{place.name}</strong>
+                              <span style={{ fontSize: 12, color: '#475569' }}>
+                                ★ {Number(place.rating || 4.5).toFixed(1)} ({place.reviewCount || 0} bình luận) · {place.priceFrom && Number(place.priceFrom) > 0 ? formatCurrencyVND(Number(place.priceFrom)) : 'Miễn phí / Tham khảo'}
+                              </span>
+                              <p style={{ margin: 0, fontSize: 12, color: '#64748b', lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                {place.summary}
+                              </p>
+                              <div style={{ marginTop: 'auto', paddingTop: 8, display: 'flex', gap: 8 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedMapPlaceId(place.id);
+                                    document.getElementById('tour-map-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
+                                  className="hg-cat-btn hg-cat-btn--outline hg-cat-btn--sm"
+                                  style={{ flex: 1, justifyContent: 'center' }}
+                                >
+                                  <MapPin size={13} /> Bản đồ
+                                </button>
+                                <Link
+                                  to={detailHref}
+                                  className="hg-cat-btn hg-cat-btn--primary hg-cat-btn--sm"
+                                  style={{ flex: 1, justifyContent: 'center' }}
+                                >
+                                  Chi tiết
+                                </Link>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
             </section>
 
             <section className="hg-cat-box">
@@ -244,6 +386,63 @@ export const TourDetailPage: React.FC = () => {
                   ) : <p className="hg-cat-note">Nhà cung cấp chưa ghi rõ.</p>}
                 </div>
               </div>
+            </section>
+
+            <section className="hg-cat-box" aria-label="Bình luận và đánh giá tham khảo">
+              <div className="hg-cat-box__head">
+                <h2>Bình luận &amp; Đánh giá tham khảo từ cộng đồng ({reviews.length})</h2>
+                {reviews.length > 0 && (
+                  <span className="hg-cat-tag hg-cat-tag--success">
+                    {(reviews.reduce((s, r) => s + Number(r.rating), 0) / reviews.length).toFixed(1)} / 5 ★
+                  </span>
+                )}
+              </div>
+
+              {user ? (
+                <form onSubmit={submitTourReview} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, margin: '12px 0 18px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                    <strong style={{ fontSize: 14, color: '#0f172a' }}>Viết đánh giá của bạn</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <button key={s} type="button" onClick={() => setNewRating(s)} aria-label={`${s} sao`} style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 20, color: s <= newRating ? '#f59e0b' : '#cbd5e1', padding: '0 2px' }}>★</button>
+                      ))}
+                      <span style={{ fontSize: 13, fontWeight: 600, color: '#334155', marginLeft: 4 }}>{newRating}/5</span>
+                    </div>
+                  </div>
+                  <textarea rows={3} value={newComment} onChange={(e) => setNewComment(e.target.value)} maxLength={2000} placeholder="Chia sẻ trải nghiệm hành trình, hướng dẫn viên, lịch trình của tour (tối thiểu 10 ký tự)..." style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, marginBottom: 8 }} />
+                  {reviewErr && <p role="alert" style={{ color: '#b91c1c', fontSize: 13, marginBottom: 8 }}>{reviewErr}</p>}
+                  {reviewMsg && <p role="status" style={{ color: '#047857', fontSize: 13, marginBottom: 8 }}>{reviewMsg}</p>}
+                  <button type="submit" className="hg-cat-btn hg-cat-btn--cta" disabled={submittingReview}>{submittingReview ? 'Đang gửi…' : 'Gửi đánh giá'}</button>
+                </form>
+              ) : (
+                <p className="hg-cat-note" style={{ margin: '8px 0 14px' }}>
+                  <Link to="/login" style={{ textDecoration: 'underline', fontWeight: 600 }}>Đăng nhập</Link> để chia sẻ đánh giá cho tour này.
+                </p>
+              )}
+
+              {reviews.length === 0 ? (
+                <p className="hg-cat-note">Chưa có đánh giá công khai nào cho tour này.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {reviews.map((rev) => (
+                    <article key={rev.id} style={{ border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, background: '#fff' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span style={{ width: 32, height: 32, borderRadius: '50%', background: '#0f172a', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13 }}>
+                            {(rev.userName || '?').trim().charAt(0).toUpperCase()}
+                          </span>
+                          <div>
+                            <strong style={{ display: 'block', fontSize: 14, color: '#0f172a' }}>{rev.userName}</strong>
+                            <small style={{ color: '#64748b' }}>{new Date(rev.createdAt).toLocaleDateString('vi-VN')}</small>
+                          </div>
+                        </div>
+                        <span className="hg-cat-tag hg-cat-tag--success">{Number(rev.rating).toFixed(1)}/5 ★</span>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: '#334155' }}>{rev.comment}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
 
@@ -286,6 +485,15 @@ export const TourDetailPage: React.FC = () => {
                   <span>Sao chép &amp; tự sửa lịch trình</span>
                   <ArrowRight size={16} aria-hidden="true" />
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowExportModal(true)}
+                  className="hg-cat-btn hg-cat-btn--ghost hg-cat-btn--block"
+                >
+                  <Download size={16} aria-hidden="true" />
+                  <span>Tải lịch trình chi tiết (PDF / HTML)</span>
+                </button>
               </div>
 
               <hr className="hg-cat-divider hg-cat-divider--spaced" />
@@ -299,6 +507,12 @@ export const TourDetailPage: React.FC = () => {
           </aside>
         </div>
       </div>
+      {showExportModal && (
+        <ItineraryExportModal
+          doc={fromTourPackage(tour, user?.fullName)}
+          onClose={() => setShowExportModal(false)}
+        />
+      )}
     </div>
   );
 };

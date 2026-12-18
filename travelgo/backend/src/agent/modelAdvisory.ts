@@ -29,6 +29,16 @@ export function renderModelAdvisory(raw:unknown,offered:Record<string,unknown>,f
  if(value.factIds.some(id=>!Object.hasOwn(offered,id)||!Object.hasOwn(facts,id)))throw new HttpError(502,'Dẫn chứng AI không có trong dữ liệu đã xác minh.','AGENT_UNGROUNDED_RESPONSE');
  if(value.advice.some(item=>!value.factIds.includes(item.evidenceId)||unsafe(item.text)||item.text.trim()!==item.text||!qualitativeSupported(item.text,facts[item.evidenceId]))||value.nextQuestion&&(unsafe(value.nextQuestion)||value.nextQuestion.trim()!==value.nextQuestion))
   throw new HttpError(502,'Diễn giải AI chứa khẳng định hoặc dẫn chứng chưa kiểm chứng.','AGENT_UNGROUNDED_RESPONSE');
+ const localDev = process.env.NODE_ENV === 'development' && !process.env.TRAVELGO_DEPLOYMENT_MODE;
+ if (localDev) {
+  const adviceText = value.advice.map(item => item.text).join(' ');
+  const knowledgeFacts = value.factIds
+   .filter(id => id.startsWith('knowledge.') || id.startsWith('discovery.'))
+   .map(id => facts[id])
+   .filter(Boolean);
+  const parts = [adviceText, ...knowledgeFacts, value.nextQuestion || ''].filter(Boolean);
+  return { text: parts.join('\n\n'), factIds: value.factIds, evidenceRefs: value.advice.map(item => item.evidenceId) };
+ }
  const optionScoped=/^(?:option|price|unknownPrice|reason|details|source|reviews|reviewSummary|reviewEvidence|demo)\.(\d+)$/;
  const standalone=value.factIds.some(id=>{const match=optionScoped.exec(id);return match&&!Object.hasOwn(facts,'option.'+match[1]);});
  const grounded=standalone?'Mình tóm tắt thông tin từ công cụ TravelGo. '+value.factIds.map(id=>facts[id]).join('\n\n'):

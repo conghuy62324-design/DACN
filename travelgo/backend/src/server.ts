@@ -1,4 +1,6 @@
 import {stopTravelWebWorker} from './services/travelWebWorker.js';
+import { stopBookingExpiryWorker } from './services/bookingExpiryJob.js';
+import { RealtimeChatHub } from './services/realtimeChatHub.js';
 import app from './app.js';
 import { ENV } from './config/env.js';
 import { sequelize, testDbConnection } from './config/database.js';
@@ -91,15 +93,30 @@ const startServer = async () => {
     console.log(`🚀 HuGo Travel API Server đang chạy tại: http://localhost:${ENV.PORT}`);
     console.log(`📡 Health Check: http://localhost:${ENV.PORT}/api/health`);
     console.log(`🗺️ Danh sách địa điểm: http://localhost:${ENV.PORT}/api/places`);
+    console.log(`💬 WebSocket Realtime Chat: ws://localhost:${ENV.PORT}/ws/chat`);
+    console.log(`💳 Payment Sandbox (VNPay/MoMo) & 15m Auto-Expiry: Active`);
     console.log(`⭐ Thuật toán Bayesian Average: Đang hoạt động (m=${ENV.BAYESIAN_MIN_REVIEWS}, C=${ENV.BAYESIAN_MEAN_PRIOR})`);
     console.log(`=======================================================`);
+    if (ENV.NODE_ENV === 'development' && !process.env.TRAVELGO_DEPLOYMENT_MODE && process.env.LLM_PROVIDER === 'ollama' && process.env.OLLAMA_MODEL) {
+      const base = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+      void fetch(`${base}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: process.env.OLLAMA_MODEL, prompt: 'ok', stream: false, keep_alive: '2h', options: { num_ctx: 4096, num_predict: 1 } }),
+      })
+        .then((r) => { if (r.ok) console.log(`🤖 HuGo AI local model warmed up: ${process.env.OLLAMA_MODEL}`); })
+        .catch(() => { /* Ollama may not be running; deterministic fallback remains active */ });
+    }
   });
+
+  RealtimeChatHub.attach(server);
 
   let stopping=false;
   const stop=()=>{
     if(stopping)return;
     stopping=true;
     stopTravelWebWorker();
+    stopBookingExpiryWorker();
     console.log(JSON.stringify({event:'API_DRAIN_STARTED'}));
     const timer=setTimeout(()=>server.closeAllConnections(),25000);
     timer.unref();

@@ -41,6 +41,15 @@ export const AdminBackofficeService = {
     return data(await api.patch(`/bookings/${id}/status`, { status: 'CANCELLED', reason }));
   },
 
+  /** PATCH /bookings/:id/status {status, reason} — phê duyệt / hoàn thành / từ chối booking. */
+  async updateBookingStatus(
+    id: string,
+    status: 'CONFIRMED' | 'COMPLETED' | 'REJECTED' | 'CANCELLED',
+    reason?: string
+  ): Promise<any> {
+    return data(await api.patch(`/bookings/${id}/status`, reason ? { status, reason } : { status }));
+  },
+
   /** GET /reviews/moderation-queue → [{id,targetId,comment,moderationStatus,reports}] (≤100) */
   async reviewQueue(): Promise<any[]> {
     const out = data(await api.get('/reviews/moderation-queue'));

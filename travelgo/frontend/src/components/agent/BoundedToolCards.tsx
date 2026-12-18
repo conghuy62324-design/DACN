@@ -1,7 +1,25 @@
 import { Link } from 'react-router-dom';
+import { ArrowRight, Bed, MapPin, Star } from 'lucide-react';
 import type { BoundedToolCardItem, BoundedToolCardsResult, CatalogCard, NativeHotelCard, ItineraryPreviewDetails, PublishedTravelCard } from '../../utils/boundedToolCards';
 
 const money = (v: number | null) => v === null ? 'Chưa có giá' : `${new Intl.NumberFormat('vi-VN').format(v)} ₫`;
+
+const AMENITY_VI: Record<string, string> = {
+  WIFI: 'Wi-Fi',
+  PARKING: 'Bãi đỗ xe',
+  POOL: 'Hồ bơi',
+  TV: 'TV',
+  AIR_CONDITIONING: 'Điều hòa',
+  REFRIGERATOR: 'Tủ lạnh',
+  SHOWER: 'Vòi sen',
+  HAIR_DRYER: 'Máy sấy tóc',
+  BALCONY: 'Ban công',
+  SAFE: 'Két an toàn',
+  TOWELS: 'Khăn tắm',
+  KITCHEN: 'Bếp',
+  BATHTUB: 'Bồn tắm',
+};
+const labelAmenity = (code: string) => AMENITY_VI[code] || code;
 
 const coordinateLabel = (status: NativeHotelCard['coordinateStatus']) =>
   status === 'VERIFIED' ? 'Tọa độ đã xác minh' : status === 'PARTNER_PROVIDED' ? 'Tọa độ do đối tác cung cấp' : 'Chưa rõ nguồn tọa độ';
@@ -52,94 +70,147 @@ type Props = {
   onOpenBooking: (p: { serviceType: any; serviceId: string; serviceName: string; unitPrice: number | null; imageUrl?: string }) => void;
 };
 
-function NativeHotelCardView({ item, index, busy, ids, onToggleId, onSend, onChoose }: {
+function NativeHotelCardView({ item, index }: {
   item: NativeHotelCard;
   index: number;
-  busy: boolean;
-  ids: string[];
-  onToggleId: (id: string) => void;
-  onSend: (message: string, extra?: any) => void;
-  onChoose: (p: { id: string; category: string }) => void;
+  busy?: boolean;
+  ids?: string[];
+  onToggleId?: (id: string) => void;
+  onSend?: (message: string, extra?: any) => void;
+  onChoose?: (p: { id: string; category: string }) => void;
 }) {
+  const amenities = [...new Set([...(item.propertyAmenities || []), ...(item.room?.amenities || [])])].slice(0, 5);
   return (
-    <article className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="font-bold text-slate-900">{index + 1}. {item.name}</h3>
-        {item.isDemo && <span className="shrink-0 rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">DEMO</span>}
-      </div>
-      <p className="text-sm text-slate-600">{item.address ? `Địa chỉ: ${item.address}` : 'Chưa có địa chỉ chi tiết'}</p>
-      {item.distanceMeters !== null ? (
-        <p className="text-sm font-medium text-sky-900">
-          Cách mốc khoảng {Math.round(item.distanceMeters)} m · Khoảng cách đường chim bay ({coordinateLabel(item.coordinateStatus)})
-        </p>
-      ) : (
-        <p className="text-xs text-slate-500">Chưa có khoảng cách xác minh từ mốc</p>
-      )}
-      {item.room ? (
-        <div className="rounded-lg bg-slate-50 p-2 text-sm">
-          <p className="font-semibold">Phòng: {item.room.name}</p>
-          {item.room.totalVnd !== null ? (
-            <p className="font-semibold text-slate-900">Tổng dự tính kỳ lưu trú: {money(item.room.totalVnd)}</p>
-          ) : item.room.referenceVnd !== null ? (
-            <p className="font-semibold text-slate-900">Giá tham khảo/đêm (chưa theo ngày): {money(item.room.referenceVnd)}</p>
-          ) : (
-            <p className="text-slate-600">Chưa có báo giá theo ngày</p>
-          )}
-          {item.room.amenities.length > 0 && <p className="text-xs text-slate-600">Tiện ích phòng: {item.room.amenities.join(', ')}</p>}
+    <article className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs hover:border-orange-300 hover:shadow-sm transition-all">
+      <div className="space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+            <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-orange-700">{index + 1}</span>
+            {item.name}
+          </h3>
+          <span className="shrink-0 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">Lưu trú</span>
         </div>
-      ) : (
-        <p className="text-sm text-slate-600">Giá phòng: chưa xác minh theo ngày ({item.priceBasis === 'STAY_TOTAL' ? 'theo kỳ lưu trú' : 'tham khảo theo đêm'})</p>
-      )}
-      <p className="text-xs text-slate-600">{availabilityLabel(item.availability)}</p>
-      {item.propertyAmenities.length > 0 && <p className="text-sm text-slate-700">Tiện ích: {item.propertyAmenities.join(', ')}</p>}
-      <p className="text-[11px] text-slate-400">Nguồn: {item.sourceVersion} · Cập nhật {item.asOf.slice(0, 10)}</p>
-      <label className="flex gap-2 text-sm">
-        <input type="checkbox" checked={ids.includes(item.placeId)} onChange={() => onToggleId(item.placeId)} />
-        Chọn để xem/so sánh
-      </label>
-      <div className="flex flex-wrap gap-3 text-sm">
-        <Link to={`/places/${item.placeId}`} className="underline">Xem trang dịch vụ</Link>
-        <button disabled={busy} onClick={() => onSend('Xem chi tiết', { selectedIds: [item.placeId] })} className="underline">Chi tiết trong chat</button>
-        <button disabled={busy} onClick={() => onChoose({ id: item.placeId, category: 'hotel' })} className="underline">Dùng khách sạn này</button>
-        <button disabled={busy} onClick={() => onSend('Chuẩn bị Booking', { selectedIds: [item.placeId] })} className="underline">Xem Booking</button>
+
+        {item.address && (
+          <p className="flex items-start gap-1.5 text-xs text-slate-600 leading-relaxed">
+            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-500" />
+            <span>{item.address}</span>
+          </p>
+        )}
+
+        {item.distanceMeters !== null && (
+          <p className="text-xs font-medium text-sky-800">
+            Cách mốc khoảng {Math.round(item.distanceMeters)} m
+          </p>
+        )}
+
+        {item.room && (
+          <div className="rounded-xl border border-orange-100/80 bg-orange-50/40 px-3 py-2.5">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <Bed className="h-3.5 w-3.5 text-orange-500 shrink-0" />
+              {item.room.name}
+            </p>
+            {item.room.totalVnd !== null ? (
+              <p className="mt-1 text-base font-extrabold text-orange-600">
+                {money(item.room.totalVnd)} <span className="text-xs font-medium text-slate-500">/ kỳ lưu trú</span>
+              </p>
+            ) : item.room.referenceVnd !== null ? (
+              <p className="mt-1 text-base font-extrabold text-orange-600">
+                {money(item.room.referenceVnd)} <span className="text-xs font-medium text-slate-500">/ đêm (tham khảo)</span>
+              </p>
+            ) : null}
+          </div>
+        )}
+
+        {amenities.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {amenities.map((a) => (
+              <span key={a} className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                {labelAmenity(a)}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-slate-100 pt-2.5">
+        <Link
+          to={`/places/${item.placeId}`}
+          className="inline-flex items-center gap-1 text-xs font-bold text-orange-600 hover:text-orange-700 transition-colors"
+        >
+          Xem trang dịch vụ <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
     </article>
   );
 }
 
-function CatalogCardView({ item, index, busy, ids, onToggleId, onSend, onChoose }: {
+function CatalogCardView({ item, index }: {
   item: CatalogCard;
   index: number;
-  busy: boolean;
-  ids: string[];
-  onToggleId: (id: string) => void;
-  onSend: (message: string, extra?: any) => void;
-  onChoose: (p: { id: string; category: string }) => void;
+  busy?: boolean;
+  ids?: string[];
+  onToggleId?: (id: string) => void;
+  onSend?: (message: string, extra?: any) => void;
+  onChoose?: (p: { id: string; category: string }) => void;
 }) {
+  const catLabel = item.category === 'hotel' ? 'Lưu trú' : item.category === 'restaurant' ? 'Ẩm thực' : 'Tham quan';
+  const catStyle = item.category === 'hotel' ? 'bg-sky-50 text-sky-700' : item.category === 'restaurant' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700';
   return (
-    <article className="min-w-0 space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-      {item.heroImage && <img src={item.heroImage} alt={item.name} loading="lazy" className="h-32 w-full rounded object-cover" />}
-      <h3 className="font-bold">{index + 1}. {item.name}</h3>
-      <p>{item.city || 'Chưa rõ khu vực'}{item.province ? ` · ${item.province}` : ''}</p>
-      {item.address && <p className="text-sm">Địa chỉ: {item.address}</p>}
-      <p className="text-xs">{item.category === 'hotel' ? 'Lưu trú' : item.category === 'restaurant' ? 'Ăn uống' : 'Tham quan'}</p>
-      <p className="font-semibold">Giá từ: {money(item.priceFrom)}</p>
-      <p className="text-xs">{item.isDemo && 'DEMO: giá giả định, không phải Booking thật. '}Đơn vị giá chưa xác minh; chưa xác nhận còn phòng/bàn.</p>
-      <p className="text-sm">{item.reviewCount && item.reviewCount > 0 && item.rating !== null ? `${item.rating} / 5 · ${item.reviewCount} đánh giá` : 'Chưa có đánh giá'}</p>
-      {item.amenities.length > 0 && <p className="text-sm">Tiện ích: {item.amenities.join(', ')}</p>}
-      {item.reasons.length > 0 && <ul className="text-xs">{item.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
-      {item.retrievalEvidence.length > 0 && <p className="text-xs text-sky-900">Vì sao gợi ý: {item.retrievalEvidence.join(' · ')}</p>}
-      <label className="flex gap-2 text-sm">
-        <input type="checkbox" checked={ids.includes(item.id)} onChange={() => onToggleId(item.id)} />
-        Chọn để xem/so sánh
-      </label>
-      <div className="flex flex-wrap gap-3 text-sm">
-        <Link to={item.href} className="underline">Xem trang dịch vụ</Link>
-        <button disabled={busy} onClick={() => onSend('Xem chi tiết', { selectedIds: [item.id] })} className="underline">Chi tiết trong chat</button>
-        <button disabled={busy} onClick={() => onChoose(item)} className="underline">
-          Dùng {item.category === 'hotel' ? 'khách sạn' : item.category === 'restaurant' ? 'nhà hàng' : 'điểm tham quan'} này
-        </button>
-        <button disabled={busy} onClick={() => onSend('Chuẩn bị Booking', { selectedIds: [item.id] })} className="underline">Xem Booking</button>
+    <article className="flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs hover:border-orange-300 hover:shadow-sm transition-all">
+      <div>
+        {item.heroImage && (
+          <div className="relative h-32 w-full bg-slate-100">
+            <img src={item.heroImage} alt={item.name} loading="lazy" className="h-full w-full object-cover" />
+            <span className={`absolute top-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-xs ${catStyle}`}>
+              {catLabel}
+            </span>
+          </div>
+        )}
+        <div className="space-y-2 p-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+              <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-orange-700">{index + 1}</span>
+              {item.name}
+            </h3>
+            {item.reviewCount && item.reviewCount > 0 && item.rating !== null && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-700">
+                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                {Number(item.rating).toFixed(1)}
+              </span>
+            )}
+          </div>
+
+          <p className="flex items-start gap-1.5 text-xs text-slate-600">
+            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-500" />
+            <span className="line-clamp-2">{item.address || `${item.city || ''}${item.province ? ` · ${item.province}` : ''}`}</span>
+          </p>
+
+          {item.category === 'hotel' && item.priceFrom !== null && (
+            <p className="text-sm font-extrabold text-orange-600">
+              Từ {money(item.priceFrom)} <span className="text-xs font-medium text-slate-500">/ đêm</span>
+            </p>
+          )}
+
+          {item.amenities.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {item.amenities.slice(0, 4).map((a) => (
+                <span key={a} className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                  {labelAmenity(a)}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="border-t border-slate-100 px-3.5 py-2.5">
+        <Link
+          to={item.href}
+          className="inline-flex items-center gap-1 text-xs font-bold text-orange-600 hover:text-orange-700 transition-colors"
+        >
+          Xem trang dịch vụ <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
     </article>
   );

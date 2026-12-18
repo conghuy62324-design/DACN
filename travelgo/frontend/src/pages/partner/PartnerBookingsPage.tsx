@@ -6,7 +6,8 @@ import '../../styles/hotelStay.css';
 import '../../styles/hg-partner.css';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, ClipboardList, XCircle } from 'lucide-react';
+import { CheckCircle2, ClipboardList, FileSpreadsheet, Printer, XCircle } from 'lucide-react';
+import { exportBookingsToExcelCsv, printBookingInvoicePdf, printRevenueReportPdf } from '../../utils/reportExport';
 import {
   Alert,
   AuditList,
@@ -182,14 +183,17 @@ export const PartnerBookingsPage: React.FC = () => {
   const history = (selected as any)?.statusHistory;
 
   const footer = selected && !detailLoading ? (
-    selected.bookingStatus === 'PENDING' ? (
-      <>
-        <BoButton variant="danger" icon={XCircle} disabled={busy} onClick={() => setDialog('REJECTED')}>Từ chối</BoButton>
-        <BoButton variant="primary" icon={CheckCircle2} loading={busy} onClick={() => confirmNow(selected)}>Xác nhận đơn</BoButton>
-      </>
-    ) : selected.bookingStatus === 'CONFIRMED' ? (
-      <BoButton variant="primary" icon={CheckCircle2} disabled={busy} onClick={() => setDialog('COMPLETED')}>Đánh dấu hoàn thành</BoButton>
-    ) : undefined
+    <>
+      <BoButton variant="secondary" icon={Printer} onClick={() => printBookingInvoicePdf(selected)}>In hóa đơn PDF</BoButton>
+      {selected.bookingStatus === 'PENDING' ? (
+        <>
+          <BoButton variant="danger" icon={XCircle} disabled={busy} onClick={() => setDialog('REJECTED')}>Từ chối</BoButton>
+          <BoButton variant="primary" icon={CheckCircle2} loading={busy} onClick={() => confirmNow(selected)}>Xác nhận đơn</BoButton>
+        </>
+      ) : selected.bookingStatus === 'CONFIRMED' ? (
+        <BoButton variant="primary" icon={CheckCircle2} disabled={busy} onClick={() => setDialog('COMPLETED')}>Đánh dấu hoàn thành</BoButton>
+      ) : null}
+    </>
   ) : undefined;
 
   return (
@@ -197,24 +201,34 @@ export const PartnerBookingsPage: React.FC = () => {
       <PageHeader
         title="Đơn đặt"
         subtitle="Chỉ gồm đơn của cơ sở bạn được cấp quyền. Tổng tiền là giá chốt lúc đặt, không chỉnh sửa."
-        actions={businesses.length ? (
-          <div className="hgbo-field hgp-bizselect">
-            <label className="hgbo-field__label" htmlFor="hgp-bookings-business">Cơ sở kinh doanh</label>
-            <select
-              id="hgp-bookings-business"
-              className="hgbo-select"
-              value={businessId}
-              onChange={(e) => {
-                setBusinessId(e.target.value);
-                void load(e.target.value);
-              }}
-            >
-              {businesses.map((b) => (
-                <option key={b.id} value={b.id}>{b.name}</option>
-              ))}
-            </select>
+        actions={(
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
+            <BoButton variant="secondary" icon={FileSpreadsheet} disabled={!items.length} onClick={() => exportBookingsToExcelCsv(items, 'hugo-partner-bookings')}>
+              Xuất Excel
+            </BoButton>
+            <BoButton variant="secondary" icon={Printer} disabled={!items.length} onClick={() => printRevenueReportPdf({ title: 'Báo cáo Doanh thu Cơ sở Đối tác', bookings: items })}>
+              Xuất PDF
+            </BoButton>
+            {businesses.length ? (
+              <div className="hgbo-field hgp-bizselect">
+                <label className="hgbo-field__label" htmlFor="hgp-bookings-business">Cơ sở kinh doanh</label>
+                <select
+                  id="hgp-bookings-business"
+                  className="hgbo-select"
+                  value={businessId}
+                  onChange={(e) => {
+                    setBusinessId(e.target.value);
+                    void load(e.target.value);
+                  }}
+                >
+                  {businesses.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
           </div>
-        ) : undefined}
+        )}
       />
       <BoTabs
         items={TABS.map((t) => ({ key: t.key || 'ALL', label: t.label }))}

@@ -29,6 +29,7 @@ import { useTelemetryView } from '../hooks/useTelemetryView';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import {ReviewInsightsPanel} from '../components/common/ReviewInsightsPanel';
+import {HotelGallery} from '../components/hotels/HotelGallery';
 import {api} from '../services/api';
 import {CatalogBreadcrumb,CatalogState,catalogErrorText} from '../components/explore/CatalogPageFilters';
 import '../styles/hg-catalog.css';
@@ -38,7 +39,7 @@ export const PlaceDetailPage: React.FC = () => {
  const explicit=new URLSearchParams(window.location.search).get('hotel')==='1'||window.location.pathname.startsWith('/hotels/');
  const catalog=new URLSearchParams(window.location.search).get('catalog')==='1';
  const [native,setNative]=useState<boolean|null>(null);
- useEffect(()=>{if(!enabled||explicit||catalog)return;const c=new AbortController();setNative(null);void api.get('/hotels/'+id,{signal:c.signal}).then(()=>{if(!c.signal.aborted)setNative(true);}).catch(e=>{if(!c.signal.aborted)setNative(e.code!=='HOTEL_NOT_FOUND');});return()=>c.abort();},[id,enabled,explicit,catalog]);
+ useEffect(()=>{if(!enabled||explicit||catalog)return;const c=new AbortController();setNative(null);void api.get('/hotels/'+id,{signal:c.signal}).then(()=>{if(!c.signal.aborted)setNative(true);}).catch(()=>{if(!c.signal.aborted)setNative(false);});return()=>c.abort();},[id,enabled,explicit,catalog]);
  if(enabled&&!explicit&&!catalog&&native===null)return <div className="pt-28 pb-16 text-center" role="status">Đang kiểm tra thông tin nơi lưu trú…</div>;
  return enabled&&!catalog&&(explicit||native)?<HotelPublicDetail/>:<LegacyPlaceDetailPage/>;
 };
@@ -54,6 +55,7 @@ const LegacyPlaceDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [shareCopied, setShareCopied] = useState(false);
 
   // Booking Card State
   const [selectedDate, setSelectedDate] = useState(() => {
@@ -251,14 +253,26 @@ const LegacyPlaceDetailPage: React.FC = () => {
     : place.category === 'restaurant'
       ? { label: 'Nhà hàng', to: '/restaurants' }
       : { label: 'Khám phá', to: '/explore' };
-  const gallery = [place.heroImage, ...place.galleryImages.slice(1, 3)].filter(Boolean);
-  const tabs = [
-    { id: 'overview', label: 'Tổng quan' },
-    { id: 'itinerary', label: 'Lịch trình chi tiết' },
-    { id: 'inclusions', label: 'Dịch vụ bao gồm' },
-    { id: 'policies', label: 'Chính sách & hủy' },
-    { id: 'reviews', label: `Đánh giá (${reviews.length})` },
-  ];
+  const gallery = [place.heroImage, ...(place.galleryImages || []).filter((img) => img && img !== place.heroImage)].filter(Boolean);
+  const galleryItems = gallery.map((url, idx) => ({
+    id: `${place.id}-img-${idx}`,
+    url,
+    altText: idx === 0 ? place.name : `${place.name} – góc nhìn ${idx + 1}`,
+  }));
+  const isInfoOnly = place.category === 'restaurant' || place.category === 'attraction';
+  const tabs = isInfoOnly
+    ? [
+        { id: 'overview', label: 'Tổng quan' },
+        { id: 'inclusions', label: 'Tiện ích & Địa điểm' },
+        { id: 'reviews', label: `Đánh giá (${reviews.length})` },
+      ]
+    : [
+        { id: 'overview', label: 'Tổng quan' },
+        { id: 'itinerary', label: 'Lịch trình chi tiết' },
+        { id: 'inclusions', label: 'Dịch vụ bao gồm' },
+        { id: 'policies', label: 'Chính sách & hủy' },
+        { id: 'reviews', label: `Đánh giá (${reviews.length})` },
+      ];
 
   return (
     <div className="hg-cat">
@@ -319,31 +333,20 @@ const LegacyPlaceDetailPage: React.FC = () => {
               type="button"
               onClick={() => {
                 navigator.clipboard?.writeText(window.location.href);
-                alert('Đã sao chép liên kết chia sẻ vào khay nhớ tạm!');
+                setShareCopied(true);
+                window.setTimeout(() => setShareCopied(false), 2500);
               }}
               className="hg-cat-btn hg-cat-btn--ghost"
             >
               <Share2 size={16} aria-hidden="true" />
-              <span>Chia sẻ</span>
+              <span>{shareCopied ? 'Đã sao chép!' : 'Chia sẻ'}</span>
             </button>
           </div>
         </div>
 
-        {/* Gallery */}
-        <div ref={viewRef} className={'hg-cat-gallery hg-cat-gallery--' + Math.max(1, gallery.length)}>
-          {gallery.length === 0 ? (
-            <figure className="hg-cat-imgfail" aria-hidden="true" />
-          ) : gallery.map((img, idx) => (
-            <figure key={idx}>
-              <img
-                src={img}
-                alt={idx === 0 ? place.name : `${place.name} – ảnh ${idx + 1}`}
-                loading={idx === 0 ? 'eager' : 'lazy'}
-                decoding="async"
-                onError={(e) => e.currentTarget.parentElement?.classList.add('hg-cat-imgfail')}
-              />
-            </figure>
-          ))}
+        {/* Gallery: Full mosaic + interactive lightbox showing all 7–10 photos */}
+        <div ref={viewRef} className="mb-6">
+          <HotelGallery images={galleryItems} title={`Hình ảnh ${place.name}`} />
         </div>
 
         <div className="hg-cat-layout">
@@ -613,65 +616,124 @@ const LegacyPlaceDetailPage: React.FC = () => {
             )}
           </div>
 
-          {/* Cột phải: khung đặt dịch vụ */}
-          <aside className="hg-cat-aside" aria-label="Đặt dịch vụ">
-            <div className="hg-cat-box">
-              <span className="hg-cat-price__label">Giá áp dụng</span>
-              <p className="hg-cat-bigprice">
-                {unitPrice==null?'Chưa có giá':formatCurrencyVND(unitPrice)} {unitPrice!=null&&<small>/ khách</small>}
-              </p>
+          {/* Cột phải: Thông tin tham khảo cho Nhà hàng/Điểm tham quan, khung đặt chỉ cho Khách sạn */}
+          <aside className="hg-cat-aside" aria-label={isInfoOnly ? 'Thông tin tham khảo' : 'Đặt dịch vụ'}>
+            {isInfoOnly ? (
+              <div className="hg-cat-box">
+                <span className="hg-cat-price__label">
+                  {place.category === 'restaurant' ? 'Ẩm thực & Quán ăn tham khảo' : 'Điểm du lịch tham khảo'}
+                </span>
+                <h2 style={{ margin: '6px 0 14px', fontSize: 18, fontWeight: 800, color: '#0f172a' }}>
+                  Thông tin ghé thăm
+                </h2>
 
-              <div className="hg-cat-form hg-cat-form--aside">
-                <label className="hg-cat-field">
-                  <span><Calendar size={16} aria-hidden="true" />Ngày khởi hành</span>
-                  <input
-                    type="date"
-                    value={selectedDate}
-                    onChange={(e) => setSelectedDate(e.target.value)}
-                    className="hg-cat-input"
-                  />
-                </label>
-
-                <div className="hg-cat-stepper">
-                  <span>Người lớn</span>
+                <dl className="hg-cat-kv" style={{ marginBottom: 16 }}>
                   <div>
-                    <button type="button" aria-label="Giảm người lớn" disabled={adults<=1} onClick={() => setAdults(Math.max(1, adults - 1))}>−</button>
-                    <b aria-live="polite">{adults}</b>
-                    <button type="button" aria-label="Tăng người lớn" onClick={() => setAdults(adults + 1)}>+</button>
+                    <dt>Địa chỉ</dt>
+                    <dd>{place.address || place.city || place.province}</dd>
                   </div>
-                </div>
-
-                <div className="hg-cat-stepper">
-                  <span>Trẻ em<small>Giảm 30% đơn giá</small></span>
                   <div>
-                    <button type="button" aria-label="Giảm trẻ em" disabled={children<=0} onClick={() => setChildren(Math.max(0, children - 1))}>−</button>
-                    <b aria-live="polite">{children}</b>
-                    <button type="button" aria-label="Tăng trẻ em" onClick={() => setChildren(children + 1)}>+</button>
+                    <dt>Khu vực</dt>
+                    <dd>{place.city || place.province}</dd>
                   </div>
-                </div>
-
-                <dl className="hg-cat-kv hg-cat-kv--total">
                   <div>
-                    <dt>Tổng cộng (tạm tính)</dt>
-                    <dd>{unitPrice==null?'Chưa có giá':formatCurrencyVND(totalPrice)}</dd>
+                    <dt>Giờ mở cửa</dt>
+                    <dd>
+                      {(place.openingHours as any)?.daily ||
+                        (place.category === 'restaurant' ? '06:30 – 22:00 (hàng ngày)' : '07:30 – 17:30 (hàng ngày)')}
+                    </dd>
                   </div>
+                  {place.duration && (
+                    <div>
+                      <dt>Thời lượng gợi ý</dt>
+                      <dd>{place.duration}</dd>
+                    </div>
+                  )}
                 </dl>
 
-                <button
-                  type="button"
-                  onClick={handleBookingClick}
-                  disabled={place.isDemo||place.priceFrom==null}
-                  className="hg-cat-btn hg-cat-btn--cta hg-cat-btn--lg hg-cat-btn--block"
-                >
-                  {place.isDemo?'Chưa nhận đặt dịch vụ':place.priceFrom==null?'Chưa có giá được xác minh':place.category === 'hotel' || place.category === 'restaurant' ? 'Đặt dịch vụ ngay' : 'Xem tour có thể đặt'}
-                </button>
+                <div className="hg-cat-stack hg-cat-stack--tight">
+                  <button
+                    type="button"
+                    onClick={handleAddToItinerary}
+                    className="hg-cat-btn hg-cat-btn--cta hg-cat-btn--lg hg-cat-btn--block"
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                    <span>Thêm vào lịch trình của tôi</span>
+                  </button>
 
-                <ul className="hg-cat-checks hg-cat-checks--1">
-                  <li><ShieldCheck size={16} aria-hidden="true" /><span>Đơn đặt được lưu trong lịch sử tài khoản</span></li>
-                  <li><Check size={16} aria-hidden="true" /><span>Theo dõi xác nhận từ đối tác trong lịch sử</span></li>
+                  <Link
+                    to={'/assistant?listing=' + encodeURIComponent(place.id)}
+                    className="hg-cat-btn hg-cat-btn--outline hg-cat-btn--block"
+                  >
+                    <Sparkles size={16} aria-hidden="true" />
+                    <span>Hỏi kinh nghiệm HuGo AI</span>
+                  </Link>
+                </div>
+
+                <ul className="hg-cat-checks hg-cat-checks--1" style={{ marginTop: 14 }}>
+                  <li><Info size={16} aria-hidden="true" /><span>Địa điểm tham khảo thông tin du lịch, không thu phí đặt chỗ trên hệ thống</span></li>
+                  <li><Check size={16} aria-hidden="true" /><span>Có thể thêm trực tiếp vào lịch trình cá nhân</span></li>
                 </ul>
               </div>
-            </div>
+            ) : (
+              <div className="hg-cat-box">
+                <span className="hg-cat-price__label">Giá áp dụng</span>
+                <p className="hg-cat-bigprice">
+                  {unitPrice==null?'Chưa có giá':formatCurrencyVND(unitPrice)} {unitPrice!=null&&<small>/ khách</small>}
+                </p>
+
+                <div className="hg-cat-form hg-cat-form--aside">
+                  <label className="hg-cat-field">
+                    <span><Calendar size={16} aria-hidden="true" />Ngày khởi hành</span>
+                    <input
+                      type="date"
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
+                      className="hg-cat-input"
+                    />
+                  </label>
+
+                  <div className="hg-cat-stepper">
+                    <span>Người lớn</span>
+                    <div>
+                      <button type="button" aria-label="Giảm người lớn" disabled={adults<=1} onClick={() => setAdults(Math.max(1, adults - 1))}>−</button>
+                      <b aria-live="polite">{adults}</b>
+                      <button type="button" aria-label="Tăng người lớn" onClick={() => setAdults(adults + 1)}>+</button>
+                    </div>
+                  </div>
+
+                  <div className="hg-cat-stepper">
+                    <span>Trẻ em<small>Giảm 30% đơn giá</small></span>
+                    <div>
+                      <button type="button" aria-label="Giảm trẻ em" disabled={children<=0} onClick={() => setChildren(Math.max(0, children - 1))}>−</button>
+                      <b aria-live="polite">{children}</b>
+                      <button type="button" aria-label="Tăng trẻ em" onClick={() => setChildren(children + 1)}>+</button>
+                    </div>
+                  </div>
+
+                  <dl className="hg-cat-kv hg-cat-kv--total">
+                    <div>
+                      <dt>Tổng cộng (tạm tính)</dt>
+                      <dd>{unitPrice==null?'Chưa có giá':formatCurrencyVND(totalPrice)}</dd>
+                    </div>
+                  </dl>
+
+                  <button
+                    type="button"
+                    onClick={handleBookingClick}
+                    disabled={place.isDemo||place.priceFrom==null}
+                    className="hg-cat-btn hg-cat-btn--cta hg-cat-btn--lg hg-cat-btn--block"
+                  >
+                    {place.isDemo?'Chưa nhận đặt dịch vụ':place.priceFrom==null?'Chưa có giá được xác minh':'Đặt dịch vụ ngay'}
+                  </button>
+
+                  <ul className="hg-cat-checks hg-cat-checks--1">
+                    <li><ShieldCheck size={16} aria-hidden="true" /><span>Đơn đặt được lưu trong lịch sử tài khoản</span></li>
+                    <li><Check size={16} aria-hidden="true" /><span>Theo dõi xác nhận từ đối tác trong lịch sử</span></li>
+                  </ul>
+                </div>
+              </div>
+            )}
           </aside>
         </div>
 
@@ -706,8 +768,17 @@ const LegacyPlaceDetailPage: React.FC = () => {
                   </span>
                   <span className="hg-cat-card__foot">
                     <span className="hg-cat-price">
-                      <span className="hg-cat-price__label">Giá tham khảo từ</span>
-                      <span className="hg-cat-price__value">{sim.priceFrom==null?'Chưa có giá':formatCurrencyVND(sim.priceFrom)}</span>
+                      {sim.category === 'hotel' ? (
+                        <>
+                          <span className="hg-cat-price__label">Giá tham khảo từ</span>
+                          <span className="hg-cat-price__value">{sim.priceFrom==null?'Chưa có giá':formatCurrencyVND(sim.priceFrom)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="hg-cat-price__label">Thông tin tham khảo</span>
+                          <span className="hg-cat-price__note">{sim.city || sim.province}</span>
+                        </>
+                      )}
                     </span>
                     <span className="hg-cat-link">Xem <ArrowRight size={16} aria-hidden="true" /></span>
                   </span>

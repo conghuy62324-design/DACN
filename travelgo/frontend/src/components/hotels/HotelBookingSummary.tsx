@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Info,AlertTriangle} from 'lucide-react';
+import {Info,AlertTriangle,CheckCircle2} from 'lucide-react';
 import {HotelPriceBreakdown,stayDateLabel} from './HotelPriceBreakdown';
 import '../../styles/hg-hotel-card.css';
 import '../../styles/hg-checkout.css';
@@ -15,6 +15,7 @@ export function HotelBookingSummary({booking:b,onCancel,partner=false}:{booking:
  const[confirmCancel,setConfirmCancel]=useState(false);
  const s=b.hotelStay;
  if(!s)return null;
+ const isPaid=String(b.paymentStatus||'').toLowerCase()==='paid';
  const cancellable=['PENDING','CONFIRMED'].includes(b.bookingStatus);
  return <article className="hg-scope hg-booking" data-booking-id={b.id}>
   <header className="hg-booking__head">
@@ -43,15 +44,22 @@ export function HotelBookingSummary({booking:b,onCancel,partner=false}:{booking:
     <h4>Điều kiện hủy đã xác nhận</h4>
     <p>{s.cancellation.terms}</p>
     {s.cancellation.deadlineAt&&<p className="hg-booking__deadline">Hạn hủy miễn phí: {new Date(s.cancellation.deadlineAt).toLocaleString('vi-VN')}</p>}
-    <p className="hg-notice hg-notice--info">
-     <Info size={16} aria-hidden="true"/>
-     <span>Chưa thanh toán · Không thu tiền trực tuyến ở bước đặt phòng.</span>
-    </p>
+    {isPaid?(
+     <p className="hg-notice" style={{background:'#ecfdf5',borderColor:'#a7f3d0',color:'#065f46'}}>
+      <CheckCircle2 size={16} aria-hidden="true"/>
+      <span>Đã thanh toán trực tuyến · Giao dịch đã được xác nhận và lưu biên lai.</span>
+     </p>
+    ):(
+     <p className="hg-notice hg-notice--info">
+      <Info size={16} aria-hidden="true"/>
+      <span>Chưa thanh toán · Bạn có thể thanh toán trực tuyến qua VNPay / MoMo bên dưới.</span>
+     </p>
+    )}
     <p className="hg-booking__muted">Yêu cầu đặc biệt: {b.notes||'Không có'} · không đồng nghĩa đã được cơ sở chấp thuận.</p>
     {!partner&&<p className="hg-booking__muted">Liên hệ của đơn: {b.customerName} · {b.customerEmail} · {b.customerPhone}</p>}
    </div>
    <div className="hg-booking__price">
-    <HotelPriceBreakdown quote={s.quote}/>
+    <HotelPriceBreakdown quote={s.quote} paid={isPaid}/>
    </div>
   </div>
   {error&&<p className="hg-notice hg-notice--error" role="alert"><AlertTriangle size={16} aria-hidden="true"/><span>{error}</span></p>}

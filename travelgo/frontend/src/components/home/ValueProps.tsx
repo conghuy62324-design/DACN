@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { ShieldCheck, Headphones, Percent, Sparkles, Phone, MessageSquare } from 'lucide-react';
 
 export const ValueProps: React.FC = () => {
@@ -68,13 +69,13 @@ export const ValueProps: React.FC = () => {
               <Phone className="w-4 h-4 text-orange-500" />
               <span>Hotline: 1900 1234</span>
             </a>
-            <button
-              onClick={() => alert('Đội ngũ tư vấn viên HuGo Travel sẵn sàng phục vụ quý khách qua Hotline 1900 1234!')}
+            <Link
+              to="/assistant"
               className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 bg-teal-500 hover:bg-teal-600 text-white px-6 py-3 rounded-full font-bold text-sm transition-colors shadow"
             >
               <MessageSquare className="w-4 h-4" />
               <span>Chat ngay</span>
-            </button>
+            </Link>
           </div>
         </div>
       </div>

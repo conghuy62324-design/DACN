@@ -1,3 +1,5 @@
+import { QueryTypes } from 'sequelize';
+import { sequelize } from '../config/database.js';
 import { PlaceData, serializePlace } from '../services/placeService.js';
 import { PlaceRepository } from './placeRepository.js';
 
@@ -20,6 +22,39 @@ const databaseLoader: ApprovedPlaceLoader = async () => {
     totalPages = result.pages;
     page += 1;
   } while (page <= totalPages);
+
+  // Enrich hotel listings with verified star ratings from hotel_profiles and catalog_metadata (accommodationType, cuisines)
+  try {
+    const [starRows, metaRows] = await Promise.all([
+      sequelize.query<{ place_id: string; star_rating: number | null; verified: boolean }>(
+        `SELECT place_id, star_rating, (star_verified_at IS NOT NULL) AS verified FROM hotel_profiles WHERE star_rating IS NOT NULL`,
+        { type: QueryTypes.SELECT }
+      ).catch(() => []),
+      sequelize.query<{ id: string; catalog_metadata: any }>(
+        `SELECT id, catalog_metadata FROM places WHERE catalog_metadata IS NOT NULL AND catalog_metadata <> '{}'::jsonb`,
+        { type: QueryTypes.SELECT }
+      ).catch(() => []),
+    ]);
+    const starMap = new Map<string, { place_id: string; star_rating: number | null; verified: boolean }>(
+      starRows.map((r) => [r.place_id, r] as [string, { place_id: string; star_rating: number | null; verified: boolean }])
+    );
+    const metaMap = new Map<string, any>(
+      metaRows.map((r) => [r.id, r.catalog_metadata] as [string, any])
+    );
+    for (const p of places as any[]) {
+      const star = starMap.get(p.id);
+      if (star) {
+        p.hotelStarRating = Number(star.star_rating);
+        p.hotelStarVerified = Boolean(star.verified);
+      }
+      if (!p.catalogMetadata && metaMap.has(p.id)) {
+        p.catalogMetadata = metaMap.get(p.id);
+      }
+    }
+  } catch {
+    // optional enrichment tables may not exist in isolated minimal test schemas
+  }
+
   return places;
 };
 

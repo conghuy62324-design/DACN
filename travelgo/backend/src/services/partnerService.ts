@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { Booking, BlogPost, Business, BusinessMember, Place, Ticket, Tour } from '../models/index.js';
 import { HttpError } from '../utils/httpError.js';
 
@@ -24,18 +25,19 @@ export class PartnerService {
     const selected = businessId ? businesses.find((business) => business.id === businessId) : businesses[0];
     if (businessId && !selected) throw new HttpError(403, 'Bạn không có quyền truy cập cơ sở này', 'BUSINESS_ACCESS_DENIED');
     if (!selected) return { businesses: [], selectedBusiness: null, metrics: null };
-    const [totalBookings, pendingBookings, confirmedBookings, completedBookings, revenue, places, tours, tickets, blogs] = await Promise.all([
+    const [totalBookings, pendingBookings, confirmedBookings, completedBookings, revenue, confirmedRevenue, places, tours, tickets, blogs] = await Promise.all([
       Booking.count({ where: { businessId: selected.id } }),
       Booking.count({ where: { businessId: selected.id, bookingStatus: 'PENDING' } }),
       Booking.count({ where: { businessId: selected.id, bookingStatus: 'CONFIRMED' } }),
       Booking.count({ where: { businessId: selected.id, bookingStatus: 'COMPLETED' } }),
       Booking.sum('totalAmount', { where: { businessId: selected.id, bookingStatus: 'COMPLETED' } }),
+      Booking.sum('totalAmount', { where: { businessId: selected.id, bookingStatus: { [Op.in]: ['CONFIRMED', 'COMPLETED'] } } }),
       Place.count({ where: { businessId: selected.id } }),
       Tour.count({ where: { businessId: selected.id } }),
       Ticket.count({ where: { businessId: selected.id } }),
       BlogPost.count({ where: { businessId: selected.id } }),
     ]);
-    return { businesses, selectedBusiness: selected, metrics: { totalBookings, pendingBookings, confirmedBookings, completedBookings, revenue: Number(revenue || 0), places, tours, tickets, blogs, source: 'DATABASE' } };
+    return { businesses, selectedBusiness: selected, metrics: { totalBookings, pendingBookings, confirmedBookings, completedBookings, revenue: Number(revenue || 0), confirmedRevenue: Number(confirmedRevenue || 0), places, tours, tickets, blogs, source: 'DATABASE' } };
   }
 
   static async getBookings(userId: string, businessId: string, page = 1, limit = 20) {

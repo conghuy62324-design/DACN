@@ -2,18 +2,15 @@ import {CatalogBreadcrumb,CatalogFeedback,CatalogPageFilters,CatalogPagination,C
 import {cuisineLabels} from '../components/explore/ServiceFilters';
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { UtensilsCrossed, MapPin, Heart, Users, Sparkles } from 'lucide-react';
+import { UtensilsCrossed, MapPin, Heart, Sparkles } from 'lucide-react';
 import { RatingBadge } from '../components/common/RatingBadge';
-import { formatCurrencyVND } from '../utils/formatters';
 import { useFavorites } from '../context/FavoritesContext';
-import { useBooking } from '../context/BookingContext';
 import '../styles/hg-catalog.css';
 
 export const RestaurantsPage: React.FC = () => {
   const catalog=useCatalogPage('restaurant');
   const restaurants=catalog.items;
   const {toggleFavorite,isFavorite}=useFavorites();
-  const {openBooking}=useBooking();
 
   let list: React.ReactNode = null;
   if (catalog.loading) list = <CatalogSkeletonGrid label="Đang tải nhà hàng…"/>;
@@ -74,31 +71,16 @@ export const RestaurantsPage: React.FC = () => {
 
             <div className="hg-cat-card__foot">
               <div className="hg-cat-price">
-                <span className="hg-cat-price__label">Giá từ danh mục</span>
-                <span className="hg-cat-price__value">{rest.priceFrom==null?'Chưa có giá':formatCurrencyVND(rest.priceFrom)}</span>
-                <span className="hg-cat-price__note">Đơn vị giá chưa xác minh</span>
+                <span className="hg-cat-price__label">Thông tin tham khảo</span>
+                <span className="hg-cat-price__note">{rest.city || rest.province} · Mở cửa hàng ngày</span>
               </div>
               <div className="hg-cat-card__actions">
-                <Link to={`/places/${rest.id}`} className="hg-cat-btn hg-cat-btn--ghost hg-cat-btn--sm">
-                  Xem chi tiết
+                <Link to={`/tour-planner?mandatoryPlaceId=${encodeURIComponent(rest.id)}`} className="hg-cat-btn hg-cat-btn--ghost hg-cat-btn--sm">
+                  + Lịch trình
                 </Link>
-                <button
-                  type="button"
-                  disabled={rest.isDemo||rest.priceFrom==null}
-                  onClick={() =>
-                    openBooking({
-                      serviceType: 'restaurant',
-                      serviceId: rest.id,
-                      serviceName: rest.name,
-                      unitPrice: rest.priceFrom,
-                      imageUrl: rest.heroImage,
-                    })
-                  }
-                  className="hg-cat-btn hg-cat-btn--cta hg-cat-btn--sm"
-                >
-                  <Users size={16} aria-hidden="true" />
-                  <span>{rest.isDemo?'Chưa nhận đặt':'Đặt dịch vụ'}</span>
-                </button>
+                <Link to={`/places/${rest.id}`} className="hg-cat-btn hg-cat-btn--primary hg-cat-btn--sm">
+                  Xem thông tin
+                </Link>
               </div>
             </div>
           </article>
@@ -115,7 +97,7 @@ export const RestaurantsPage: React.FC = () => {
           <p className="hg-cat-eyebrow"><UtensilsCrossed size={16} aria-hidden="true"/>Ẩm thực ba miền</p>
           <h1 className="hg-cat-h1">Nhà hàng &amp; quán ăn</h1>
           <p className="hg-cat-lead">
-            Tìm quán ăn theo loại ẩm thực và ngân sách. Thực đơn, chất gây dị ứng và tình trạng bàn cần được nhà cung cấp xác nhận riêng.
+            Tổng hợp nhà hàng, quán ăn đặc sản nổi tiếng tại các điểm du lịch Việt Nam để bạn dễ dàng tham khảo địa chỉ, đánh giá và thêm vào lịch trình.
           </p>
         </div>
       </header>

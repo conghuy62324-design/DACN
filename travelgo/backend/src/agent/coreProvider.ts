@@ -20,10 +20,11 @@ export const NATIVE_MODEL_OPTIONS = {...CORE_MODEL_OPTIONS, num_predict: 256};
 export type CoreModelMetrics = Partial<Record<'total_duration'|'load_duration'|'prompt_eval_count'|'prompt_eval_duration'|'eval_count'|'eval_duration',number>>;
 export const CORE_DECISION_SCHEMA = { type: 'object', additionalProperties: false, required: ['kind', 'name'], properties: { kind: { type: 'string', enum: ['core'] }, name: { type: 'string', enum: CORE_OPERATIONS } } };
 /** Pure production serializer, also inspected offline without touching Ollama. */
-export function serializeCoreRequest(input:ProviderRequest){
+export function serializeCoreRequest(input:ProviderRequest, modelName = CORE_MODEL, numCtx = CORE_MODEL_OPTIONS.num_ctx){
  const schema=input.responseSchema===NATURAL_RESPONSE_SCHEMA||input.responseSchema===GROUNDED_RESPONSE_SCHEMA||input.responseSchema===MODEL_ADVISORY_SCHEMA||isTravelPlanSchema(input.responseSchema)?input.responseSchema:CORE_DECISION_SCHEMA;
- const options=input.profile==='native_consultation'&&schema!==CORE_DECISION_SCHEMA?NATIVE_MODEL_OPTIONS:CORE_MODEL_OPTIONS;
- const body=JSON.stringify({model:CORE_MODEL,stream:false,format:schema===CORE_DECISION_SCHEMA?'json':schema,options,messages:[{role:'system',content:input.system+(schema===CORE_DECISION_SCHEMA?'\nSelect one operation. Schema: ':'\nReturn JSON for schema: ')+JSON.stringify(schema)},...input.messages]});
+ const baseOptions=input.profile==='native_consultation'&&schema!==CORE_DECISION_SCHEMA?NATIVE_MODEL_OPTIONS:CORE_MODEL_OPTIONS;
+ const options={...baseOptions, num_ctx: numCtx};
+ const body=JSON.stringify({model:modelName,stream:false,format:schema===CORE_DECISION_SCHEMA?'json':schema,options,messages:[{role:'system',content:input.system+(schema===CORE_DECISION_SCHEMA?'\nSelect one operation. Schema: ':'\nReturn JSON for schema: ')+JSON.stringify(schema)},...input.messages]});
  if(Buffer.byteLength(JSON.stringify(input))>12288||Buffer.byteLength(body)>12288)throw new HttpError(400,'Yêu cầu quá dài.','AGENT_INPUT_TOKEN_LIMIT');return body;
 }
 export class CoreOllamaProvider implements LlmProvider {
@@ -32,13 +33,13 @@ export class CoreOllamaProvider implements LlmProvider {
     readonly kind = 'ollama' as const;
     private readonly baseUrl:string;
     constructor(private fetcher: typeof fetch = fetch, endpoint='http://127.0.0.1:11434',
-        private observe?: (metrics:CoreModelMetrics)=>void,private allowDockerHostGateway=false) { this.baseUrl=localOllamaUrl(endpoint,allowDockerHostGateway); }
+        private observe?: (metrics:CoreModelMetrics)=>void,private allowDockerHostGateway=false,private expectedDigest=CORE_DIGEST,private modelName=CORE_MODEL,private numCtx=CORE_MODEL_OPTIONS.num_ctx) { this.baseUrl=localOllamaUrl(endpoint,allowDockerHostGateway); }
     async generate(input: ProviderRequest, outer: AbortSignal) { const signal = AbortSignal.any([outer, AbortSignal.timeout(15000)]); try {
         signal.throwIfAborted();
         if (Buffer.byteLength(JSON.stringify(input)) > 12288)
             throw new HttpError(400, 'Yêu cầu quá dài.', 'AGENT_INPUT_TOKEN_LIMIT');
-        const body=serializeCoreRequest(input);
-        await assertOllamaReady({ baseUrl: this.baseUrl, model: CORE_MODEL, modelDigest: CORE_DIGEST,allowDockerHostGateway:this.allowDockerHostGateway }, this.fetcher, signal, CORE_MODEL_OPTIONS.num_ctx, () => { });
+        const body=serializeCoreRequest(input, this.modelName, this.numCtx);
+        await assertOllamaReady({ baseUrl: this.baseUrl, model: this.modelName, modelDigest: this.expectedDigest,allowDockerHostGateway:this.allowDockerHostGateway }, this.fetcher, signal, this.numCtx, () => { });
         signal.throwIfAborted();
         const schema = input.responseSchema === NATURAL_RESPONSE_SCHEMA || input.responseSchema === GROUNDED_RESPONSE_SCHEMA || input.responseSchema === MODEL_ADVISORY_SCHEMA || isTravelPlanSchema(input.responseSchema) ? input.responseSchema : CORE_DECISION_SCHEMA;
         const e = await externalJson(this.fetcher, this.baseUrl+'/api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body }, 65536);
@@ -46,7 +47,7 @@ export class CoreOllamaProvider implements LlmProvider {
             this.observe?.(Object.fromEntries(['total_duration','load_duration','prompt_eval_count','prompt_eval_duration','eval_count','eval_duration']
                 .filter(key=>Number.isSafeInteger(e?.[key])&&e[key]>=0).map(key=>[key,e[key]])));
         }catch{/* A metrics sink cannot change the provider decision. */}
-        if (e.done !== true || e.done_reason !== 'stop' || e.model!==undefined&&e.model!==CORE_MODEL ||
+        if (e.done !== true || e.done_reason !== 'stop' || e.model!==undefined&&e.model!==this.modelName ||
             e.message?.role !== 'assistant' || typeof e.message?.content !== 'string' ||
             e.message.tool_calls!=null&&(!Array.isArray(e.message.tool_calls)||e.message.tool_calls.length))
             throw Error('INVALID_ENVELOPE');
@@ -81,9 +82,13 @@ export function configuredCoreProvider(env: NodeJS.ProcessEnv = process.env, fet
             return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL);
         }catch{return new UnconfiguredLlmProvider();}
     }
+    const isLocalDev = env.NODE_ENV === 'development' && !env.TRAVELGO_DEPLOYMENT_MODE;
+    const localDevModel = isLocalDev && env.OLLAMA_MODEL?.trim() ? env.OLLAMA_MODEL.trim() : CORE_MODEL;
+    const localDevDigest = isLocalDev && /^[a-f0-9]{64}$/.test(env.OLLAMA_MODEL_DIGEST || '') ? env.OLLAMA_MODEL_DIGEST! : CORE_DIGEST;
+    const localDevCtx = isLocalDev ? 4096 : CORE_MODEL_OPTIONS.num_ctx;
     if(env.AGENT_CORE_LLM_ENABLED==='true'&&env.LLM_LIVE_ENABLED==='true'&&env.LLM_USAGE_APPROVED==='true'&&
-        env.LLM_PROVIDER==='ollama'&&env.OLLAMA_LOCAL_ONLY_CONFIRMED==='true'&&env.OLLAMA_MODEL===CORE_MODEL&&env.OLLAMA_MODEL_DIGEST===CORE_DIGEST){
-        try{const demo=env.TRAVELGO_DEPLOYMENT_MODE==='local-demo-2142';if(demo)assertLocalDemoModelActivation(env);return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL,undefined,demo);}
+        env.LLM_PROVIDER==='ollama'&&env.OLLAMA_LOCAL_ONLY_CONFIRMED==='true'&&env.OLLAMA_MODEL===localDevModel&&env.OLLAMA_MODEL_DIGEST===localDevDigest){
+        try{const demo=env.TRAVELGO_DEPLOYMENT_MODE==='local-demo-2142';if(demo)assertLocalDemoModelActivation(env);return new CoreOllamaProvider(fetcher,env.OLLAMA_BASE_URL,undefined,demo,localDevDigest,localDevModel,localDevCtx);}
         catch{/* Invalid endpoint leaves the provider disabled. */}
     }
     return new UnconfiguredLlmProvider();

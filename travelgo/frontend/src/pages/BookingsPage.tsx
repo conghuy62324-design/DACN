@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   Clock,
   Compass,
+  CreditCard,
   Loader2,
+  Printer,
   ReceiptText,
   Search,
   SearchX,
@@ -16,6 +18,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { HotelBookingSummary } from '../components/hotels/HotelBookingSummary';
+import { PaymentGatewayModal } from '../components/booking/PaymentGatewayModal';
+import { printBookingInvoicePdf } from '../utils/reportExport';
 import { AccountShell } from '../components/account/AccountShell';
 import { AccountLoadError, AccountState } from '../components/account/AccountState';
 import { friendlyError } from '../components/account/accountErrors';
@@ -69,7 +73,7 @@ function StatusPill({ status }: { status: string }) {
   );
 }
 
-function ServiceBookingCard({ booking: b, onCancel }: { booking: Booking; onCancel: (id: string) => Promise<void> }) {
+function ServiceBookingCard({ booking: b, onCancel, onPay }: { booking: Booking; onCancel: (id: string) => Promise<void>; onPay: (b: Booking) => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -165,11 +169,23 @@ function ServiceBookingCard({ booking: b, onCancel }: { booking: Booking; onCanc
       )}
       <div className="hg-acc-order__foot">
         <span>Ngày đặt: {new Date(b.createdAt).toLocaleDateString('vi-VN')}</span>
-        {cancellable && !confirming && (
-          <button type="button" className="hg-acc-btn hg-acc-btn--danger" onClick={() => setConfirming(true)}>
-            Hủy dịch vụ
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          {cancellable && String(b.paymentStatus).toLowerCase() !== 'paid' && (
+            <button type="button" className="hg-acc-btn hg-acc-btn--cta" onClick={() => onPay(b)}>
+              <CreditCard size={15} aria-hidden="true" />
+              <span>Thanh toán VNPay / MoMo</span>
+            </button>
+          )}
+          <button type="button" className="hg-acc-btn hg-acc-btn--outline" onClick={() => printBookingInvoicePdf(b)}>
+            <Printer size={15} aria-hidden="true" />
+            <span>In hóa đơn PDF</span>
           </button>
-        )}
+          {cancellable && !confirming && (
+            <button type="button" className="hg-acc-btn hg-acc-btn--danger" onClick={() => setConfirming(true)}>
+              Hủy dịch vụ
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );
@@ -198,6 +214,7 @@ export const BookingsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | Booking['serviceType']>('ALL');
   const [query, setQuery] = useState('');
+  const [payingBooking, setPayingBooking] = useState<Booking | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -350,16 +367,29 @@ export const BookingsPage: React.FC = () => {
           <div className="hg-acc-list">
             {visible.map((b) =>
               b.hotelStay ? (
-                <HotelBookingSummary
-                  key={b.id}
-                  booking={b}
-                  onCancel={async (id) => {
-                    const result = await BookingService.cancelBooking(id);
-                    setBookings((items) => items.map((item) => (item.id === id ? result : item)));
-                  }}
-                />
+                <div key={b.id} className="space-y-2">
+                  <HotelBookingSummary
+                    booking={b}
+                    onCancel={async (id) => {
+                      const result = await BookingService.cancelBooking(id);
+                      setBookings((items) => items.map((item) => (item.id === id ? result : item)));
+                    }}
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', paddingBottom: 4 }}>
+                    {!['CANCELLED', 'REJECTED', 'COMPLETED'].includes(b.bookingStatus) && String(b.paymentStatus).toLowerCase() !== 'paid' && (
+                      <button type="button" className="hg-acc-btn hg-acc-btn--cta" onClick={() => setPayingBooking(b)}>
+                        <CreditCard size={15} aria-hidden="true" />
+                        <span>Thanh toán VNPay / MoMo</span>
+                      </button>
+                    )}
+                    <button type="button" className="hg-acc-btn hg-acc-btn--outline" onClick={() => printBookingInvoicePdf(b)}>
+                      <Printer size={15} aria-hidden="true" />
+                      <span>In hóa đơn PDF</span>
+                    </button>
+                  </div>
+                </div>
               ) : (
-                <ServiceBookingCard key={b.id} booking={b} onCancel={handleCancelBooking} />
+                <ServiceBookingCard key={b.id} booking={b} onCancel={handleCancelBooking} onPay={(bk) => setPayingBooking(bk)} />
               ),
             )}
           </div>
@@ -374,6 +404,14 @@ export const BookingsPage: React.FC = () => {
       description="Theo dõi trạng thái đơn khách sạn, tour, nhà hàng và vé bạn đã đặt."
     >
       {content}
+      <PaymentGatewayModal
+        open={!!payingBooking}
+        booking={payingBooking}
+        onClose={() => setPayingBooking(null)}
+        onPaid={(id) => {
+          setBookings((prev) => prev.map((item) => (item.id === id ? { ...item, paymentStatus: 'paid' as any } : item)));
+        }}
+      />
     </AccountShell>
   );
 };

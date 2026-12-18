@@ -6,10 +6,13 @@ import { errorHandler } from './middlewares/errorHandler.js';
 import { ENV } from './config/env.js';
 import {startReviewInsightWorker} from './services/reviewInsightService.js';
 import {siwcCallback} from './agent/siwcLocal.js';
+import { UPLOADS_ROOT } from './services/storageService.js';
+import { startBookingExpiryWorker } from './services/bookingExpiryJob.js';
 
 const app = express();
 startReviewInsightWorker();
 startTravelWebWorker();
+startBookingExpiryWorker();
 
 // Middlewares
 app.use(cors({
@@ -21,8 +24,8 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key','If-Match'],
 }));
 
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Request logger
 app.use((req, res, next) => {
@@ -50,6 +53,9 @@ app.get('/', (req, res) => {
     ],
   });
 });
+
+// Serve uploaded media files statically (Local Storage Driver; S3/Cloudinary use absolute URLs)
+app.use('/uploads', express.static(UPLOADS_ROOT, { maxAge: '7d' }));
 
 // Mount API routes
 app.use('/api', apiRouter);

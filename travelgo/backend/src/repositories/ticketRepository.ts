@@ -13,8 +13,8 @@ export class TicketRepository {
     if (query.status) where.status = query.status;
     if (query.type && query.type !== 'all') where.type = query.type;
     const geography:any[]=[];
-    if(query.fromCity&&query.fromCity!=='all')geography.push(resolveLocation(query.fromCity)?locationWhere(query.fromCity,'Ticket.departureCity'):{departureCity:searchLike(query.fromCity)});
-    if(query.toCity&&query.toCity!=='all')geography.push(resolveLocation(query.toCity)?locationWhere(query.toCity,'Ticket.arrivalCity'):{arrivalCity:searchLike(query.toCity)});
+    if(query.fromCity&&query.fromCity!=='all')geography.push(resolveLocation(query.fromCity)?locationWhere(query.fromCity,'Ticket.departure_city'):{departureCity:searchLike(query.fromCity)});
+    if(query.toCity&&query.toCity!=='all')geography.push(resolveLocation(query.toCity)?locationWhere(query.toCity,'Ticket.arrival_city'):{arrivalCity:searchLike(query.toCity)});
     if(geography.length)where[Op.and]=geography;
     if (query.maxPrice) where.price = { [Op.lte]: query.maxPrice };
     if (query.search) where.title = searchLike(query.search);

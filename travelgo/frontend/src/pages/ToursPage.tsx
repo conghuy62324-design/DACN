@@ -12,8 +12,10 @@ import {
   Route,
 } from 'lucide-react';
 import { TourService } from '../services/tourService';
-import { TourPackage } from '../types';
+import { PlaceService } from '../services/placeService';
+import { TourPackage, Place } from '../types';
 import { useTelemetry } from '../context/TelemetryContext';
+import { TourItineraryMap } from '../components/tours/TourItineraryMap';
 import {CatalogBreadcrumb,CatalogSkeletonGrid,CatalogState,catalogErrorText} from '../components/explore/CatalogPageFilters';
 import '../styles/hg-catalog.css';
 
@@ -21,6 +23,9 @@ export const ToursPage: React.FC = () => {
   const navigate = useNavigate();
   const { track } = useTelemetry();
   const [tours, setTours] = useState<TourPackage[]>([]);
+  const [mapPlaces, setMapPlaces] = useState<Place[]>([]);
+  const [showMap, setShowMap] = useState(true);
+  const [selectedMapPlaceId, setSelectedMapPlaceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -41,6 +46,12 @@ export const ToursPage: React.FC = () => {
   useEffect(() => {
     fetchTours();
   }, [selectedCity, selectedCategory, selectedDuration, sortBy]);
+
+  useEffect(() => {
+    PlaceService.getPlaces(selectedCity && selectedCity !== 'all' ? { city: selectedCity } : undefined)
+      .then((items) => setMapPlaces(items))
+      .catch(() => setMapPlaces([]));
+  }, [selectedCity]);
 
   const fetchTours = async () => {
     setLoading(true);
@@ -291,9 +302,32 @@ export const ToursPage: React.FC = () => {
 
         <section aria-label="Danh sách tour">
           <div className="hg-cat-resultbar">
-            <h2 className="hg-cat-h2">Tour phù hợp</h2>
-            <p className="hg-cat-count" role="status">{loading ? 'Đang tải…' : error ? '' : `${tours.length} tour`}</p>
+            <h2 className="hg-cat-h2">Lịch trình &amp; Tour tham khảo</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button
+                type="button"
+                onClick={() => setShowMap((v) => !v)}
+                className="hg-cat-btn hg-cat-btn--outline hg-cat-btn--sm"
+              >
+                <MapPin size={15} aria-hidden="true" />
+                {showMap ? 'Ẩn bản đồ gợi ý' : 'Hiện bản đồ gợi ý địa điểm'}
+              </button>
+              <p className="hg-cat-count" role="status">{loading ? 'Đang tải…' : error ? '' : `${tours.length} lịch trình`}</p>
+            </div>
           </div>
+
+          {showMap && mapPlaces.length > 0 && (
+            <div style={{ marginBottom: 20 }}>
+              <TourItineraryMap
+                destinationCity={selectedCity && selectedCity !== 'all' ? (mapPlaces[0]?.city || selectedCity.replace(/^destination:/, '')) : 'Việt Nam'}
+                places={mapPlaces}
+                selectedPlaceId={selectedMapPlaceId}
+                onSelectPlace={(p) => setSelectedMapPlaceId(p.id)}
+                height={380}
+              />
+            </div>
+          )}
+
           {list}
         </section>
       </div>

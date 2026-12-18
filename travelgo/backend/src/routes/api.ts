@@ -22,6 +22,11 @@ import customerMemoryRoutes from './customerMemoryRoutes.js';
 import agentRoutes from './agentRoutes.js';
 import mapsRoutes from './mapsRoutes.js';
 import publicAgentRoutes from './publicAgentRoutes.js';
+import communityRoutes from './communityRoutes.js';
+import travelMapRoutes from './travelMapRoutes.js';
+import paymentRoutes from './paymentRoutes.js';
+import uploadRoutes from './uploadRoutes.js';
+import directChatRoutes from './directChatRoutes.js';
 import { sequelize } from '../config/database.js';
 import {publicHotels,hotelMedia} from './hotelRoutes.js';
 import webFoundationRoutes from './webFoundationRoutes.js';
@@ -65,6 +70,11 @@ router.use('/agent/language',languageMemoryRoutes);
 router.use('/admin/language-lexicon',languageLexiconRoutes);
 router.use('/maps', mapsRoutes);
 router.use('/public-agent', publicAgentRoutes);
+router.use('/community', communityRoutes);
+router.use('/travel-map', travelMapRoutes);
+router.use('/payments', paymentRoutes);
+router.use('/uploads', uploadRoutes);
+router.use('/direct-chat', directChatRoutes);
 
 export default router;
 
