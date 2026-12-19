@@ -1,0 +1,12 @@
+# Disposable-test candidate: reuses the already pulled PostgreSQL 15/PostGIS image.
+FROM postgis/postgis:15-3.4-alpine@sha256:d96be3a9c16d44e22d34d5c7b6e85be8875addf672672c6cd38171ea6055a94a AS vector-build
+RUN apk add --no-cache build-base git \
+ && git clone --depth 1 --branch v1.0.0 https://github.com/pgvector/pgvector.git /tmp/pgvector \
+ && test "$(git -C /tmp/pgvector rev-parse HEAD)" = "5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc" \
+ && make -C /tmp/pgvector with_llvm=no \
+ && make -C /tmp/pgvector with_llvm=no install
+
+FROM postgis/postgis:15-3.4-alpine@sha256:d96be3a9c16d44e22d34d5c7b6e85be8875addf672672c6cd38171ea6055a94a
+COPY --from=vector-build /usr/local/lib/postgresql/vector.so /usr/local/lib/postgresql/vector.so
+COPY --from=vector-build /usr/local/share/postgresql/extension/vector* /usr/local/share/postgresql/extension/
+# Never point this image at protected TravelGo volumes. Create a fresh disposable DB.

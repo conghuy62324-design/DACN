@@ -1,0 +1,25 @@
+import { Router } from 'express';
+import { AdminController } from '../controllers/adminController.js';
+import { AdminResourceController } from '../controllers/adminResourceController.js';
+import { authenticate, requireAdminPermission } from '../middlewares/authMiddleware.js';
+import {managementHotels} from './hotelRoutes.js';
+
+const router = Router();
+router.use(authenticate);
+router.use('/hotels',managementHotels(true));
+router.get('/dashboard',requireAdminPermission('VIEW_ANALYTICS'), AdminController.dashboard);
+router.get('/partners/pending',requireAdminPermission('MANAGE_PARTNERS'), AdminController.pendingPartnerApplications);
+router.get('/partner-applications',requireAdminPermission('MANAGE_PARTNERS'), AdminController.partnerApplications);
+router.patch('/partners/:id/approval',requireAdminPermission('MANAGE_PARTNERS'), AdminController.decidePartnerApplication);
+router.get('/businesses',requireAdminPermission('MANAGE_PARTNERS'), AdminController.businesses);
+router.get('/bookings',requireAdminPermission('MANAGE_BOOKINGS'), AdminController.bookings);
+router.get('/places',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.listPlaces);
+router.get('/places/:id',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.getPlace);
+router.patch('/places/:id/status',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.moderatePlace);
+router.get('/tours',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.listTours);
+router.get('/tours/:id',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.getTour);
+router.patch('/tours/:id/status',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.moderateTour);
+router.get('/blogs',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.listBlogs);
+router.get('/blogs/:id',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.getBlog);
+router.patch('/blogs/:id/status',requireAdminPermission('MANAGE_WEBSITE_CONTENT'), AdminResourceController.moderateBlog);
+export default router;

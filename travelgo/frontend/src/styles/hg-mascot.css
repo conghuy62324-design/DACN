@@ -1,0 +1,162 @@
+/* Linh vật robot HuGo — nút mở trợ lý (thay .hg-chat-launch). Bảng màu "Nhiệt đới". */
+.hg-mascot {
+  --hgm-size: 72px;
+  position: fixed;
+  z-index: 1200;
+  right: 24px;
+  bottom: 20px;
+  width: var(--hgm-size);
+  height: var(--hgm-size);
+  font-family: var(--hg-font, 'Be Vietnam Pro', system-ui, sans-serif);
+  /* Nâng lên khi ô tìm kiếm trang chủ chiếm góc dưới (điện thoại) — giá trị do HuGoMascot.tsx đo */
+  translate: 0 calc(-1 * var(--hgm-lift, 0px));
+  transition: translate .3s ease;
+}
+@media (prefers-reduced-motion: reduce) { .hg-mascot { transition: none; } }
+
+/* ---------- Robot ---------- */
+.hg-mascot-bot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hg-mascot-bot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 1.5px #ffffffd9) drop-shadow(0 5px 8px #1e293b40);
+}
+.hg-mascot-bot:focus-visible {
+  outline: 3px solid var(--hgt-sun, #ffb627);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px #1e293b;
+}
+
+.hg-m-shell { fill: #00a6a6; stroke: #1e293b; stroke-width: 3; }
+.hg-m-shadow { fill: #1e293b; opacity: .18; }
+.hg-m-body, .hg-m-head, .hg-m-arm, .hg-m-eyes, .hg-m-glow, .hg-m-shadow { transform-box: view-box; }
+.hg-m-body { animation: hgm-bob 2.8s ease-in-out infinite; }
+.hg-m-shadow { transform-origin: 60px 115px; animation: hgm-shadow 2.8s ease-in-out infinite; }
+.hg-m-head { transform-origin: 60px 78px; transition: transform .35s cubic-bezier(.34, 1.56, .64, 1); }
+.hg-m-eyes { transform-origin: 60px 47px; animation: hgm-blink 4.6s infinite; }
+.hg-m-glow { transform-origin: 60px 8px; opacity: .45; animation: hgm-glow 1.6s ease-in-out infinite; }
+.hg-m-arm { transform-origin: 90px 88px; transform: rotate(16deg); transition: transform .3s ease; }
+
+/* Chào / nói: vẫy tay. Rê chuột / focus: nghiêng đầu + vẫy. */
+.hg-mascot.is-waving .hg-m-arm,
+.hg-mascot-bot:hover .hg-m-arm,
+.hg-mascot-bot:focus-visible .hg-m-arm { animation: hgm-wave .62s ease-in-out infinite; }
+.hg-mascot-bot:hover .hg-m-head,
+.hg-mascot-bot:focus-visible .hg-m-head { transform: rotate(-8deg); }
+.hg-mascot-bot:active svg { transform: scale(.94); }
+
+@keyframes hgm-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3.5px); } }
+@keyframes hgm-shadow { 0%, 100% { transform: scaleX(1); opacity: .18; } 50% { transform: scaleX(.82); opacity: .11; } }
+@keyframes hgm-blink { 0%, 93%, 100% { transform: scaleY(1); } 95.5% { transform: scaleY(.1); } }
+@keyframes hgm-glow { 0%, 100% { transform: scale(.7); opacity: .15; } 50% { transform: scale(1.45); opacity: .55; } }
+@keyframes hgm-wave { 0%, 100% { transform: rotate(2deg); } 50% { transform: rotate(38deg); } }
+
+/* ---------- Bong bóng thoại ---------- */
+.hg-mascot-bubble {
+  position: absolute;
+  right: calc(var(--hgm-size) * .3);
+  bottom: calc(100% + 12px);
+  display: flex;
+  align-items: flex-start;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 32px));
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 10px 28px #1e293b2e, 0 2px 6px #1e293b14;
+  transform-origin: 85% 100%;
+  animation: hgm-pop .42s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+.hg-mascot-bubble::after {
+  content: '';
+  position: absolute;
+  right: 20px;
+  top: calc(100% - 1px);
+  border: 8px solid transparent;
+  border-top: 9px solid #fff;
+  border-bottom: 0;
+  filter: drop-shadow(0 3px 2px #1e293b14);
+}
+.hg-mascot-say {
+  position: relative;
+  z-index: 1;
+  padding: 11px 4px 11px 15px;
+  border: 0;
+  border-radius: 16px 0 0 16px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #1e293b;
+  text-align: left;
+  cursor: pointer;
+}
+.hg-mascot-say:hover { color: #007a7a; }
+.hg-mascot-mute {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 6px 6px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-family: inherit;
+  font-size: 19px;
+  line-height: 1;
+  color: #5b7480;
+  cursor: pointer;
+}
+.hg-mascot-mute:hover { background: #e0f4f4; color: #1e293b; }
+.hg-mascot-say:focus-visible,
+.hg-mascot-mute:focus-visible { outline: 2px solid #00a6a6; outline-offset: -2px; }
+
+@keyframes hgm-pop {
+  0% { opacity: 0; transform: translateY(6px) scale(.6); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- Không làm phiền: ẩn khi đang mở menu / drawer / hộp thoại ---------- */
+body:has(.hg-drawer-layer, .hg-dialog-layer, .hgbo-navdrawer, .hgbo-drawer) .hg-mascot { display: none; }
+
+/* Trang có thanh dính đáy: đứng trên thanh đó. */
+body:has(.hgp-selbar, .hgbo-savebar, .hgbo-changebar.is-sticky) .hg-mascot { bottom: 88px; }
+
+/* ---------- Điện thoại ---------- */
+@media (max-width: 639px) {
+  .hg-mascot {
+    --hgm-size: 56px;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  body:has(.hgp-selbar, .hgbo-savebar, .hgbo-changebar.is-sticky) .hg-mascot { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .hg-mascot-say { font-size: 14px; padding: 10px 2px 10px 13px; }
+  .hg-mascot-bubble { right: 4px; }
+}
+
+/* ---------- Giảm chuyển động: đứng yên ---------- */
+/* Máy bật "giảm chuyển động": vẫn nhún (chậm hơn), chớp mắt, ăng-ten sáng, vẫy tay ngắn khi chào/gợi ý
+   (người dùng muốn robot có cử động cả trên máy tắt hiệu ứng Windows). */
+@media (prefers-reduced-motion: reduce) {
+  /* nhún chậm và nhẹ hơn */
+  .hg-m-body, .hg-m-shadow { animation-duration: 4.5s; }
+}
+
+/* Khu quản lý (admin / đối tác / cấp cứu): ẩn robot và nút chat — trang làm việc, robot che nút "Gọi lại" ở trang cấp cứu */
+body:has(.hgbo-nav) .hg-mascot { display: none !important; }

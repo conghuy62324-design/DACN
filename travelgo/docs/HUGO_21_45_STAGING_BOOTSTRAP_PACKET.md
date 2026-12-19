@@ -1,0 +1,30 @@
+# TASK21.45 — isolated GPU staging bootstrap packet
+
+30/11/2026 ICT. **Prepared source and SQL only. Do not execute this packet without separate owner approval for a named host, database and credentials.** No staging DB, role, stack, network or volume exists from this task.
+
+## Exact identity and order
+
+| Field | Required value |
+| --- | --- |
+| Deployment mode / Docker project | `gpu-stage-2144` / `hugo_2144_gpu_stage` |
+| DB / sentinel | `hugo_2144_gpu_stage` / `hugotravel-2144-gpu-stage-v1` |
+| DB host / port inside Compose | `postgres:5432` |
+| Roles | `stage_2144_migrator`, `stage_2144_runtime`, `stage_2144_agent_state`, `stage_2144_review_worker` |
+| Private ingress | loopback `127.0.0.1:18446` by default; no DB/Ollama/API host port |
+| Migration 22 SHA-256 | `915f18550888e8ea2e43bf6875318114027dc84437f5e70df58095cf87070d7f` |
+| Source migration ledger fingerprint | `c0831cd8a990aa60ef3aa7a98e8ddc612f88f86b1f78f86e36abfeb959b833b2` (sorted filename/hash lines) |
+
+1. On a newly approved cluster, a one-time operator inspects the empty target and runs [00_operator_bootstrap.sql](../database/gpu_stage_2144/00_operator_bootstrap.sql) on maintenance DB `postgres`. This creates only the four named roles and new DB, sets the exact DB comment sentinel, and revokes PUBLIC database access. LOGIN passwords remain NULL. The operator then connects to the new DB and runs [01_operator_extension.sql](../database/gpu_stage_2144/01_operator_extension.sql) for PostGIS. The bootstrap operator is separate from every runtime role.
+2. Provision a private, exact JSON identity file with the fields in `GPU_STAGE_IDENTITY` and restricted filesystem ACL. Provision separate private DB credentials; never place them in Compose, Git or reports. The migrator alone receives a short-lived password and its temporary CREATEROLE attribute. The migration runner requires `NODE_ENV=production`, `--gpu-stage-2144 --include-hotel-lock-pilot --apply`, exact identity file, DB role/sentinel verified from PostgreSQL, and a separate short-lived `GPU_STAGE_MIGRATION_APPROVAL_FILE`. Its approval JSON has exactly `id=TASK21.45-GPU-STAGING-MIGRATION-APPLY`, `project`, `database`, `sentinel`, `purpose=MIGRATIONS_01_22`, and `expiresAt` within two hours. This file is intentionally absent.
+3. Run unchanged migrations 01–22 only on the new database. The runner verifies the compiled 22-file source fingerprint before any connection or write. Migration 22 uses the existing reviewed handoff helper, temporarily grants `hotel_lock_owner` to the migrator, then revokes that membership. Verify every ledger filename/checksum against the source and 22/22 count. No SQL from `database/local_demo_extensions` belongs here.
+4. The approved operator runs [02_post_migration_acl.sql](../database/gpu_stage_2144/02_post_migration_acl.sql) after ledger 22/22. This grants application SELECT only on public tables and enforces transaction read-only by default; Agent receives only `agent_reliability` function EXECUTE and ledger SELECT; Worker receives only sanitized published-review views and bounded queue/insight/event/state grants. It revokes public schema CREATE and raw users/reviews/bookings access to Worker, then removes migrator LOGIN/CREATEROLE. Set the coordination key fingerprint using a separate private operator step; this packet contains no key.
+5. A later, separately approved model trial may apply [03_model_trial_cap.sql](../database/gpu_stage_2144/03_model_trial_cap.sql) once. It creates a distinct 24-call cumulative claim table/function, checks an active provider lease token, serializes admissions, and grants EXECUTE only to Agent state. The function uses fixed `pg_catalog,pg_temp` search path and no PUBLIC EXECUTE. **It is not wired to the provider in this task; Qwen remains OFF.** Real PostgreSQL tests for concurrent claims, replay, restart persistence, failure accounting, cap exhaustion and lease fencing remain mandatory before wiring or activation.
+6. Worker remains OFF. Its source activation gate requires a separate private approval JSON (`TASK21.45-GPU-STAGING-WORKER-TRIAL`, project/DB/sentinel/role, 1–3 exact UUID scopes, expiry ≤2 hours). Native ACL denials, a bounded published-review job, attribution/invalidation, retry/heartbeat, restart and cancellation must pass before ON. No pruning or external refresh is authorized.
+
+## Compose and frontend gates
+
+[Base Compose](../deploy/compose.gpu-staging.candidate.yml) is model OFF and Worker OFF; Ollama has no GPU reservation or required external model volume. The backend shares Ollama's network namespace so it can use a loopback provider, and the gateway addresses `ollama:5000`. `depends_on` waits for Ollama health and requests backend restart on Compose-managed Ollama updates. An unplanned Ollama restart still needs a real namespace/recovery test; static config cannot prove it. [Optional model override](../deploy/compose.gpu-staging.model-trial.override.yml) adds GPU reservation and an approved external model volume only after separate authorization.
+
+Build frontend with `DEMO_HOTEL_UI=true` and `GPU_STAGING_READ_ONLY=true`; verify image labels `org.hugo.frontend.hotel_ui=true` and `org.hugo.frontend.staging_read_only=true`. Backend uses `HOTEL_STAGE_READ_ENABLED=true`, `WEB_FOUNDATION_ENABLED=true`, `STAGE_SYNTHETIC_CATALOG_ENABLED=true`, and retains `HOTEL_STAY_BOOKING_ENABLED=false`. Stage catalog visibility is exact-profile only; production demo publication flags remain false. Partner/Admin Hotel pages show a read-only notice and prevent their Hotel writes; checkout's existing `bookingEnabled=false` leaves booking unavailable. Other write routes are constrained by the staging runtime's PostgreSQL read-only role and require future UI review before any public staging acceptance.
+
+No host resource, TLS, fixture, synthetic account, image digest, effective ACL or HTTP acceptance is claimed here. Before a staging run, approve and verify the exact target, private TLS, images, role bootstrap, synthetic fixture bounds, migration application, backup/rollback and native negative tests. Preserve the existing local demo throughout.

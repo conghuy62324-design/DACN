@@ -1,0 +1,198 @@
+/* Override legacy shell and hotel rules only on this component. */
+:root :global(.hg-app.hg-scope) .banner[data-testid],
+.retry, .settings {
+  --mint: #79ebd3;
+  --divider: rgb(121 235 211 / 55%);
+  --bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  position: fixed;
+  inset: auto auto var(--bottom) 24px;
+  z-index: var(--hg-z-sticky, 30);
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #004d49;
+  color: #fff;
+  box-shadow: 0 12px 40px rgb(0 35 32 / 18%);
+  font-family: var(--hg-font, 'Be Vietnam Pro', sans-serif);
+  text-align: left;
+}
+
+:root :global(.hg-app.hg-scope) .banner[data-testid], .retry {
+  --pad: 26px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(664px, 100vw - 132px);
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - var(--bottom) - 84px);
+  max-height: max(112px, 100dvh - var(--bottom) - 108px);
+  padding: var(--pad);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mint) #003d3a;
+  animation: enter 300ms cubic-bezier(.16,1,.3,1) both;
+}
+:root :global(.hg-app.hg-scope) .banner[data-closing=true] {
+  pointer-events: none;
+  animation: leave 180ms ease-out both;
+}
+.intro { position: relative; padding-right: var(--pad); isolation: isolate }
+.contours {
+  position: absolute;
+  left: calc(-1 * var(--pad));
+  bottom: calc(-1 * var(--pad));
+  width: 100%;
+  max-height: 142px;
+  opacity: .13;
+  z-index: -1;
+  color: var(--mint);
+  pointer-events: none;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 3px;
+  font-weight: 700;
+}
+.brand svg, .arrow, .spinner, .settings svg { color: var(--mint) }
+.banner[data-testid] .intro h2 {
+  margin: 14px 0 7px;
+  color: #fff;
+  font-size: 26px;
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -.035em;
+}
+.banner[data-testid] .intro p, .retry p {
+  margin: 0;
+  color: #d2eae6;
+  font-size: 15px;
+  line-height: 1.6;
+  font-weight: 400;
+}
+.details { margin: 4px 0 -10px }
+.details summary, .settings, .retry button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  width: fit-content;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--mint);
+  font-size: 14px;
+  font-weight: 600;
+  list-style: none;
+}
+.details summary::-webkit-details-marker { display: none }
+.details summary:hover { text-decoration: underline; text-underline-offset: 4px }
+.details summary svg { transition: transform .2s ease }
+.details[open] summary svg { transform: rotate(180deg) }
+.banner[data-testid] .details p { font-size: 14px; padding: 0 0 10px }
+.actions {
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  border-left: 1px solid var(--divider);
+  padding-left: var(--pad);
+}
+.banner[data-testid] .actions button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px;
+  min-height: 56px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  color: #fff;
+  text-align: left;
+  font: 600 16px/1.45 var(--hg-font, 'Be Vietnam Pro', sans-serif);
+  cursor: pointer;
+  transition: color .2s ease, background-color .2s ease;
+}
+.banner[data-testid] .actions button + button { border-top: 1px solid var(--divider) }
+.banner[data-testid] .actions button:disabled { opacity: 1; cursor: progress }
+.actions svg, .failure svg { flex-shrink: 0 }
+.arrow { transition: transform .2s ease }
+.spinner { animation: spin .8s linear 3 }
+.banner[data-testid] .failure {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 10px;
+  background: rgb(255 100 100 / 12%);
+  color: #ffd2ce;
+  border-left: 3px solid #ff8a80;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 12px;
+  margin: 18px 0 0;
+}
+:root :global(.hg-app.hg-scope) .retry {
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  max-width: 480px;
+  background: #003d3a;
+}
+.retry button { grid-column: 2; text-decoration: underline; border-radius: 0 }
+.settings { padding: 0 15px; background: #003d3a; color: #fff; font-size: 13px }
+.banner :is(summary,button):focus-visible, .settings:focus-visible, .retry button:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -3px;
+}
+.banner:focus-visible { outline: 2px solid var(--mint); outline-offset: -4px }
+@media (hover:hover) and (pointer:fine) {
+  .banner[data-testid] .actions button:enabled:hover { background: rgb(255 255 255 / 8%); color: var(--mint) }
+  .actions button:enabled:hover .arrow { transform: translateX(4px) }
+  .settings:hover { background: #004d49 }
+}
+@keyframes enter { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: none } }
+@keyframes leave { to { opacity: 0 } }
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (max-width: 795px) {
+  :root :global(.hg-app.hg-scope) .banner[data-testid] { --pad: 22px }
+  .banner[data-testid] .actions button { font-size: 15px }
+}
+@media (max-width: 731px) {
+  :root :global(.hg-app.hg-scope) .banner[data-testid], :root :global(.hg-app.hg-scope) .retry {
+    --pad: 19px;
+    --bottom: calc(104px + var(--extra, 0px) + var(--bar, 0px) + env(safe-area-inset-bottom, 0px));
+    inset: auto 14px var(--bottom);
+    width: auto;
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :root :global(.hg-app.hg-scope) .retry { grid-template-columns: auto 1fr }
+  .settings { left: 14px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)) }
+  .intro { padding-right: 0 }
+  .banner[data-testid] .intro h2 { margin-top: 10px; font-size: 22px }
+  .banner[data-testid] .intro p { font-size: 14px }
+  .details { margin: 0 }
+  .actions { padding: 0; border: 0; border-top: 1px solid var(--divider) }
+  .contours { bottom: -187px; width: 84% }
+  .banner[data-testid] .actions button { padding-inline: 3px }
+}
+@media (max-width: 639px) {
+  :root :global(.hg-app.hg-scope) .banner[data-testid], :root :global(.hg-app.hg-scope) .retry {
+    --bottom: calc(84px + var(--extra, 0px) + var(--bar, 0px) + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 731px) {
+  /* Reserve room for the floating assistant's tip without styling the assistant. */
+  :root:has(:global(.hg-mascot:not([style*="--hgm-lift"]) .hg-mascot-bubble)) :is(.banner, .retry) { --extra: 80px }
+  :root:has(:global(.hgp-selbar), :global(.hgbo-savebar), :global(.hgbo-changebar.is-sticky)) :is(.banner, .retry) { --bar: 70px }
+}
+@media (min-width: 732px) and (max-width: 987px) {
+  :root:has(:global(.hg-mascot-bubble)) :global(.hg-app.hg-scope) .banner[data-testid] {
+    --bottom: 174px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root :global(.hg-app.hg-scope) .banner[data-testid][data-closing=false], .retry { animation-name: fade; animation-duration: 150ms }
+  .actions button:enabled:hover .arrow, .spinner { transform: none; animation: none }
+  .details summary svg { transition: none }
+}
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }

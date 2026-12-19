@@ -1,0 +1,117 @@
+.dialog {
+  --teal: #008579;
+  --ink: #10182b;
+  --gray: #535c6b;
+  width: 512px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 26px 30px 32px;
+  border: 0;
+  border-top: 6px solid var(--teal);
+  border-radius: 0;
+  box-shadow: 0 20px 60px rgb(15 23 42 / 18%);
+  background: #fff;
+  color: var(--ink);
+  font: 500 16px/1.5 var(--hg-font);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.dialog::backdrop { background: rgb(10 30 40 / 45%); backdrop-filter: blur(5px) }
+.dialog[open] { animation: enter .26s cubic-bezier(.16,1,.3,1) }
+.dialog[open]::backdrop { animation: fade .22s ease-out }
+.dialog[data-closing=true], .dialog[data-closing=true]::backdrop { animation: fade .18s ease-out reverse both }
+@keyframes enter { from { opacity: 0; transform: translateY(12px) scale(.98) } }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+
+.dialog button, .dialog a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0;
+  cursor: pointer;
+  font-family: inherit;
+  text-decoration: none;
+  transition: color .2s, background-color .2s, border-color .2s;
+}
+.dialog :is(button,a):focus-visible { outline: 3px solid var(--teal); outline-offset: 3px }
+.top, .top span, .summary { display: flex; align-items: center }
+.top { justify-content: space-between; gap: 10px; margin-bottom: 18px }
+.top span, .route span { text-transform: uppercase; letter-spacing: 1.5px; font-weight: 700 }
+.top span { color: var(--teal); gap: 14px; font-size: 18px }
+.dialog svg { flex: none }
+.top button { width: 44px; height: 44px; margin-right: -10px; background: transparent; color: var(--gray) }
+.dialog h2 { outline: none; margin: 0; font-size: 32px; font-weight: 800; letter-spacing: -.035em; line-height: 1.25; color: var(--ink) }
+.dialog p { margin: 8px 0 0; color: #596273; font-size: 16px; line-height: 1.6 }
+.service, .route {
+  margin-top: 21px;
+  padding-block: 22px 24px;
+  border-top: 1px solid #b6bdc6;
+  border-bottom: 2px dashed #cbd0d6;
+}
+.route { display: grid; align-items: start; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 22px }
+.route span { display: block; color: var(--gray); font-size: 13px; letter-spacing: 1px; margin-bottom: 6px }
+.route svg { color: var(--teal); margin-top: 23px }
+.route strong, .service strong { display: block; font-size: 24px; line-height: 1.32; letter-spacing: -.03em; font-weight: 750 }
+.service div { color: var(--gray); margin-top: 5px; font-size: 15px }
+.summary { justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-block: 19px 32px; color: var(--gray) }
+.schedule { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 10px; font-size: 18px }
+.schedule svg { grid-row: 1 / span 2; width: 30px; height: 30px; stroke-width: 1.5 }
+.summary small { display: block; color: #606b7c; font-size: 13px; line-height: 1.5; font-weight: 500 }
+.price { margin-left: auto; text-align: right; font-size: 15px }
+.price strong { font-size: 27px; font-weight: 800; color: var(--teal); line-height: 1.3; letter-spacing: -.035em }
+.actions { display: grid; grid-template-columns: 29fr 71fr; gap: 12px }
+.actions button, .actions a { min-height: 54px; padding: 8px 6px; line-height: 1.35; font-size: 18px; font-weight: 700 }
+.actions button { background: #fff; color: var(--gray); border: 1.5px solid currentColor; font-size: 16px; font-weight: 600 }
+.actions a { background: #df4639; color: white; gap: 8px }
+.actions a svg { transition: transform .2s ease-out }
+@media (hover: hover) {
+  .top button:hover, .actions button:hover { color: var(--teal) }
+  .actions a:hover { background: #c9362b }
+  .actions a:hover svg { transform: translateX(4px) }
+}
+@media (max-width: 520px) {
+  .dialog { padding: 16px 21px 23px }
+  .top { margin-bottom: 13px }
+  .top span { font-size: 15px; gap: 10px }
+  .top span svg { width: 29px }
+  .dialog h2 { font-size: clamp(23px,6.2vw,26px) }
+  .dialog p { font-size: 15px }
+  .service, .route { margin-top: 16px; padding-block: 17px }
+  .route { gap: 9px }
+  .route svg { width: 24px; margin-top: 19px }
+  .route span { font-size: 12px; letter-spacing: .7px }
+  .route strong, .service strong { font-size: clamp(17px,4.6vw,20px) }
+  .summary { margin-block: 16px 23px; gap: 10px; flex-wrap: nowrap }
+  .price { flex-shrink: 0 }
+  .schedule { font-size: 15px; column-gap: 6px }
+  .schedule small { grid-column: 1 / -1 }
+  .schedule svg { grid-row: auto; height: 22px }
+  .schedule svg { width: 22px }
+  .summary small { font-size: 12px; letter-spacing: -.02em }
+  .price { font-size: 14px }
+  .price strong { font-size: 21px }
+  .actions { grid-template-columns: minmax(81px,30%) 1fr; gap: 10px }
+  .actions button, .actions a { min-height: 50px; font-size: 15px; gap: 5px }
+  .actions button { font-size: 14px }
+  .actions a svg { width: 20px }
+}
+@media (max-width: 359px) {
+  .price strong { font-size: 20px }
+  .price { font-size: 13px }
+  .summary { flex-wrap: nowrap; gap: 8px }
+  .schedule { grid-template-columns: 1fr; font-size: 14px }
+  .schedule svg { display: none }
+  .schedule small { font-size: 12px }
+  .schedule time { display: block }
+  .schedule small span { display: none }
+  .price { min-width: max-content }
+  .actions { gap: 7px; grid-template-columns: 75px 1fr }
+  .actions a, .actions button { font-size: 14px }
+  .actions a svg { width: 16px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog[open]:not([data-closing=true]) { animation: fade .18s ease-out }
+  .actions a:hover svg { transform: none }
+}

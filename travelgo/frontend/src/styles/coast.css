@@ -1,0 +1,79 @@
+/* Coast · biến màu chỉ trong các bề mặt giao diện, không đặt lại :root của ứng dụng. */
+:is(.hg-header,.hg-footer,.hg-home,.hg-cat,.hg-tp,.hg-page-results,.hg-page-detail,.hg-page-checkout,
+.hg-sf,.hg-auth,.hg-p-auth,.hg-p-account,.hg-acc,.hgbo-app,.hgbo-portal,.hg-dialog-layer,.hg-p-misc) {
+  --hgt-sea:#007665;
+  --hgt-teal-ink:#006d60;
+  --hgt-teal:#00a48e;
+  --hgt-ink-text:#132f38;
+  --hgt-coral:#d53c31;
+  --hgt-coral-hover:#b93229;
+  --hgt-cream:#f6f9f8;
+  --hg-text:#203940;
+  --hg-text-heading:#122f36;
+  --hg-muted:#536970;
+  --hg-primary:#007665;
+  --hg-primary-hover:#00594d;
+  --hg-primary-50:#e6f6f1;
+  --hg-primary-100:#c8efe4;
+  --hg-ink:#123841;
+  --hg-paper:#f6f9f8;
+  --hg-bg:#f6f9f8;
+  --hg-link:#006859;
+  --hg-cta:#d53c31;
+  --hg-cta-hover:#b93229;
+  --hg-cta-active:#9e2924;
+  --hg-cta-text:#b93229;
+  --hg-cta-50:#fff0eb;
+  --hg-border:#dce6e4;
+  --hg-border-strong:#c5d4d1;
+  --hg-panel-shadow:0 10px 32px #123e4810,0 2px 4px #123e4806;
+  --hg-focus:#067f70;
+  --hg-radius-md:12px;
+  --hg-radius-lg:18px;
+}
+.hg-app .hg-header .hg-btn-outline {border-radius:999px; padding-inline:20px; font-weight:600}
+.hg-app .hg-header .hg-logo-text {letter-spacing:-.055em}
+.hg-app .hg-header .hg-nav-link[aria-current=page]::after {bottom:8px; left:25%; right:25%; height:3px; border-radius:8px}
+.hg-app .hg-header .hg-menu-panel {border-radius:18px; box-shadow:0 16px 44px #0d323522}
+.hg-app .hg-header .hg-menu-item {border-radius:12px}
+
+/* Animate UI C · press, choice, highlight, menu, reveal, swap. */
+.hg-app,.hgbo-app,.hgbo-portal,.hg-dialog-layer {
+  --coast-soft:cubic-bezier(.215,.61,.355,1);
+  --coast-out:cubic-bezier(.23,1,.32,1);
+  --coast-reveal:300ms var(--coast-out);
+}
+@keyframes coast-fade {from {opacity:0} to {opacity:1}}
+@keyframes coast-reveal {from {opacity:0; transform:translateY(8px)} to {opacity:1; transform:none}}
+@keyframes coast-menu {from {opacity:0; transform:scale(.9)} to {opacity:1; transform:none}}
+.hg-header .hg-menu-panel {transform-origin:top left; animation:coast-menu 220ms var(--coast-soft)}
+.hg-header .hg-menu-panel--right {transform-origin:top right}
+.hg-header .hg-more-trigger svg:last-child {transition:transform 220ms var(--coast-soft)}
+.hg-app :is(.hg-btn-outline,.hg-cat-btn,.hg-search-submit,.hg-cat-tab,.hg-tab,.hg-cover button,.hg-chip,
+.hg-cat-chip,.hg-pill,.hg-tp-btn,.hg-auth__submit,.hg-btn-cta,.hg-cat-fav,.hg-sf-locate),
+.hgbo-app :is(.hgbo-btn,.hgbo-nav__item) {
+  transition:scale 120ms var(--coast-out),background-color .2s ease,color .2s ease,border-color .2s ease;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .hg-app :is(.hg-btn-outline,.hg-cat-btn,.hg-search-submit,.hg-cat-tab,.hg-tab,.hg-cover button,.hg-chip,
+  .hg-cat-chip,.hg-pill,.hg-tp-btn,.hg-auth__submit,.hg-btn-cta,.hg-cat-fav,.hg-sf-locate):not(:disabled):active,
+  .hgbo-app .hgbo-btn:not(:disabled):active {scale:.97}
+  .hg-app :is(.hg-tile,.hg-stay,.hg-cat-card,.hg-preview-card),.hgbo-app a.hgbo-kpi {transition:scale 120ms var(--coast-out),box-shadow .2s ease}
+  .hg-app :is(.hg-tile,.hg-stay,.hg-cat-card,.hg-preview-card):active,.hgbo-app a.hgbo-kpi:active {scale:.985}
+}
+@media (hover:hover) and (pointer:fine) {
+  .hg-cover-previews button:hover {border-color:#fff9}
+  .hg-app :is(.hg-tile,.hg-stay,.hg-cat-card,.hg-preview-card):hover {box-shadow:0 12px 28px #0d394122}
+  .hg-home.hg-journal .hg-tabs .hg-tab:hover {color:var(--hg-primary)}
+}
+@media (prefers-reduced-motion:reduce) {
+  .hg-header .hg-menu-panel {animation-name:coast-fade}
+  .hg-header .hg-more-trigger svg:last-child {transition:none}
+  .hg-app :is(.hg-tile,.hg-cat-card,.hg-stay,.hg-preview-card):hover img {transform:none}
+}
+/* Menu di động luôn nằm trên nền trắng, kể cả khi header phủ lên ảnh. */
+#hg-mobile-drawer .hg-drawer-head :is(.hg-logo-text,.hg-icon-btn) {
+  color:var(--hg-text-heading) !important; text-shadow:none;
+}
+#hg-mobile-drawer .hg-drawer-head .hg-logo-text > span {color:var(--hg-cta) !important}
+#hg-mobile-drawer .hg-drawer-head .hg-icon-btn {background:#edf6f3; width:44px; height:44px; border-radius:50%}

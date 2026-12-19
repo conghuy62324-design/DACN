@@ -1,0 +1,25 @@
+# TASK21.47/21.48 — GPU staging host decision
+
+01/12/2026 ICT. **Host selection aid; no provider, account, purchase, host or deployment has been approved.** Source: merged commit `6b65a7d2d56158ba6c6cf6b31cb9d10932fca0c4`, tree `ed5c14de29d019b8c34f93e36106c66a9ed7488f`. The sizing below is a planning estimate, not a benchmark or a guaranteed minimum.
+
+## Decision
+
+| Option | Candidate host (all Linux `amd64`) | Intended use and limit |
+| --- | --- | --- |
+| A — limited trial | NVIDIA T4 **16 GB VRAM**, about **8 vCPU / 24 GiB RAM / 150 GB persistent disk** | Time-limited, one model request at a time. Confirm a concrete provider's GPU passthrough, available RAM and latency before purchase. A full concurrent stack is not proven. |
+| **B — recommended staging shortlist** | NVIDIA L4 **24 GB VRAM**, about **8 vCPU / 32 GiB RAM / 200 GB persistent disk** | More headroom for website, PostgreSQL and one Qwen inference together. Still requires measured load, cost and host acceptance; no claim of runtime PASS. |
+| C — production-oriented reference only | NVIDIA L40S **48 GB VRAM**, about **16 vCPU / 64 GiB RAM / 300 GB persistent disk** | Size and expense may be excessive for the pinned 4B model. Do not buy for 24/7 use until concurrency, latency, backup and recovery benchmarks exist. Current application concurrency remains one. |
+
+NVIDIA lists [T4 at 16 GB](https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/tesla-t4/t4-tensor-core-datasheet-951643.pdf), [L4 at 24 GB](https://www.nvidia.com/en-us/data-center/l4/) and [L40S at 48 GB](https://www.nvidia.com/en-us/data-center/l40s/). The project has **not** benchmarked any of these cards. The earlier 8 vCPU, 24–32 GiB RAM, 12–16 GiB VRAM and 150–200 GB storage range was a planning baseline, not a technical minimum. Option B uses more VRAM for operational margin.
+
+Before purchase, compare the provider's **named plan, region, actual GPU/VRAM, dedicated versus shared GPU policy, vCPU/RAM, Linux image, persistent disk and snapshots, private networking, inbound firewall, bandwidth/egress, driver/toolkit availability, GPU passthrough, uptime/restart terms, support, billing increments and taxes**. Record quoted prices as **TBD** until the owner supplies a current plan. Estimate trial cost as `hourly compute rate × billable running hours + persistent disk + backups/snapshots + egress + tax`; estimate always-on compute as about `hourly rate × 730 hours/month`, then add the same extras. Check whether disk and snapshots continue billing while compute is stopped. No current provider quote has been checked.
+
+## Stack and capacity boundary
+
+The candidate Compose has gateway 256 MiB, frontend 256 MiB, API 1,536 MiB, PostgreSQL/PostGIS 4 GiB and Ollama 10 GiB memory **limits**, totaling **16 GiB**; optional Review Worker adds 768 MiB, totaling **16.75 GiB**. Limits are ceilings, not measured use or a host minimum. There are no per-service CPU reservations. Ollama sets `OLLAMA_NUM_PARALLEL=1` and `OLLAMA_MAX_LOADED_MODELS=1`. The worker is profile-gated and OFF. Base Ollama has no GPU reservation or model volume; the separately gated model-trial override adds one NVIDIA GPU and a read-only external model volume. [Docker GPU Compose](https://docs.docker.com/compose/how-tos/gpu-support/) requires a working host GPU runtime and `capabilities: [gpu]`; [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) has the host prerequisites.
+
+Gateway binds `127.0.0.1:18446:443` by default. Only gateway has a host port; `app` and `data` networks are internal. PostgreSQL and media use persistent named volumes. Model weights need their own approved persistent volume; the exact Ollama tag is about **2.5 GB** according to the [official Ollama registry](https://registry.ollama.com/library/qwen3/tags), before cache/metadata and runtime overhead. Plan space separately for the three release images (~551 MiB reported sizes), PostGIS/Ollama images, build/cache headroom, PostgreSQL, media and off-host backups. The 150/200/300 GB figures are unmeasured planning capacities, not actual usage. Compose has no backup service: define off-host backup, retention and an actual restore test before staging writes. Private ingress, host firewall and hostname-matched TLS must be verified on the selected host; the local-demo CA is not a staging credential.
+
+## Owner decision and next gate
+
+Choose **A or B** for a bounded staging trial (B recommended if its real quote is acceptable), or provide a different named host that satisfies the same checks. Supply its provider/plan/region, GPU and VRAM, vCPU/RAM/disk, current hourly or monthly quote and billing terms, private access method and ingress/TLS approach. Do not put SSH keys, passwords or tokens in Git or the report. Host acceptance starts only after owner selection and exact access approval. Native database, migration, Qwen, Worker and advanced-module acceptance remain later, separate gates. See [TASK21.48 report](HUGO_21_48_GPU_HOST_SETUP_REPORT.md).
