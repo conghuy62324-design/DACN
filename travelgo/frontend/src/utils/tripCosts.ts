@@ -12,6 +12,6 @@ export function tripCostView(trip: Pick<TripSession, 'costBasis' | 'nightsCount'
     label: isGroup ? 'Chi phí ước tính VND cho cả nhóm; không phải giá booking được bảo đảm.'
       : 'Chi phí bản cũ chưa xác nhận đơn vị. Giữ nguyên số tiền đã lưu, chưa hỗ trợ sửa itinerary hoặc chuyển đơn vị tự động.',
     pacing: ({ relaxed: 'Thư giãn (đã lưu)', balanced: 'Cân bằng', packed: 'Khám phá nhiều (đã lưu)' } as Record<string, string>)[trip.pacing] || 'Chưa lưu',
-    transportation: ({ car: 'Ô tô', motorbike: 'Xe máy', flight: 'Máy bay (đã lưu)', train: 'Tàu hỏa (đã lưu)' } as Record<string, string>)[trip.transportation || ''] || 'Chưa lưu',
+    transportation: ({ car: 'Ô tô', motorbike: 'Xe máy', flight: 'Máy bay', train: 'Tàu hỏa (đã lưu)' } as Record<string, string>)[trip.transportation || ''] || 'Chưa lưu',
   };
 }

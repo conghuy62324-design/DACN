@@ -79,9 +79,9 @@ export function validatePlannerInput(value: unknown, now = new Date()): PlannerI
   if (!['relaxed', 'balanced', 'packed'].includes(pacing as string)) {
     throw new HttpError(400, 'Nhịp độ không hợp lệ.', 'INVALID_PLANNER_PACING');
   }
-  if (transportation !== 'car' && transportation !== 'motorbike') {
+  if (transportation !== 'car' && transportation !== 'motorbike' && transportation !== 'flight') {
     throw new HttpError(400,
-      'Planner mới chỉ hỗ trợ car hoặc motorbike để ước lượng thời gian giữa các điểm; chưa hỗ trợ flight/train hay chặng liên tỉnh. Hãy chọn lại phương tiện.',
+      'Planner hiện hỗ trợ car (Ô tô), motorbike (Xe máy) hoặc flight (Máy bay cho chặng xa). Hãy chọn lại phương tiện.',
       'UNSUPPORTED_PLANNER_TRANSPORTATION');
   }
   if(input.planningVersion!==undefined&&input.planningVersion!==TIME_AWARE_V2)throw new HttpError(400,'Unsupported planning version.','INVALID_PLANNING_VERSION');

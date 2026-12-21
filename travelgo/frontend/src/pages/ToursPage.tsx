@@ -105,7 +105,7 @@ export const ToursPage: React.FC = () => {
   } else {
     list = (
       <div className="hg-cat-grid">
-        {tours.map((tour) => (
+        {tours.map((tour, idx) => (
           <article key={tour.id} className="hg-cat-card">
             <Link
               to={`/tours/${tour.id}`}
@@ -114,7 +114,7 @@ export const ToursPage: React.FC = () => {
               onClick={() => void track({ itemId: tour.id, itemType: 'tour', eventType: 'CLICK', uiSurface: 'tour_list' })}
               className="hg-cat-card__media"
             >
-              <img src={tour.heroImage} alt="" loading="lazy" decoding="async" onError={(e) => e.currentTarget.parentElement?.classList.add('hg-cat-imgfail')} />
+              <img src={tour.heroImage} alt="" loading={idx < 6 ? 'eager' : 'lazy'} decoding="async" onError={(e) => e.currentTarget.parentElement?.classList.add('hg-cat-imgfail')} />
               <span className="hg-cat-card__badges">
                 <span className="hg-cat-badge"><MapPin size={12} aria-hidden="true" />{tour.destinationCity}</span>
                 <span className="hg-cat-badge hg-cat-badge--dark">{tour.durationDays}N{tour.durationNights}Đ</span>

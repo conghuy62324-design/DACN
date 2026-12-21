@@ -22,6 +22,7 @@ import { PlaceService } from '../services/placeService';
 import { BookingService } from '../services/bookingService';
 import { RatingBadge } from '../components/common/RatingBadge';
 import { formatCurrencyVND } from '../utils/formatters';
+import { openHuGoChat } from '../components/hugo-local-ai/openChat';
 import { useFavorites } from '../context/FavoritesContext';
 import { useBooking } from '../context/BookingContext';
 import { useTelemetry } from '../context/TelemetryContext';
@@ -40,7 +41,7 @@ export const PlaceDetailPage: React.FC = () => {
  const catalog=new URLSearchParams(window.location.search).get('catalog')==='1';
  const [native,setNative]=useState<boolean|null>(null);
  useEffect(()=>{if(!enabled||explicit||catalog)return;const c=new AbortController();setNative(null);void api.get('/hotels/'+id,{signal:c.signal}).then(()=>{if(!c.signal.aborted)setNative(true);}).catch(()=>{if(!c.signal.aborted)setNative(false);});return()=>c.abort();},[id,enabled,explicit,catalog]);
- if(enabled&&!explicit&&!catalog&&native===null)return <div className="pt-28 pb-16 text-center" role="status">Đang kiểm tra thông tin nơi lưu trú…</div>;
+ if(enabled&&!explicit&&!catalog&&native===null)return <div className="pt-12 pb-16 text-center" role="status">Đang kiểm tra thông tin nơi lưu trú…</div>;
  return enabled&&!catalog&&(explicit||native)?<HotelPublicDetail/>:<LegacyPlaceDetailPage/>;
 };
 const LegacyPlaceDetailPage: React.FC = () => {
@@ -725,6 +726,15 @@ const LegacyPlaceDetailPage: React.FC = () => {
                     className="hg-cat-btn hg-cat-btn--cta hg-cat-btn--lg hg-cat-btn--block"
                   >
                     {place.isDemo?'Chưa nhận đặt dịch vụ':place.priceFrom==null?'Chưa có giá được xác minh':'Đặt dịch vụ ngay'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openHuGoChat(`Cho mình hỏi thêm thông tin, giá và đánh giá về ${place.name} (${place.city})?`)}
+                    className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-teal-600/30 bg-teal-50/70 px-4 py-2.5 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100/80"
+                  >
+                    <Sparkles size={16} aria-hidden="true" />
+                    Hỏi HuGo AI về địa điểm này
                   </button>
 
                   <ul className="hg-cat-checks hg-cat-checks--1">

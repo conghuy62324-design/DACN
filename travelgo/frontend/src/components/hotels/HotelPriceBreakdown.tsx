@@ -13,19 +13,26 @@ export const stayDateLabel=(iso:string)=>{
 
 /** Bảng giá do server tính. Chỉ hiển thị số liệu có sẵn trong quote, không tự cộng/trừ. */
 export function HotelPriceBreakdown({quote:q,paid=false}:{quote:any;paid?:boolean}){
+ if(!q)return null;
  const extraAdults=q.extraAdultsVnd??q.extraGuestsVnd??0;
  const children=q.childrenVnd??0;
  const discount=q.discountVnd??0;
+ const nights=q.nights??1;
+ const roomCount=q.roomCount??1;
+ const baseVnd=q.baseVnd??q.totalVnd??0;
+ const taxVnd=q.taxVnd??0;
+ const feesVnd=q.feesVnd??0;
+ const totalVnd=q.totalVnd??baseVnd;
  return <div className="hg-price" data-testid="hotel-price-breakdown">
   <div className="hg-price__line">
-   <span>Tiền phòng · {q.nights} đêm × {q.roomCount} phòng</span>
-   <b>{vnd(q.baseVnd)}</b>
+   <span>Tiền phòng · {nights} đêm × {roomCount} phòng</span>
+   <b>{vnd(baseVnd)}</b>
   </div>
   {Array.isArray(q.nightly)&&q.nightly.length>0&&<details className="hg-price__nightly">
    <summary>Giá từng đêm (mỗi phòng)</summary>
    {q.nightly.map((n:any)=><div className="hg-price__line hg-price__line--sub" key={n.stayDate}>
     <span>{stayDateLabel(n.stayDate)}</span>
-    <span>{vnd(n.basePerRoomVnd)} × {q.roomCount} phòng</span>
+    <span>{vnd(n.basePerRoomVnd)} × {roomCount} phòng</span>
    </div>)}
   </details>}
   {Number(extraAdults)!==0&&<div className="hg-price__line">
@@ -42,15 +49,15 @@ export function HotelPriceBreakdown({quote:q,paid=false}:{quote:any;paid?:boolea
   </div>}
   <div className="hg-price__line">
    <span>Thuế cộng thêm</span>
-   <b>{vnd(q.taxVnd)}</b>
+   <b>{vnd(taxVnd)}</b>
   </div>
   <div className="hg-price__line">
    <span>Phí bắt buộc cộng thêm</span>
-   <b>{vnd(q.feesVnd)}</b>
+   <b>{vnd(feesVnd)}</b>
   </div>
   <div className="hg-price__line hg-price__total">
    <span>Tổng kỳ lưu trú</span>
-   <strong data-testid="hotel-stay-total">{vnd(q.totalVnd)}</strong>
+   <strong data-testid="hotel-stay-total">{vnd(totalVnd)}</strong>
   </div>
   <p className="hg-price__note">{paid?'VND · tổng kỳ lưu trú · đã tính các khoản bắt buộc được kê khai. Đã thanh toán.':'VND · tổng kỳ lưu trú · đã tính các khoản bắt buộc được kê khai. Chưa thu tiền.'}</p>
  </div>;

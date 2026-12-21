@@ -53,15 +53,17 @@ export const LoginPage: React.FC = () => {
     try {
       const signedInUser = await login(email, password);
       if (pendingOtp(signedInUser)) { setPending(signedInUser); setPassword(''); return; }
-      const fallback = signedInUser.roles.includes('SUPER_ADMIN') || signedInUser.roles.includes('ADMIN')
-        ? '/admin'
-        : signedInUser.roles.includes('PARTNER')
-          ? '/partner'
-          : '/';
+      const isAdminUser = signedInUser.roles.includes('SUPER_ADMIN') || signedInUser.roles.includes('ADMIN');
+      const isPartnerUser = signedInUser.roles.includes('PARTNER');
+      const fallback = isAdminUser ? '/admin' : isPartnerUser ? '/partner' : '/';
       const requestedDestination = (location.state as { from?: string } | null)?.from;
-      const destination = requestedDestination?.startsWith('/') && !requestedDestination.startsWith('//') && !requestedDestination.includes('\\')
-        ? requestedDestination
-        : fallback;
+      const canAccessRequested =
+        requestedDestination?.startsWith('/') &&
+        !requestedDestination.startsWith('//') &&
+        !requestedDestination.includes('\\') &&
+        !(requestedDestination.startsWith('/admin') && !isAdminUser) &&
+        !(requestedDestination.startsWith('/partner') && !isPartnerUser);
+      const destination = canAccessRequested ? requestedDestination! : fallback;
       navigate(destination, { replace: true });
     } catch (requestError: any) {
       if (requestError?.code === 'EMAIL_UNVERIFIED') setNeedsVerification(true);
@@ -85,9 +87,17 @@ export const LoginPage: React.FC = () => {
       setPending(null); setNeedsVerification(false); setError('Email đã xác minh. Hãy đăng nhập để nhận mã đăng nhập.'); return;
     }
     const signedInUser = await verifyLogin(pending.challengeId, code);
-    const fallback = signedInUser.roles.includes('SUPER_ADMIN') || signedInUser.roles.includes('ADMIN') ? '/admin' : signedInUser.roles.includes('PARTNER') ? '/partner' : '/';
+    const isAdminUser = signedInUser.roles.includes('SUPER_ADMIN') || signedInUser.roles.includes('ADMIN');
+    const isPartnerUser = signedInUser.roles.includes('PARTNER');
+    const fallback = isAdminUser ? '/admin' : isPartnerUser ? '/partner' : '/';
     const requested = (location.state as { from?: string } | null)?.from;
-    navigate(requested?.startsWith('/') && !requested.startsWith('//') && !requested.includes('\\') ? requested : fallback, { replace: true });
+    const canAccessRequested =
+      requested?.startsWith('/') &&
+      !requested.startsWith('//') &&
+      !requested.includes('\\') &&
+      !(requested.startsWith('/admin') && !isAdminUser) &&
+      !(requested.startsWith('/partner') && !isPartnerUser);
+    navigate(canAccessRequested ? requested! : fallback, { replace: true });
   };
 
   const clearFieldError = (field: LoginField) => {

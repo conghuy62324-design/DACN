@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Printer, X } from 'lucide-react';
 import {
   ExportItineraryDocument,
@@ -12,7 +13,7 @@ interface Props {
 }
 
 export const ItineraryExportModal: React.FC<Props> = ({ doc, onClose }) => {
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
@@ -20,7 +21,7 @@ export const ItineraryExportModal: React.FC<Props> = ({ doc, onClose }) => {
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 60,
+        zIndex: 2000,
         background: 'rgba(15, 23, 42, 0.55)',
         backdropFilter: 'blur(3px)',
         display: 'flex',
@@ -207,4 +208,6 @@ export const ItineraryExportModal: React.FC<Props> = ({ doc, onClose }) => {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 };

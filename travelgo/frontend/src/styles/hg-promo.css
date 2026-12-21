@@ -1,0 +1,131 @@
+/* Ưu đãi giảm giá đối tác tự đăng — nhãn thẻ, khung trang chi tiết, dải trang chủ, trang /partner/promotions.
+   Bảng màu Nhiệt đới: ngọc #008090, san hô #EF476F, vàng #FFB627, chữ #1E293B. */
+:root {
+  --hgpr-coral: #ef476f;
+  --hgpr-coral-ink: #b8264c;   /* chữ san hô trên nền sáng: ≥ 4.5:1 */
+  --hgpr-coral-50: #fff0f3;
+  --hgpr-teal: #008090;
+  --hgpr-teal-50: #e6f4f5;
+  --hgpr-gold: #ffb627;
+  --hgpr-ink: #1e293b;
+  --hgpr-muted: #526070;
+}
+
+/* ---------- Nhãn "−15%" trên ảnh thẻ ---------- */
+.hg-promo-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 10px 0 8px;
+  border-radius: 999px;
+  background: var(--hgpr-coral); color: #fff;
+  font: 800 14px/1 var(--hg-font, system-ui, sans-serif); letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px #ef476f59, 0 0 0 2px #ffffffe6;
+  white-space: nowrap; pointer-events: auto;
+}
+.hg-promo-badge > svg { flex: none; }
+/* trong .hg-cat-card__media: góc dưới-trái (badge loại ở trên-trái, nút tim trên-phải, chấm ảnh ở giữa đáy) */
+.hg-promo-badge--media { position: absolute; left: 10px; bottom: 10px; z-index: 3; }
+/* thẻ nơi lưu trú (.hg-stay / .hg-preview-card): ảnh ở đầu thẻ, chưa có badge → góc trên-trái */
+.hg-stay, .hg-preview-card { position: relative; }
+.hg-promo-badge--card { position: absolute; left: 12px; top: 12px; z-index: 3; }
+
+/* ---------- Khung "Ưu đãi đang chạy" ở trang chi tiết ---------- */
+.hg-promo-panel {
+  margin: 0 0 16px; padding: 16px 18px;
+  border: 1px solid #ef476f40; border-left: 5px solid var(--hgpr-coral);
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--hgpr-coral-50) 0%, #fff8e8 100%);
+  color: var(--hgpr-ink);
+}
+.hg-promo-panel__head {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 10px;
+  font: 800 15px/1.3 var(--hg-font, system-ui, sans-serif); text-transform: uppercase; letter-spacing: .04em;
+  color: var(--hgpr-coral-ink);
+}
+.hg-promo-panel__head > svg { color: var(--hgpr-coral); fill: var(--hgpr-gold); }
+.hg-promo-panel__list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.hg-promo-panel__item { display: flex; align-items: center; gap: 12px; }
+.hg-promo-panel__item + .hg-promo-panel__item { padding-top: 10px; border-top: 1px dashed #ef476f40; }
+.hg-promo-panel__pct {
+  flex: none; display: grid; place-items: center; min-width: 64px; height: 44px; padding: 0 8px;
+  border-radius: 12px; background: var(--hgpr-coral); color: #fff;
+  font: 800 19px/1 var(--hg-font, system-ui, sans-serif); font-variant-numeric: tabular-nums;
+}
+.hg-promo-panel__text { display: grid; gap: 2px; min-width: 0; }
+.hg-promo-panel__text > b { font-size: 16px; line-height: 1.35; color: var(--hgpr-ink); overflow-wrap: anywhere; }
+.hg-promo-panel__text > span { font-size: 14px; line-height: 1.45; color: var(--hgpr-muted); }
+/* điện thoại / máy tính bảng: cột đặt chỗ xuống cuối trang → hiện bản đặt ngay dưới thư viện ảnh, ẩn bản trong cột */
+.hg-promo-panel--top { display: none; }
+@media (max-width: 1023px) {
+  .hg-promo-panel--top { display: block; margin-top: 16px; }
+  .hg-promo-panel--aside { display: none; }
+}
+
+/* ---------- Dải ưu đãi trang chủ (OfferStrip) ---------- */
+.hg-promo-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.hg-promo-card {
+  position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  padding: 18px 18px 16px; border: 1px solid #ef476f33; border-radius: 16px;
+  background: linear-gradient(160deg, #fff 55%, var(--hgpr-coral-50) 100%);
+  color: var(--hgpr-ink); text-decoration: none;
+  transition: border-color .2s, box-shadow .2s, transform .2s;
+}
+.hg-promo-card:hover { border-color: var(--hgpr-coral); box-shadow: 0 8px 24px #ef476f1f; transform: translateY(-2px); }
+.hg-promo-card:focus-visible { outline: 3px solid var(--hgpr-teal); outline-offset: 2px; }
+.hg-promo-card__pct { font: 800 30px/1 var(--hg-font, system-ui, sans-serif); color: var(--hgpr-coral-ink); letter-spacing: -.03em; }
+.hg-promo-card__title { font-size: 16px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hg-promo-card__place { font-size: 14px; color: var(--hgpr-teal); font-weight: 600; }
+.hg-promo-card__terms { font-size: 13px; color: var(--hgpr-muted); margin-top: auto; }
+@media (max-width: 1023px) { .hg-promo-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) {
+  .hg-promo-strip { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding: 2px; margin: -2px; }
+  .hg-promo-strip::-webkit-scrollbar { display: none; }
+  .hg-promo-card { flex: 0 0 78%; scroll-snap-align: start; }
+}
+@media (prefers-reduced-motion: reduce) { .hg-promo-card, .hg-promo-card:hover { transition: none; transform: none; } }
+
+/* ---------- Trang đối tác /partner/promotions ---------- */
+.hgpr-page { --hgpr-line: #1e293b1a; }
+.hgpr-intro { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--hgpr-teal-50); color: #0b4f58; font-size: 15px; }
+.hgpr-intro > svg { flex: none; margin-top: 2px; color: var(--hgpr-teal); }
+.hgpr-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1023px) { .hgpr-layout { grid-template-columns: minmax(0, 1fr); } }
+.hgpr-form .hgbo-fs__body { gap: 14px; }
+.hgpr-form__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
+.hgpr-percent { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.hgpr-percent > button {
+  min-height: 36px; min-width: 52px; padding: 0 10px; border: 1px solid var(--hgpr-line); border-radius: 999px;
+  background: #fff; color: var(--hgpr-ink); font-weight: 700; font-size: 14px; cursor: pointer;
+}
+.hgpr-percent > button[aria-pressed="true"] { background: var(--hgpr-coral); border-color: var(--hgpr-coral); color: #fff; }
+
+/* Xem trước: thẻ giả lập giống trên web */
+.hgpr-preview { position: sticky; top: calc(var(--hgbo-topbar-h, 64px) + 16px); display: grid; gap: 12px; }
+.hgpr-preview__card { overflow: hidden; border: 1px solid var(--hgpr-line); border-radius: 16px; background: #fff; box-shadow: 0 3px 14px #102f4509; }
+.hgpr-preview__media { position: relative; aspect-ratio: 16 / 10; background: linear-gradient(135deg, #0aa2b3 0%, var(--hgpr-teal) 45%, #0b5e6b 100%); }
+.hgpr-preview__media::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 80% 24%, #ffc94d 0 11%, #ffc94d00 11.5%), radial-gradient(ellipse 120% 40% at 50% 112%, #ffffff40 0 60%, transparent 61%); }
+.hgpr-preview__fakebadge { position: absolute; top: 10px; left: 10px; z-index: 1; display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; background: #ffffffeb; font-size: 12px; font-weight: 700; color: var(--hgpr-ink); }
+.hgpr-preview__body { display: grid; gap: 4px; padding: 14px 16px 16px; }
+.hgpr-preview__body b { font-size: 16px; color: var(--hgpr-ink); }
+.hgpr-preview__body span { font-size: 14px; color: var(--hgpr-muted); }
+.hgpr-preview__media .hg-promo-badge { z-index: 2; }
+.hgpr-preview .hg-promo-panel { margin: 0; }
+.hgpr-preview__cap { margin: 0; font-size: 13px; color: var(--hgpr-muted); }
+
+/* Danh sách ưu đãi */
+.hgpr-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.hgpr-item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 16px; border: 1px solid var(--hgpr-line); border-radius: 14px; background: #fff; }
+.hgpr-item.is-live { border-left: 4px solid var(--hgpr-coral); }
+.hgpr-item.is-over { background: #f8fafc; color: var(--hgpr-muted); }
+.hgpr-item__pct { flex: none; display: grid; place-items: center; min-width: 60px; height: 40px; border-radius: 10px; background: var(--hgpr-coral); color: #fff; font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; }
+.hgpr-item.is-over .hgpr-item__pct { background: #cbd5e1; color: #334155; }
+.hgpr-item__main { flex: 1 1 240px; min-width: 0; display: grid; gap: 2px; }
+.hgpr-item__main > b { font-size: 16px; color: var(--hgpr-ink); overflow-wrap: anywhere; }
+.hgpr-item__main > span { font-size: 14px; color: var(--hgpr-muted); }
+.hgpr-item__state { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 13px; font-weight: 700; background: var(--hgpr-teal-50); color: #0b5e6b; }
+.hgpr-item__state.is-soon { background: #fff4dc; color: #7a4a00; }
+.hgpr-item__state.is-over { background: #e2e8f0; color: #334155; }
+.hgpr-sub { margin: 0 0 8px; font-size: 16px; font-weight: 700; color: var(--hgpr-ink); }
+.hgpr-sub small { margin-left: 6px; font-weight: 600; color: var(--hgpr-muted); }
+.hgpr-empty { margin: 0; padding: 14px 16px; border: 1px dashed var(--hgpr-line); border-radius: 12px; color: var(--hgpr-muted); font-size: 14px; }
+.hgpr-item__main > .hgpr-item__time { display: inline-flex; align-items: center; gap: 4px; }

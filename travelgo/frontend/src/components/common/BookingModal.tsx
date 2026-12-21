@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { X, Calendar, Users, CheckCircle, ShieldCheck, Phone, Mail, User as UserIcon } from 'lucide-react';
+import { BookingLoginDialog } from './BookingLoginDialog';
 import { useBooking } from '../../context/BookingContext';
 import { useAuth } from '../../context/AuthContext';
 import { BookingService } from '../../services/bookingService';
@@ -50,6 +51,7 @@ export const BookingModal: React.FC = () => {
   }, [intentVersion, user?.id]);
 
   if (!isOpen || !modalData) return null;
+  if (!user) return <BookingLoginDialog data={modalData} onClose={closeBooking} />;
 
   const unitPrice = modalData.unitPrice;
   const totalAmount = unitPrice * adultsCount + unitPrice * 0.7 * childrenCount;

@@ -106,13 +106,28 @@ export const TourPlannerPage: React.FC = () => {
     return () => { active = false; };
   }, [mandatoryPlaceId, authLoading, user, navigate]);
 
-  // Load real famous places & restaurants in destinationCity whenever itinerary is active
+  // Load real famous places, restaurants & hotels in destinationCity whenever itinerary is active
   useEffect(() => {
     const city = itinerary?.destinationCity;
     if (!city) return;
-    PlaceService.getPlaces({ city })
-      .then((list) => setCatalogPlaces(list))
-      .catch(() => setCatalogPlaces([]));
+    let active = true;
+    Promise.all([
+      PlaceService.getPage({ city, category: 'attraction', limit: 50 }).catch(() => ({ items: [] as Place[] })),
+      PlaceService.getPage({ city, category: 'restaurant', limit: 50 }).catch(() => ({ items: [] as Place[] })),
+      PlaceService.getPage({ city, category: 'hotel', limit: 50 }).catch(() => ({ items: [] as Place[] })),
+    ])
+      .then(([attractions, restaurants, hotels]) => {
+        if (!active) return;
+        const merged = [...attractions.items, ...restaurants.items, ...hotels.items];
+        const seen = new Set<string>();
+        setCatalogPlaces(merged.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true))));
+      })
+      .catch(() => {
+        if (active) setCatalogPlaces([]);
+      });
+    return () => {
+      active = false;
+    };
   }, [itinerary?.destinationCity]);
 
   const removeMandatoryPlace = () => {
@@ -156,6 +171,18 @@ export const TourPlannerPage: React.FC = () => {
     setSaveError(null);
 
     try {
+      const storageKey = `hugo_last_plan_ids_${destinationCity}`;
+      let previousPlaceIds: string[] = [];
+      try {
+        const rawPrev = sessionStorage.getItem(storageKey);
+        if (rawPrev) {
+          const parsed = JSON.parse(rawPrev);
+          if (Array.isArray(parsed)) previousPlaceIds = parsed.filter((x): x is string => typeof x === 'string');
+        }
+      } catch {
+        // ignore storage errors
+      }
+
       const input: PlannerInput = {
         departureCity: departureCity === 'all' ? 'Hà Nội' : departureCity,
         destinationCity,
@@ -169,6 +196,8 @@ export const TourPlannerPage: React.FC = () => {
         pacing: modeSelection.pacing,
         planningVersion: 'TIME_AWARE_V2',
         mandatoryPlaceIds: mandatoryPlace ? [mandatoryPlace.id] : [],
+        variationSeed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0,
+        previousPlaceIds,
       };
 
       const result = await TourService.planItinerary(input);
@@ -176,6 +205,18 @@ export const TourPlannerPage: React.FC = () => {
         ...result,
         days: (result.days || []).map((d) => recalculateDaySchedule(d)),
       };
+      try {
+        const nextIds = new Set<string>();
+        if (recalculated.hotelSuggestion?.id) nextIds.add(recalculated.hotelSuggestion.id);
+        for (const d of recalculated.days || []) {
+          for (const a of d.activities || []) {
+            if (a.placeId) nextIds.add(a.placeId);
+          }
+        }
+        sessionStorage.setItem(storageKey, JSON.stringify(Array.from(nextIds)));
+      } catch {
+        // ignore storage errors
+      }
       setItinerary(recalculated);
     } catch (err: any) {
       console.error('Failed to generate smart itinerary:', err);
@@ -264,7 +305,7 @@ export const TourPlannerPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 pt-16 pb-20">
+    <div className="min-h-screen bg-slate-50 pb-20">
       {/* Loading Modal while AI generates */}
       {isGenerating && (
         <div role="status" aria-live="polite" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs px-4">

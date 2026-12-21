@@ -254,7 +254,7 @@ export const BlogDetailPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50/70 pt-20 pb-20">
+    <div className="min-h-screen bg-slate-50/70 pt-6 pb-20">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="mb-5">{crumbs(blog.title)}</div>
 

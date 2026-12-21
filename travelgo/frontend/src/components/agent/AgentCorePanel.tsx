@@ -2,7 +2,9 @@ import {WebSourceCards,CostAdviceCards} from './WebSourceCards';
 import {LocationCombobox} from '../common/LocationCombobox';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Calendar, Check, Clock, Compass, MapPin, Star, Utensils, Sparkles, CheckCircle2, X } from 'lucide-react';
+import { ArrowRight, Calendar, Camera, Check, Clock, Compass, MapPin, Mic, Phone, Send, Square, Star, Utensils, Sparkles, CheckCircle2, X } from 'lucide-react';
+import { useVoice } from '../hugo-local-ai/useVoice';
+import { askPhoto, shrinkImage } from '../hugo-local-ai/client';
 import { ChatTypingBubble } from './ChatTypingBubble';
 import { agentCoreClient, NATURAL_CHAT_V3, CORE_INTENT_V2, CORE_CLARIFICATION_ACTIONS, CORE_CONSENT, coreMetadata, readCoreResponse, type CoreMetadata } from '../../services/agentCoreClient';
 import { authenticatedGreeting, naturalChatError } from '../../utils/naturalChatPresentation';
@@ -48,6 +50,8 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
     const [incomingListing,setIncomingListing]=useState<any>();
     const [useBookingHistory,setUseBookingHistory]=useState(false);
     const [showPersonalDrawer,setShowPersonalDrawer]=useState(false);
+    const [photo,setPhoto]=useState<string|null>(null);
+    const photoPickerRef=useRef<HTMLInputElement>(null);
     const [ownedTrips,setOwnedTrips]=useState<any[]>([]),[editingTrip,setEditingTrip]=useState<{id:string;title:string}>(),[tripMessage,setTripMessage]=useState('');
     const chatPanel=useRef<HTMLDivElement>(null),ticketSectionRef=useRef<HTMLElement>(null),nearBottom=useRef(true);
     const [notice, setNotice] = useState<any>(), [agreed, setAgreed] = useState(false), [draft, setDraft] = useState(''), [pendingMessage, setPendingMessage] = useState(''), [turns, setTurns] = useState<any[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [sessionNotice,setSessionNotice]=useState(''), [blocked, setBlocked] = useState(false), [clock, setClock] = useState(Date.now()), [meta, setMeta] = useState<CoreMetadata>(), [city, setCity] = useState(''), [cap, setCap] = useState(''), [amenities, setAmenities] = useState(''), [preferences, setPreferences] = useState(''), [ids, setIds] = useState<string[]>([]), [tripId, setTripId] = useState(''), [useTrip, setUseTrip] = useState(false), [ticket, setTicket] = useState<any>(), [confirmChecked, setConfirmChecked] = useState(false), [savedId, setSavedId] = useState('');
@@ -274,6 +278,41 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
         {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
       </div>
     </section>;
+    const voice = useVoice('vi', {
+        onInterim: (text) => setDraft(text),
+        onFinal: (text) => {
+            if (text && !pending.current) setDraft(text);
+        },
+        onError: (msg) => setError(msg),
+    });
+
+    const sendWithPhoto = async () => {
+        if (!photo || pending.current || !current()) return;
+        const caption = draft.trim() || 'Hãy xem ảnh này và tư vấn giúp mình.';
+        const img = photo;
+        setPhoto(null);
+        setDraft('');
+        pending.current = true;
+        setBusy(true);
+        setPendingMessage(caption);
+        setError('');
+        const c = new AbortController();
+        abort.current = c;
+        try {
+            const res = await askPhoto(img, caption, 'vi', c.signal, {
+                onStatus: () => {},
+                onToken: () => {},
+            });
+            if (!current() || c.signal.aborted) return;
+            setTurns((v) => [...v.slice(-15), { message: `📷 ${caption}`, data: { reply: res.answer || 'Mình đã xem ảnh của bạn.' } }]);
+        } catch {
+            if (current() && !c.signal.aborted) setError('Chưa phân tích được ảnh lúc này. Bạn thử gửi lại nhé.');
+        } finally {
+            pending.current = false;
+            if (current()) { setBusy(false); setPendingMessage(''); }
+        }
+    };
+
     const simpleGemini=customer&&notice?.provider==='gemini';
     return <section className="mx-auto flex max-w-5xl flex-col gap-3 px-3 pb-5 pt-24 sm:px-6">
   {!simpleGemini&&<header className="flex items-center justify-between gap-3"><div className="min-w-0"><h1 className="truncate text-xl font-bold text-slate-900">{customer?'Trợ lý du lịch TravelGo':'Trợ lý AI · Catalog và Trip'}</h1><p className="text-xs text-slate-500">{notice?.provider==='gemini'?(notice.modelConfigured?'Gemini được cấu hình · chưa kiểm tra kết nối':'Gemini chưa được cấu hình'):notice?.provider==='siwc'&&chatgpt?.connected?'ChatGPT đã kết nối':notice?.modelConfigured?'AI local được cấu hình':'Agent Core · model OFF'}</p></div>{customer?<button onClick={()=>void end()} className="shrink-0 rounded-xl border bg-white px-3 py-2 text-sm font-semibold">+ Cuộc trò chuyện mới</button>:<button onClick={onBack} className="underline">Trở về hội thoại G1/G2</button>}</header>}
@@ -290,8 +329,8 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
  {error && <p role="alert" className="rounded-xl border bg-amber-50 p-4 text-amber-950">{error}</p>}{(blocked || expired) && <p role="status">Phiên chưa tiếp tục được; kết thúc và đồng ý lại để tạo phiên mới.</p>}{savedId && <p role="status">Đã lưu Trip. <Link to={'/my-trips/' + encodeURIComponent(savedId)} className="underline">Mở Trip đã lưu</Link></p>}
   {customer&&<details className="rounded-xl border bg-white p-3"><summary className="cursor-pointer font-semibold">Quản lý sở thích AI ghi nhớ</summary><CustomerMemoryPanel token={token}/></details>}{memoryMessage&&<p role="status" className="text-sm">{memoryMessage}</p>}</div></details>
   </>}
-  <div className="flex min-h-[calc(100dvh-12rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-  {simpleGemini&&<div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-white via-orange-50/30 to-white px-5 py-3.5"><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-xs"><Sparkles className="h-4 w-4"/></span><div><h1 className="text-base font-extrabold text-slate-900 leading-tight">Trợ lý du lịch HuGo AI</h1><p className="text-xs text-slate-500">Tư vấn khách sạn, quán ăn, điểm đến &amp; lập lịch trình thông minh</p></div></div><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={()=>setShowPersonalDrawer(v=>!v)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 transition-colors">{showPersonalDrawer?'Đóng cá nhân hóa':'Cá nhân hóa'}</button><button type="button" onClick={()=>setShowMemoryDrawer(v=>!v)} className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-100 transition-colors">{showMemoryDrawer?'Đóng sở thích AI':'Sở thích AI'}</button><button type="button" onClick={()=>void end()} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors">+ Cuộc trò chuyện mới</button></div></div>}
+  <div className="flex min-h-[calc(100dvh-12rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-md">
+  {simpleGemini&&<div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#083B63] via-[#0B4978] to-[#0C4D7D] px-5 py-3.5 text-white"><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F25C05] text-white shadow-sm"><Sparkles className="h-4 w-4"/></span><div><h1 className="text-base font-extrabold text-white leading-tight">Trợ lý du lịch HuGo AI</h1><p className="text-xs text-sky-100/90">Tư vấn khách sạn, quán ăn, giọng nói, hình ảnh &amp; lập lịch trình thông minh</p></div></div><div className="flex flex-wrap items-center gap-2"><a href="tel:115" className="inline-flex items-center gap-1.5 rounded-xl bg-[#B42324] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#951B1C] transition-colors"><Phone className="h-3.5 w-3.5"/>Gọi 115</a><button type="button" onClick={()=>setShowPersonalDrawer(v=>!v)} className="rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors">{showPersonalDrawer?'Đóng cá nhân hóa':'Cá nhân hóa'}</button><button type="button" onClick={()=>setShowMemoryDrawer(v=>!v)} className="rounded-xl border border-orange-300/60 bg-[#F25C05] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#D94E04] transition-colors">{showMemoryDrawer?'Đóng sở thích AI':'Sở thích AI'}</button><button type="button" onClick={()=>void end()} className="rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition-colors">+ Hội thoại mới</button></div></div>}
   {simpleGemini&&showPersonalDrawer&&<div className="space-y-3 border-b border-slate-200 bg-white p-4 text-sm">
     <label className="block">Chuyến đi đã lưu<select className="mt-1 w-full rounded border p-2" value={tripId} onChange={e=>{setTripId(e.target.value);setUseTrip(false);}}><option value="">Chọn chuyến đi của bạn</option>{ownedTrips.map(t=><option key={t.id} value={t.id}>{t.title} · {t.startDate}</option>)}</select></label>
     <label className="flex items-center gap-2"><input type="checkbox" checked={useTrip} disabled={!tripId} onChange={e=>setUseTrip(e.target.checked)}/>Cho phép AI dùng chuyến đi này trong phiên; không dùng ghi chú riêng tư.</label>
@@ -397,6 +436,8 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
    </section>
  )}
  {savedId&&<div role="status" className="mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900 sm:mx-4"><span className="inline-flex items-center gap-2 font-semibold"><CheckCircle2 className="h-4 w-4 text-emerald-600"/>Đã lưu chuyến đi vào Chuyến đi của tôi!</span><div className="flex flex-wrap items-center gap-2"><Link to="/my-trips" className="rounded-lg border border-emerald-600 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 transition-colors">Danh sách Chuyến đi</Link><Link to={'/my-trips/' + encodeURIComponent(savedId)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors">Mở chuyến đi đã lưu →</Link></div></div>}
- {customer&&!ticket&&!savedId&&turns.some(t=>t.data.result?.type==="itinerary")&&<div className="border-t border-slate-100 bg-orange-50/50 px-4 py-2.5 flex justify-end"><button disabled={busy||!agreed||blocked||expired} onClick={()=>void send("Lưu lịch trình")} className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-orange-700 disabled:opacity-50 transition-colors"><CheckCircle2 className="h-4 w-4"/>Xem trước &amp; lưu vào Chuyến đi của tôi</button></div>}<form onSubmit={e => { e.preventDefault(); void send(); }} className="border-t border-slate-200 bg-white p-3 sm:p-4"><label htmlFor="core-message" className="sr-only">{customer?'Tin nhắn của bạn':'Yêu cầu Core'}</label><div className="flex items-end gap-2"><textarea id="core-message" rows={2} maxLength={2000} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(customer&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}} className="min-w-0 flex-1 resize-none rounded-xl border border-slate-300 p-3 text-base focus:border-orange-500 focus:outline-none" placeholder="Nhắn cho trợ lý…"/><button aria-describedby={customer&&!agreed?'chat-consent-help':undefined} disabled={busy || !agreed || !notice || !draft.trim() || blocked || expired} className="shrink-0 rounded-xl bg-orange-600 px-4 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Đang gửi…' : 'Gửi'}</button></div>{customer&&!agreed&&<p id="chat-consent-help" className="mt-2 text-xs text-slate-600">Chọn quyền nhớ phiên ở phía trên để gửi tin nhắn.</p>}{error&&<p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}</form>
+ {customer&&!ticket&&!savedId&&turns.some(t=>t.data.result?.type==="itinerary")&&<div className="border-t border-slate-100 bg-orange-50/50 px-4 py-2.5 flex justify-end"><button disabled={busy||!agreed||blocked||expired} onClick={()=>void send("Lưu lịch trình")} className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-orange-700 disabled:opacity-50 transition-colors"><CheckCircle2 className="h-4 w-4"/>Xem trước &amp; lưu vào Chuyến đi của tôi</button></div>}
+ {photo&&<div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-4 py-2"><img src={`data:image/jpeg;base64,${photo}`} alt="Ảnh đính kèm" className="h-12 w-12 rounded-lg object-cover border border-slate-200"/><p className="flex-1 text-xs text-slate-600">Ảnh đã sẵn sàng — bấm Gửi để HuGo AI phân tích.</p><button type="button" onClick={()=>setPhoto(null)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X className="h-4 w-4"/></button></div>}
+ <form onSubmit={e => { e.preventDefault(); if (photo) void sendWithPhoto(); else void send(); }} className="border-t border-slate-200 bg-white p-3 sm:p-4"><input ref={photoPickerRef} type="file" accept="image/*" className="hidden" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void shrinkImage(f).then(setPhoto,()=>setError('Không đọc được ảnh này. Bạn thử chọn ảnh khác nhé.'));}}/><label htmlFor="core-message" className="sr-only">{customer?'Tin nhắn của bạn':'Yêu cầu Core'}</label><div className="flex items-end gap-2"><textarea id="core-message" rows={2} maxLength={2000} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(customer&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(photo)void sendWithPhoto();else void send();}}} className="min-w-0 flex-1 resize-none rounded-xl border border-slate-300 p-3 text-base focus:border-orange-500 focus:outline-none" placeholder={voice.listening?'Đang nghe giọng nói của bạn…':'Hỏi HuGo AI về địa điểm, món ngon, khách sạn hoặc tạo lịch trình…'}/><button type="button" disabled={busy} onClick={()=>photoPickerRef.current?.click()} title="Chụp hoặc chọn ảnh để hỏi" aria-label="Chụp hoặc chọn ảnh để hỏi" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-300 text-orange-600 hover:border-orange-500 hover:bg-orange-50 disabled:opacity-40"><Camera className="h-5 w-5"/></button>{voice.supported&&<button type="button" disabled={busy} onClick={()=>{if(voice.listening)voice.stop();else voice.listen();}} title={voice.listening?'Dừng nghe':'Hỏi bằng giọng nói'} aria-label={voice.listening?'Dừng nghe':'Hỏi bằng giọng nói'} className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl disabled:opacity-40 ${voice.listening?'bg-rose-600 text-white':'border border-slate-300 text-orange-600 hover:border-orange-500 hover:bg-orange-50'}`}>{voice.listening?<Square className="h-4 w-4"/>:<Mic className="h-5 w-5"/>}</button>}<button aria-describedby={customer&&!agreed?'chat-consent-help':undefined} disabled={busy || (!photo && (!agreed || !notice || !draft.trim() || blocked || expired))} className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-orange-600 px-4 font-semibold text-white hover:bg-orange-700 disabled:opacity-50"><Send className="h-4 w-4"/><span>{busy ? 'Đang gửi…' : 'Gửi'}</span></button></div>{customer&&!agreed&&<p id="chat-consent-help" className="mt-2 text-xs text-slate-600">Chọn quyền nhớ phiên ở phía trên để gửi tin nhắn.</p>}{error&&<p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}</form>
  </div></section>;
 }

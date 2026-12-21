@@ -29,14 +29,35 @@ const REVIEW_PAGE = 5;
 const cut = (s: string, n: number) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
 
 export function HotelPublicDetail() {
-  const { id } = useParams(), location = useLocation(), navigate = useNavigate(), { user } = useAuth(), [draft, setDraft] = useState(() => readSearch(location.search)), [data, setData] = useState<any>(), [error, setError] = useState(''), [refresh, setRefresh] = useState(0), [expired, setExpired] = useState(false), [dirty, setDirty] = useState(false), [roomModal, setRoomModal] = useState<any>(), [promotions, setPromotions] = useState<Record<string, string>>({}), [reviewData, setReviewData] = useState<any[]>([]), [reviewError, setReviewError] = useState(''), [share, setShare] = useState(''), [newRating, setNewRating] = useState(5), [newComment, setNewComment] = useState(''), [submittingReview, setSubmittingReview] = useState(false), [reviewFormMsg, setReviewFormMsg] = useState(''), [reviewFormErr, setReviewFormErr] = useState(''); const expires = useRef(0);
+  const { id } = useParams(), location = useLocation(), navigate = useNavigate(), { user } = useAuth(), [draft, setDraft] = useState(() => readSearch(location.search)), [data, setData] = useState<any>(), [error, setError] = useState(''), [refresh, setRefresh] = useState(0), [expired, setExpired] = useState(false), [dirty, setDirty] = useState(false), [roomModal, setRoomModal] = useState<any>(), [promotions, setPromotions] = useState<Record<string, string>>({}), [roomQty, setRoomQty] = useState<Record<string, number>>({}), [reviewData, setReviewData] = useState<any[]>([]), [reviewError, setReviewError] = useState(''), [share, setShare] = useState(''), [newRating, setNewRating] = useState(5), [newComment, setNewComment] = useState(''), [submittingReview, setSubmittingReview] = useState(false), [reviewFormMsg, setReviewFormMsg] = useState(''), [reviewFormErr, setReviewFormErr] = useState(''); const expires = useRef(0);
+  useEffect(() => { setRoomQty({}); }, [id]);
   useEffect(() => { const c = new AbortController(), criteria = readSearch(location.search); setDraft(criteria); setData(undefined); setError(''); setExpired(false); setDirty(false); setPromotions({}); const invalid = stayError(criteria); if (invalid) { setError(invalid); return; } const params: any = { offers: 'true' }; if (criteria.checkIn) { params.checkIn = criteria.checkIn; params.checkOut = criteria.checkOut; params.rooms = JSON.stringify(criteria.rooms); } void api.get('/hotels/' + id, { params, signal: c.signal }).then((r: any) => { if (c.signal.aborted) return; setData(r.data); expires.current = Date.parse(r.data.validUntil); setDraft(s => ({ ...s, locationId: s.locationId || r.data.address?.tourismDestinationId || r.data.address?.provinceCode || '' })); const requested = new URLSearchParams(location.search).get('promotionId'); if (requested) { const selected: Record<string, string> = {}; for (const room of r.data.rooms) for (const offer of room.offers) if (offer.promotionChoices?.some((p: any) => p.id === requested)) selected[offer.ratePlanId] = requested; setPromotions(selected); } }).catch(e => { if (!c.signal.aborted) setError(e.message || 'Chưa tải được thông tin khách sạn.'); }); return () => c.abort(); }, [id, location.search, refresh]);
-  useEffect(() => { const c = new AbortController(); setReviewData([]); setReviewError(''); if (!data) return; if (data.isDemo) return; void api.get('/places/' + id + '/reviews', { signal: c.signal }).then((r: any) => { if (!c.signal.aborted) setReviewData(r.data || []); }).catch(() => { if (!c.signal.aborted) setReviewError('Chưa tải được đánh giá đã công bố.'); }); return () => c.abort(); }, [id, data?.identity.id, data?.isDemo]);
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    setReviewData([]);
+    setReviewError('');
+    void api
+      .get('/places/' + id + '/reviews')
+      .then((r: any) => {
+        if (!active) return;
+        const items = Array.isArray(r?.data) ? r.data : Array.isArray(r) ? r : [];
+        setReviewData(items);
+      })
+      .catch(() => {
+        if (active) setReviewError('Chưa tải được đánh giá đã công bố.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
   useEffect(() => { if (!data) return; const timer = setTimeout(() => setExpired(true), Math.max(1000, Date.parse(data.validUntil) - Date.now() + 50)); return () => clearTimeout(timer); }, [data]);
-  useEffect(() => { const focus = () => { if (Date.now() >= expires.current) setRefresh(v => v + 1); }; window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus); }, []);
+  useEffect(() => { const focus = () => { if (expires.current > 0 && Date.now() >= expires.current) setRefresh(v => v + 1); }; window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus); }, []);
   const updateCriteria = (s: SearchState) => {
     setDraft(s);
-    if (s.checkIn && s.checkOut && (s.checkIn !== draft.checkIn || s.checkOut !== draft.checkOut)) {
+    const datesChanged = s.checkIn && s.checkOut && (s.checkIn !== draft.checkIn || s.checkOut !== draft.checkOut);
+    const roomsChanged = JSON.stringify(s.rooms) !== JSON.stringify(draft.rooms);
+    if (datesChanged || (roomsChanged && s.checkIn && s.checkOut)) {
       setDirty(false);
       search(s);
       return;
@@ -44,7 +65,6 @@ export function HotelPublicDetail() {
     setDirty(true);
   };
   const search = (s: SearchState) => { if (data && s.locationId && ![data.address?.tourismDestinationId, data.address?.provinceCode].includes(s.locationId)) { navigate(searchHref(s)); return; } const p = searchParams(s); p.set('hotel', '1'); navigate('/places/' + id + '?' + p); setRefresh(v => v + 1); };
-  const checkout = (rateId: string, promo: string) => { if (expired || dirty || Date.now() >= expires.current) return; const p = searchParams(draft); p.set('ratePlanId', rateId); if (promo) p.set('promotionId', promo); navigate('/hotels/' + id + '/checkout?' + p); };
   const openDatePicker = () => {
     const bar = document.getElementById('hd-rooms');
     bar?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -143,9 +163,13 @@ export function HotelPublicDetail() {
   const maxRoomAdults = data?.rooms?.length ? Math.max(...data.rooms.map((r: any) => Number(r.maxAdults || 2))) : 2;
   const totalAdultsReq = draft.rooms.reduce((s, r) => s + Number(r.adults || 0), 0);
   const allChildAgesReq = draft.rooms.flatMap((r) => r.childAges || []);
-  const exceedsSingleRoomCapacity = !!(data && draft.checkIn && !dirty && !expired && quoted.length === 0 && draft.rooms.some((r) => r.adults > maxRoomAdults));
+  const stayNights = draft.checkIn && draft.checkOut > draft.checkIn
+    ? Math.max(1, Math.round((Date.parse(draft.checkOut) - Date.parse(draft.checkIn)) / 86400000))
+    : 1;
+  const exceedsSingleRoomCapacity = !!(data && draft.rooms.some((r) => r.adults > maxRoomAdults));
+  const minRoomsForAllGuests = Math.max(1, Math.ceil(totalAdultsReq / Math.max(1, maxRoomAdults)));
   const splitIntoFittingRooms = () => {
-    const perRoom = Math.max(1, Math.min(2, maxRoomAdults));
+    const perRoom = Math.max(1, maxRoomAdults);
     const roomCount = Math.max(2, Math.ceil(totalAdultsReq / perRoom));
     const nextRooms = Array.from({ length: roomCount }, (_, idx) => {
       const base = Math.floor(totalAdultsReq / roomCount);
@@ -157,7 +181,132 @@ export function HotelPublicDetail() {
     });
     const nextState: SearchState = { ...draft, rooms: nextRooms };
     setDraft(nextState);
-    search(nextState);
+    if (draft.checkIn && draft.checkOut) {
+      setDirty(false);
+      search(nextState);
+    }
+  };
+
+  // ---- Multi-room selection (Level 2: chọn số lượng phòng từng gói giá + ghép combo) ----
+  const selectedItems = (() => {
+    if (!data?.rooms) return [];
+    const items: Array<{
+      room: any;
+      offer: any;
+      qty: number;
+      promotionId: string;
+      unitTotalVnd: number;
+      unitNightlyVnd: number;
+      verified: boolean;
+      nights: number;
+    }> = [];
+    for (const room of data.rooms) {
+      for (const offer of room.offers) {
+        const qty = Number(roomQty[offer.ratePlanId] || 0);
+        if (qty <= 0) continue;
+        const quote = live ? quoteFor(offer) : null;
+        const nights = quote?.nights || stayNights;
+        const unitTotalVnd = quote
+          ? Math.round(quote.totalVnd / Math.max(1, quote.roomCount))
+          : Math.round(Number(offer.baseAmountVnd || 0) * nights);
+        const unitNightlyVnd = quote
+          ? Math.round(quote.totalVnd / Math.max(1, quote.nights * quote.roomCount))
+          : Math.round(Number(offer.baseAmountVnd || 0));
+        items.push({
+          room,
+          offer,
+          qty,
+          promotionId: promotions[offer.ratePlanId] || '',
+          unitTotalVnd,
+          unitNightlyVnd,
+          verified: !!quote,
+          nights,
+        });
+      }
+    }
+    return items;
+  })();
+  const totalSelectedRooms = selectedItems.reduce((s, it) => s + it.qty, 0);
+  const selectedAdultCapacity = selectedItems.reduce((s, it) => s + it.qty * Math.max(1, Number(it.room.maxAdults || 2)), 0);
+  const selectedTotalVnd = selectedItems.reduce((s, it) => s + it.qty * it.unitTotalVnd, 0);
+  const allSelectedVerified = selectedItems.length > 0 && selectedItems.every((it) => it.verified);
+  const capacityCovered = selectedAdultCapacity >= totalAdultsReq;
+
+  const distributeGuestsAcrossSelected = () => {
+    const slots: Array<{ ratePlanId: string; promotionId: string; maxAdults: number; maxChildren: number; adults: number; childAges: number[] }> = [];
+    for (const it of selectedItems) {
+      for (let i = 0; i < it.qty; i++) {
+        slots.push({
+          ratePlanId: it.offer.ratePlanId,
+          promotionId: it.promotionId,
+          maxAdults: Math.max(1, Number(it.room.maxAdults || 2)),
+          maxChildren: Math.max(0, Number(it.room.maxChildren || 0)),
+          adults: 1,
+          childAges: [],
+        });
+      }
+    }
+    let remainingAdults = Math.max(0, totalAdultsReq - slots.length);
+    for (const slot of slots) {
+      if (remainingAdults <= 0) break;
+      const canAdd = Math.max(0, slot.maxAdults - slot.adults);
+      const add = Math.min(canAdd, remainingAdults);
+      slot.adults += add;
+      remainingAdults -= add;
+    }
+    const validChildAges = allChildAgesReq.filter((a): a is number => typeof a === 'number');
+    let childIdx = 0;
+    for (const slot of slots) {
+      while (childIdx < validChildAges.length && slot.childAges.length < slot.maxChildren) {
+        slot.childAges.push(validChildAges[childIdx++]);
+      }
+    }
+    return slots;
+  };
+
+  const proceedSelectionCheckout = () => {
+    if (totalSelectedRooms === 0) return;
+    if (!draft.checkIn || !draft.checkOut) {
+      openDatePicker();
+      return;
+    }
+    if (expired) {
+      setRefresh((v) => v + 1);
+      return;
+    }
+    const slots = distributeGuestsAcrossSelected();
+    if (selectedItems.length === 1) {
+      const only = selectedItems[0];
+      const nextState: SearchState = {
+        ...draft,
+        rooms: slots.map((s) => ({ adults: s.adults, childAges: s.childAges })),
+      };
+      const p = searchParams(nextState);
+      p.set('ratePlanId', only.offer.ratePlanId);
+      if (only.promotionId) p.set('promotionId', only.promotionId);
+      navigate('/hotels/' + id + '/checkout?' + p);
+      return;
+    }
+    const grouped = new Map<string, { ratePlanId: string; promotionId?: string; rooms: Array<{ adults: number; childAges: number[] }> }>();
+    for (const s of slots) {
+      const existing = grouped.get(s.ratePlanId);
+      if (existing) {
+        existing.rooms.push({ adults: s.adults, childAges: s.childAges });
+      } else {
+        grouped.set(s.ratePlanId, {
+          ratePlanId: s.ratePlanId,
+          ...(s.promotionId ? { promotionId: s.promotionId } : {}),
+          rooms: [{ adults: s.adults, childAges: s.childAges }],
+        });
+      }
+    }
+    const nextState: SearchState = {
+      ...draft,
+      rooms: slots.map((s) => ({ adults: s.adults, childAges: s.childAges })),
+    };
+    const p = searchParams(nextState);
+    p.set('combo', JSON.stringify(Array.from(grouped.values())));
+    navigate('/hotels/' + id + '/checkout?' + p);
   };
   const priceHeading = (() => { const q = quoted[0]; return q ? `Giá cho ${q.nights} đêm` : 'Giá'; })();
   const times = data?.profile?.timeSource === 'APPROVED_CONTENT_SNAPSHOT';
@@ -262,24 +411,24 @@ export function HotelPublicDetail() {
 
       <section id="hd-rooms" className="hg-section">
         <h2>Hạng phòng & giá</h2>
-        <p className="hg-section__sub">Phân bổ đúng khách trong mỗi phòng. Hiện hỗ trợ một hạng phòng/gói giá cho toàn bộ số phòng yêu cầu.</p>
+        <p className="hg-section__sub">Chọn số lượng phòng ở từng hạng phòng/gói giá bên dưới — hỗ trợ đặt nhiều phòng hoặc ghép nhiều hạng phòng cho nhóm đông người.</p>
         <div className="hg-rooms-bar">
           <SharedHotelSearchBar variant="bar" submitLabel="Cập nhật giá" value={draft} onChange={updateCriteria} onSearch={search} />
         </div>
-        {(expired || dirty) && <div className="hg-notice hg-rooms-alert" role="alert">
+        {(expired || (dirty && draft.checkIn)) && <div className="hg-notice hg-rooms-alert" role="alert">
           <Info size={16} aria-hidden="true" />
           <p>{dirty ? 'Tiêu chí đã thay đổi. Tìm lại để kiểm tra phòng và báo giá đúng yêu cầu.' : 'Báo giá đã hết hiệu lực. Cần cập nhật trước khi chọn phòng.'}</p>
           <button type="button" className="hg-btn hg-btn--outline" onClick={() => dirty ? search(draft) : setRefresh(v => v + 1)}><RefreshCw size={16} aria-hidden="true" />Cập nhật báo giá</button>
         </div>}
         {!draft.checkIn && <div className="hg-notice hg-notice--info hg-rooms-alert">
           <Info size={16} aria-hidden="true" />
-          <span>Giá bên dưới đang hiển thị cho <strong>1 đêm</strong>. Hãy chọn ngày nhận &amp; trả phòng trên lịch để xem tổng giá thực tế và đặt phòng.</span>
+          <span>Giá bên dưới đang hiển thị cho <strong>1 đêm / phòng</strong>. Bạn có thể chọn trước số lượng phòng bên dưới rồi chọn ngày nhận &amp; trả phòng để xem tổng giá thực tế.</span>
           <button type="button" className="hg-btn hg-btn--cta" onClick={openDatePicker}>Chọn ngày nhận – trả phòng</button>
         </div>}
         {exceedsSingleRoomCapacity && <div className="hg-notice hg-rooms-alert" role="status">
           <Info size={16} aria-hidden="true" />
-          <span>Bạn đang chọn <strong>{totalAdultsReq} người lớn trong {draft.rooms.length} phòng</strong>, vượt quá sức chứa tối đa <strong>{maxRoomAdults} người lớn/phòng</strong> của khách sạn này. Hãy tăng số phòng ở mục <strong>Khách &amp; phòng</strong> hoặc bấm nút bên cạnh để tự động chia phòng phù hợp.</span>
-          <button type="button" className="hg-btn hg-btn--cta" onClick={splitIntoFittingRooms}>Tự động chia {Math.max(2, Math.ceil(totalAdultsReq / Math.max(1, Math.min(2, maxRoomAdults))))} phòng cho {totalAdultsReq} người</button>
+          <span>Bạn đang chọn <strong>{totalAdultsReq} người lớn trong {draft.rooms.length} phòng</strong>, vượt quá sức chứa tối đa <strong>{maxRoomAdults} người lớn/phòng</strong> của khách sạn này. Hãy <strong>chọn số lượng phòng</strong> ở từng gói giá bên dưới (tối thiểu <strong>{minRoomsForAllGuests} phòng</strong>) hoặc bấm nút bên cạnh để tự động chia phòng.</span>
+          <button type="button" className="hg-btn hg-btn--cta" onClick={splitIntoFittingRooms}>Tự động chia {minRoomsForAllGuests} phòng cho {totalAdultsReq} người</button>
         </div>}
         <div className="hg-room-list">
           {data.rooms.map((room: any) => {
@@ -301,14 +450,26 @@ export function HotelPublicDetail() {
                   <span>Lựa chọn</span>
                   <span>Sức chứa</span>
                   <span>{priceHeading}</span>
-                  <span />
+                  <span>Chọn phòng</span>
                 </div>}
                 {room.offers.length ? offers.map((offer: any) => {
-                  const quote = quoteFor(offer);
+                  const quote = live ? quoteFor(offer) : null;
                   const breakfast = offer.terms?.mealPlan === 'BREAKFAST_INCLUDED';
                   const cancel = offer.terms?.cancellation;
                   const nonRefundable = cancel?.kind === 'NON_REFUNDABLE';
-                  return <div key={offer.ratePlanId} className={'hg-rate' + (live && quote || !draft.checkIn ? '' : ' hg-rate--nocta')} data-rate-id={offer.ratePlanId}>
+                  const qty = Number(roomQty[offer.ratePlanId] || 0);
+                  const roomCap = Math.max(1, Number(room.maxAdults || 2));
+                  const minRoomsHere = Math.max(1, Math.ceil(totalAdultsReq / roomCap));
+                  const unitNightly = quote
+                    ? Math.round(quote.totalVnd / Math.max(1, quote.nights * quote.roomCount))
+                    : offer.baseAmountVnd !== undefined
+                      ? Math.round(Number(offer.baseAmountVnd))
+                      : 0;
+                  const unitTotal = quote
+                    ? Math.round(quote.totalVnd / Math.max(1, quote.roomCount))
+                    : unitNightly * stayNights;
+                  const canSelectQty = unitTotal > 0;
+                  return <div key={offer.ratePlanId} className={'hg-rate' + (canSelectQty ? '' : ' hg-rate--nocta')} data-rate-id={offer.ratePlanId}>
                     <div className="hg-rate__terms">
                       <h4>{offer.terms?.name || 'Gói giá'}</h4>
                       <ul className="hg-rate__checks">
@@ -332,27 +493,69 @@ export function HotelPublicDetail() {
                       <Users size={18} aria-hidden="true" /><b>×{room.maxAdults}</b>
                     </div>
                     <div className="hg-rate__price">
-                      {expired || dirty
+                      {expired || (dirty && draft.checkIn)
                         ? <p className="hg-rate__wait">Đang chờ kiểm tra giá mới.</p>
-                        : quote
+                        : qty > 0 && unitTotal > 0
                           ? <>
-                            <strong data-testid={'rate-total-' + offer.ratePlanId}>{vnd(quote.totalVnd)}</strong>
-                            <span>Tổng {quote.nights} đêm · {quote.roomCount} phòng</span>
-                            {quote.nights > 1 && <small>{vnd(Math.round(quote.totalVnd / (quote.nights * quote.roomCount)))}/đêm × {quote.nights} đêm</small>}
-                            <small>Đã gồm thuế/phí bắt buộc</small>
+                            <strong data-testid={'rate-total-' + offer.ratePlanId}>{vnd(unitTotal * qty)}</strong>
+                            <span className="hg-rate__picked-sub">Đã chọn {qty} phòng · {quote?.nights || stayNights} đêm</span>
+                            <small>{vnd(unitNightly)}/phòng/đêm × {qty} phòng</small>
+                            <small>{quote ? 'Đã gồm thuế/phí bắt buộc' : 'Ước tính tham khảo — chọn ngày để xác minh'}</small>
                           </>
-                          : offer.baseAmountVnd !== undefined
+                          : quote
                             ? <>
-                              <strong className="hg-rate__ref">{vnd(offer.baseAmountVnd)}</strong>
-                              <small>Tham khảo/phòng/đêm, tổng thuế/phí chưa xác minh.</small>
-                              <small>Chọn ngày xem phòng còn trống.</small>
+                              <strong data-testid={'rate-total-' + offer.ratePlanId}>{vnd(quote.totalVnd)}</strong>
+                              <span>Tổng {quote.nights} đêm · {quote.roomCount} phòng</span>
+                              {quote.nights > 1 && <small>{vnd(unitNightly)}/phòng/đêm × {quote.nights} đêm</small>}
+                              <small>Đã gồm thuế/phí bắt buộc</small>
                             </>
-                            : <p className="hg-rate__na">{offer.code === 'HOTEL_INVENTORY_UNKNOWN' ? 'Chưa xác minh đủ tồn phòng cho mọi đêm.' : 'Chưa có phòng/gói giá đáp ứng yêu cầu này.'}</p>}
+                            : offer.baseAmountVnd !== undefined
+                              ? <>
+                                <strong className="hg-rate__ref">{vnd(offer.baseAmountVnd)}</strong>
+                                <small>Tham khảo/phòng/đêm, tổng thuế/phí chưa xác minh.</small>
+                                {totalAdultsReq > roomCap && (
+                                  <div className="hg-rate__cap-hint">
+                                    Cho {totalAdultsReq} người cần ≥ {minRoomsHere} phòng (~{vnd(Number(offer.baseAmountVnd) * minRoomsHere)}/đêm)
+                                  </div>
+                                )}
+                              </>
+                              : <p className="hg-rate__na">{offer.code === 'HOTEL_INVENTORY_UNKNOWN' ? 'Chưa xác minh đủ tồn phòng cho mọi đêm.' : 'Chưa có phòng/gói giá đáp ứng yêu cầu này.'}</p>}
                     </div>
                     <div className="hg-rate__cta">
-                      {live && quote ? <>
-                        <button type="button" className="hg-btn hg-btn--cta" aria-label={'Chọn gói ' + (offer.terms?.name || 'giá này')} onClick={() => checkout(offer.ratePlanId, promotions[offer.ratePlanId] || '')}>Chọn phòng</button>
-                        <small>{data.bookingEnabled ? 'Xác nhận ngay, chưa thu tiền' : 'Chỉ xem trước checkout'}</small>
+                      {canSelectQty ? <>
+                        <label className="hg-rate__qty-label">
+                          <span>Số phòng</span>
+                          <span className="hg-rate__qty-select">
+                            <select
+                              aria-label={'Số lượng phòng ' + room.name + ' - ' + (offer.terms?.name || 'gói giá')}
+                              className={qty > 0 ? 'is-picked' : ''}
+                              value={qty}
+                              onChange={(e) => {
+                                const next = Number(e.target.value);
+                                setRoomQty((prev) => ({ ...prev, [offer.ratePlanId]: next }));
+                              }}
+                            >
+                              <option value={0}>0 phòng</option>
+                              {Array.from({ length: 10 }, (_, idx) => {
+                                const n = idx + 1;
+                                return <option key={n} value={n}>{n} phòng ({vnd(unitTotal * n)})</option>;
+                              })}
+                            </select>
+                            <ChevronDown size={15} aria-hidden="true" />
+                          </span>
+                        </label>
+                        {qty === 0 && (
+                          <button
+                            type="button"
+                            className="hg-rate__quick"
+                            onClick={() => {
+                              const suggested = totalAdultsReq > roomCap ? Math.min(10, minRoomsHere) : Math.max(1, draft.rooms.length);
+                              setRoomQty((prev) => ({ ...prev, [offer.ratePlanId]: suggested }));
+                            }}
+                          >
+                            {totalAdultsReq > roomCap ? `Chọn nhanh ${Math.min(10, minRoomsHere)} phòng` : 'Chọn nhanh 1 phòng'}
+                          </button>
+                        )}
                       </> : !draft.checkIn ? <>
                         <button type="button" className="hg-btn hg-btn--outline" onClick={openDatePicker}>Chọn ngày</button>
                         <small>Mở lịch chọn ngày lưu trú</small>
@@ -371,6 +574,51 @@ export function HotelPublicDetail() {
             </article>;
           })}
         </div>
+        {totalSelectedRooms > 0 && (
+          <aside className="hg-room-cart" aria-label="Tóm tắt phòng đã chọn">
+            <div className="hg-room-cart__left">
+              <div className="hg-room-cart__head">
+                <strong>Đã chọn {totalSelectedRooms} phòng</strong>
+                <span className={'hg-room-cart__badge ' + (capacityCovered ? 'hg-room-cart__badge--ok' : 'hg-room-cart__badge--warn')}>
+                  {capacityCovered
+                    ? `Đủ chỗ cho ${totalAdultsReq} người lớn (sức chứa ${selectedAdultCapacity})`
+                    : `Mới đủ ${selectedAdultCapacity}/${totalAdultsReq} người lớn — nên thêm phòng`}
+                </span>
+                <button type="button" className="hg-room-cart__clear" onClick={() => setRoomQty({})}>Xóa chọn</button>
+              </div>
+              <ul className="hg-room-cart__items">
+                {selectedItems.map((it) => (
+                  <li key={it.offer.ratePlanId}>
+                    <span><strong>{it.qty} ×</strong> {it.room.name} ({it.offer.terms?.name || 'Gói giá'})</span>
+                    <button
+                      type="button"
+                      aria-label={'Bỏ ' + it.room.name}
+                      onClick={() => setRoomQty((prev) => ({ ...prev, [it.offer.ratePlanId]: 0 }))}
+                    >×</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="hg-room-cart__right">
+              <div className="hg-room-cart__total">
+                <strong>{vnd(selectedTotalVnd)}</strong>
+                <small>
+                  {stayNights} đêm · {totalSelectedRooms} phòng · {allSelectedVerified ? 'Đã gồm thuế/phí' : 'Ước tính tham khảo'}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="hg-btn hg-btn--cta"
+                onClick={proceedSelectionCheckout}
+              >
+                {!draft.checkIn
+                  ? `Chọn ngày để đặt (${totalSelectedRooms} phòng)`
+                  : `Đặt ${totalSelectedRooms} phòng`}
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </aside>
+        )}
       </section>
 
       <section id="hd-amenities" className="hg-section">

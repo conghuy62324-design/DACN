@@ -1,0 +1,168 @@
+/* Coast — trang chủ. Ảnh và các điều khiển có cùng chiều cao ở mọi slide. */
+.hg-home.hg-journal .hg-cover::after {
+  background:linear-gradient(180deg,#041e32a6,transparent 44%,#01262f80),
+    radial-gradient(ellipse 62% 75% at 50% 46%,#002733ad,transparent);
+}
+.hg-home.hg-journal .hg-cover .hg-cover-inner {
+  flex-direction:column; align-items:center; justify-content:center;
+  padding-block:clamp(118px,9vw,158px) 142px; text-align:center; gap:26px;
+}
+.hg-home.hg-journal .hg-cover .hg-cover-story {
+  align-items:center; text-align:center; animation:coast-reveal var(--coast-reveal);
+}
+.hg-home.hg-journal .hg-cover .hg-cover-place {
+  gap:8px; font-size:13px; letter-spacing:.12em; font-weight:600;
+}
+.hg-home.hg-journal .hg-cover .hg-cover-place::before,
+.hg-home.hg-journal .hg-cover .hg-cover-place::after {content:none}
+.hg-cover-place svg {color:#ffdb77}
+.hg-home.hg-journal .hg-cover .hg-cover-story h1 {
+  text-align:center; font-size:clamp(50px,5.6vw,88px); font-weight:750;
+  margin:16px 0 26px; letter-spacing:-.055em; line-height:1.04;
+  text-shadow:0 2px 18px #071d304d; white-space:normal;
+}
+.hg-home.hg-journal .hg-cover .hg-cover-story h1 em {
+  display:inline-block; position:relative; white-space:nowrap; color:#ffdf86;
+  font:italic 500 1.15em/1.04 'Times New Roman',serif;
+  letter-spacing:-.047em;
+}
+.hg-cover-story em svg {position:absolute; left:1%; width:98%; height:.17em; bottom:-.12em}
+.hg-home.hg-journal .hg-cover .hg-cover-story p {margin:0; font-size:17px; line-height:1.5; text-shadow:0 1px 6px #002634}
+.hg-cover-switcher {display:flex; align-items:center; justify-content:center; gap:20px}
+.hg-cover-previews {display:flex; gap:6px}
+.hg-cover-previews button {
+  display:block; width:64px; height:56px; border-radius:14px; padding:3px;
+  border:2px solid transparent; cursor:pointer; background:#0a233b30;
+  box-shadow:0 4px 20px #00162726;
+}
+.hg-cover-previews button[aria-pressed=true] {border-color:white}
+.hg-cover-previews img {display:block; width:100%; height:100%; object-fit:cover; border-radius:9px}
+.hg-cover-switcher .hg-cover-controls {gap:12px; padding:4px 6px; border-radius:32px; background:#002c3b69}
+.hg-cover-switcher .hg-cover-track {width:110px; height:3px}
+.hg-cover-switcher .hg-cover-track i.is-timed {
+  width:100%; transform-origin:left; animation-name:coast-time; transition:none;
+}
+@keyframes coast-time {from {transform:scaleX(0)} to {transform:scaleX(1)}}
+.hg-journal .hg-cover-slide .hg-cover-image {will-change:auto}
+.hg-journal .hg-cover-slide {transition:opacity .4s var(--coast-soft)}
+.hg-home.hg-journal .hg-search-wrap {margin-top:-100px}
+.hg-home.hg-journal .hg-search-card {
+  padding:12px 24px 18px; background:#fff; border-radius:24px;
+  box-shadow:0 14px 42px #10384614,0 2px 6px #1038460d;
+}
+.hg-home.hg-journal .hg-search-card .hg-tabs {
+  position:relative; display:grid; grid-template-columns:repeat(4,1fr);
+  gap:0; width:min(100%,580px); margin-inline:auto; padding:0; isolation:isolate;
+}
+.hg-tab-highlight {
+  position:absolute; z-index:-1; inset:0 auto 0 0; width:25%; border-radius:14px;
+  background:#ddf6ef; transition:transform 220ms var(--coast-soft);
+}
+.hg-home.hg-journal .hg-tabs .hg-tab {
+  justify-content:center; height:46px; border:0; border-radius:14px;
+  background:none; color:#526475; font-weight:600; padding:0;
+}
+.hg-home.hg-journal .hg-tabs .hg-tab[aria-selected=true],
+.hg-home.hg-journal .hg-tabs .hg-tab[aria-selected=true] svg {color:#006859}
+.hg-home.hg-journal .hg-search-card .hg-search-panel {
+  border-top:1px solid var(--hg-border); padding:16px 0 0; margin-top:12px;
+  border-radius:0; box-shadow:none;
+}
+.hg-journal .hg-search-panel[role=tabpanel] > * {animation:coast-fade 150ms var(--coast-out)}
+.hg-home .hg-search .hg-search-submit {border-radius:15px; min-height:56px; font-size:16px}
+.hg-home .hg-search .hotel-field-label,.hg-home .hg-search [data-location-picker] > span:first-child {font-weight:600; color:var(--hg-text)}
+.hg-home.hg-scope .hg-section-head {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:22px;
+}
+.hg-home.hg-scope .hg-section-head-text {text-align:left; margin:0; max-width:none}
+.hg-home.hg-scope .hg-section-link {order:0; margin:0; color:var(--hg-primary); border:none; padding:0; gap:8px}
+.hg-home.hg-scope .hg-section-link svg {color:currentColor}
+.hg-home.hg-scope .hg-mosaic > .hg-tile {border-radius:20px}
+.hg-home.hg-scope .hg-section-title {letter-spacing:-.04em; color:var(--hg-text-heading)}
+.hg-home .hg-section:has(#hg-dest-title) {padding-top:48px}
+@media (min-width:1024px) {
+  .hg-home.hg-scope .hg-mosaic {grid-template-columns:repeat(10,minmax(0,1fr)); grid-auto-rows:clamp(225px,19vw,295px)}
+  .hg-home.hg-scope .hg-mosaic > .hg-tile {grid-column:span 2}
+  .hg-home.hg-scope .hg-mosaic > :is(.hg-tile--1,.hg-tile--6) {grid-column:span 4}
+}
+@media (max-width:1023px) {
+  .hg-cover-previews button {width:56px; height:50px}
+  .hg-cover-switcher .hg-cover-track {width:52px}
+}
+@media (max-width:767px) {
+  .hg-home.hg-journal .hg-cover .hg-cover-inner {
+    gap:12px; padding-block:95px 98px;
+  }
+  .hg-home.hg-journal .hg-cover .hg-cover-story h1 {
+    font-size:clamp(40px,11.5vw,56px); margin:12px 0 18px;
+  }
+  .hg-home.hg-journal .hg-cover .hg-cover-story h1 em {display:block; width:fit-content; margin-inline:auto}
+  .hg-home.hg-journal .hg-cover .hg-cover-story p {font-size:15px; max-width:30ch; min-height:3em; text-wrap:balance}
+  .hg-home.hg-journal .hg-cover .hg-cover-place {font-size:12px}
+  .hg-cover-previews {display:none}
+  .hg-cover-switcher .hg-cover-controls {gap:8px}
+  .hg-cover-switcher .hg-cover-track {width:42px}
+  .hg-home.hg-journal .hg-search-wrap {margin-top:-80px}
+  .hg-home.hg-journal .hg-search-card {padding:10px 14px 14px; border-radius:20px}
+  .hg-home.hg-journal .hg-tabs .hg-tab {font-size:clamp(11px,3.35vw,14px); height:58px; gap:5px}
+  .hg-home.hg-journal .hg-search-card .hg-search-panel {padding-top:10px; margin-top:10px}
+  .hg-home.hg-scope .hg-section-head {align-items:flex-start; gap:4px; margin-bottom:14px}
+  .hg-home.hg-scope .hg-section-link {min-height:36px}
+  .hg-home.hg-scope .hg-mosaic > .hg-tile {border-radius:14px}
+  .hg-home .hg-section:has(#hg-dest-title) {padding-top:34px}
+}
+@media (prefers-reduced-motion:reduce) {
+  .hg-tab-highlight {transition:none}
+  .hg-home.hg-journal .hg-cover .hg-cover-story {animation-name:coast-fade}
+}
+/* Phiếu ưu đãi: giữ toàn bộ tiêu đề và điều kiện từ API. */
+.hg-home .hg-offers .hg-promo-card {
+  --ticket:#b63729; --tint:#ffede4;
+  display:grid; grid-template-columns:auto 1fr; gap:5px 18px; position:relative;
+  padding:20px; background:white; border:1px solid var(--hg-border);
+  border-radius:18px; box-shadow:0 3px 12px #15393408; align-content:center;
+}
+.hg-home .hg-offers .hg-promo-card:nth-child(even) {--ticket:#04695d; --tint:#d9f5ed}
+.hg-home .hg-offers .hg-promo-card__pct {
+  grid-row:1 / span 3; display:grid; place-items:center;
+  background:var(--tint); color:var(--ticket); border-radius:12px;
+  padding:16px; min-width:108px; font-size:28px; font-weight:750;
+}
+.hg-home .hg-offers .hg-promo-card__title {font-size:18px; color:var(--hg-text-heading); display:block}
+.hg-home .hg-offers .hg-promo-card__place {color:var(--ticket)}
+.hg-home .hg-offers .hg-promo-card__terms {margin:0; line-height:1.5}
+@media (min-width:641px) {
+  .hg-home .hg-offers .hg-promo-strip {display:grid; grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:960px) {
+  .hg-home .hg-offers .hg-promo-card {gap:6px 12px; padding:12px}
+  .hg-home .hg-offers .hg-promo-card__pct {min-width:64px; font-size:20px; padding:6px}
+  .hg-home .hg-offers .hg-promo-card__title {font-size:16px}
+}
+@media(max-width:640px) {
+  .hg-home .hg-offers .hg-promo-card {flex-basis:94%}
+}
+@media (hover:hover) and (pointer:fine) {
+  .hg-home .hg-offers .hg-promo-card:hover {border-color:var(--ticket)}
+}
+@media(max-width:639px) {
+  /* Dùng khoảng 48px giữa nút yêu thích và menu đã chừa sẵn trên thanh đầu trang. */
+  body:has(.hg-journal) .hg-mascot {
+    --hgm-size:44px; top:9px; bottom:auto; right:calc(var(--hg-gutter,16px) + 48px);
+    translate:none;
+  }
+  body:has(.hg-journal) .hg-mascot .hg-mascot-bubble {
+    top:calc(100% + 8px); bottom:auto; right:-48px; transform-origin:70% top;
+  }
+  body:has(.hg-journal) .hg-mascot-bubble::after {
+    top:auto; right:62px; bottom:100%; border-top:0; border-bottom:8px solid white;
+  }
+  .hg-home.hg-journal .hg-cover .hg-cover-inner {padding-top:116px}
+  .hg-cover-switcher .hg-cover-controls {padding:0 4px; gap:6px}
+  .hg-cover-switcher .hg-cover-track {width:30px}
+  .hg-home.hg-journal .hg-cover .hg-cover-inner {gap:10px}
+}
+@media(max-width:355px) {
+  .hg-cover-switcher .hg-cover-track {width:24px}
+  .hg-cover-switcher .hg-cover-controls {gap:4px}
+}

@@ -31,7 +31,8 @@ api.interceptors.response.use(
   (response) => response.data,
   (error) => {
     const agentRequest = /^\/agent\//.test(error.config?.url || '');
-    if (!agentRequest) console.error('API Error:', error.response?.data || error.message);
+    const isCanceled = axios.isCancel(error) || error?.code === 'ERR_CANCELED';
+    if (!agentRequest && !isCanceled) console.error('API Error:', error.response?.data || error.message);
     const currentToken = localStorage.getItem('travelgo_token');
     // A delayed response for the previous account must not log out the new one.
     if (error.response?.status === 401 && currentToken && error.config?.headers?.Authorization === `Bearer ${currentToken}`) {

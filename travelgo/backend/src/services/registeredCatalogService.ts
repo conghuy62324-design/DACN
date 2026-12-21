@@ -158,9 +158,20 @@ export class RegisteredCatalogService {
             return { ...this.publicListing(r.place), score: r.score, scoreBreakdown: r.breakdown, ...(matchedRoom?{matchedRoom:{name:matchedRoom.name,view:matchedRoom.view,minRateVnd:matchedRoom.minRateVnd}}:{}), reasons: [...(roomReason ? [roomReason] : []), ...(filters.city ? ['Đúng khu vực ' + filters.city] : []), ...(filters.maxPriceFrom !== undefined ? ['Giá từ catalog không vượt giới hạn đã nhập; đơn vị giá chưa xác minh.'] : []), ...r.matchedPreferences.map(p => 'Có dữ liệu phù hợp sở thích: ' + p), ...(filters.amenities || []).map(a => 'Có tiện ích trong catalog: ' + a)].slice(0, 8), matchedPreferences: r.matchedPreferences };
         }), warnings: ['Giá từ catalog chưa xác minh đơn vị phòng/đêm hoặc món/phần. Ngày/khách không xác nhận còn phòng, bàn hay sức chứa.', 'Không có dữ liệu thực đơn đầy đủ; loại trừ từ khóa không là cam kết an toàn dị ứng.', ...(filters.verifiedAvailabilityRequired ? ['Hệ thống không có inventory phòng/bàn để đáp ứng yêu cầu availability đã xác minh.'] : [])] };
     }
-    async details(id: any) { if (!uuid(id))
-        throw bad(); const p = (await this.eligible()).find(x => x.id === id); if (!p)
-        throw new HttpError(404, 'Địa điểm không còn đủ điều kiện hiển thị.', 'AGENT_LISTING_NOT_FOUND'); return this.publicListing(p); }
+    async details(id: any) {
+        if (!uuid(id)) throw bad();
+        if (!this.loader && !aiCatalogReadonlyActive()) {
+            const raw = await PlaceRepository.find(id, true);
+            const p = raw ? serializePlace(raw) : null;
+            if (!p || !this.isEligible(p))
+                throw new HttpError(404, 'Địa điểm không còn đủ điều kiện hiển thị.', 'AGENT_LISTING_NOT_FOUND');
+            return this.publicListing(p);
+        }
+        const p = (await this.eligible()).find(x => x.id === id);
+        if (!p)
+            throw new HttpError(404, 'Địa điểm không còn đủ điều kiện hiển thị.', 'AGENT_LISTING_NOT_FOUND');
+        return this.publicListing(p);
+    }
     async compare(ids: any) { if (!Array.isArray(ids) || ids.length < 2 || ids.length > 5 || new Set(ids).size !== ids.length || ids.some(x => !uuid(x)))
         throw bad(); const all = await this.eligible(), items = ids.map(id => { const p = all.find(x => x.id === id); if (!p)
         throw new HttpError(404, 'Có lựa chọn không còn hợp lệ.', 'AGENT_LISTING_NOT_FOUND'); return this.publicListing(p); }); return { type: 'comparison', source: 'TRAVELGO_REGISTERED_CATALOG', items, warning: 'So sánh giá từ cùng trường catalog; không khẳng định giá phòng theo đêm hoặc availability.' }; }

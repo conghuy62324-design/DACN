@@ -3,6 +3,8 @@ import {Link} from 'react-router-dom';
 import {AlertCircle,ChevronLeft,ChevronRight,Info,Hotel} from 'lucide-react';
 import {HotelResultCard} from '../hotels/HotelResultCard';
 import {searchHref,type SearchState} from '../../utils/hotelSearchState';
+import {CatalogStay} from './CatalogStay';
+import type {Place} from '../../types';
 import {SectionHeading} from './SectionHeading';
 
 const MODES:[string,string][]=[['relevance','Gợi ý cho kỳ nghỉ'],['recent','Mới được duyệt']];
@@ -10,6 +12,7 @@ const hasVietnamese=(s:string)=>/[àáạảãâầấậẩẫăằắặẳẵ
 
 type Props={
  hotels:any[];
+ catalog?:Place[];
  loading:boolean;
  error:string;
  refresh:()=>void;
@@ -19,11 +22,11 @@ type Props={
 };
 
 /** Section "Nơi lưu trú để bạn khám phá" — khung carousel (mục 4.8). Card bên trong do Gói B sở hữu. */
-export function FeaturedStays({hotels,loading,error,refresh,mode,onModeChange,criteria}:Props){
+export function FeaturedStays({hotels,catalog,loading,error,refresh,mode,onModeChange,criteria}:Props){
  const track=useRef<HTMLDivElement>(null);
  const [canPrev,setCanPrev]=useState(false);
  const [canNext,setCanNext]=useState(false);
- const items=hotels.slice(0,6);
+ const items=(catalog ?? hotels).slice(0,6);
 
  const measure=useCallback(()=>{
   const el=track.current;
@@ -54,7 +57,6 @@ export function FeaturedStays({hotels,loading,error,refresh,mode,onModeChange,cr
     <SectionHeading
      id="hg-featured-title"
      title="Nơi lưu trú để bạn khám phá"
-     subtitle="Thông tin đã được duyệt. Chọn ngày để xem giá và phòng trống."
      action={{to:searchHref(criteria),label:'Xem tất cả'}}
     />
     <div className="hg-pills" role="group" aria-label="Khám phá nơi lưu trú">
@@ -87,9 +89,9 @@ export function FeaturedStays({hotels,loading,error,refresh,mode,onModeChange,cr
        <ChevronLeft size={20}/>
       </button>
       <div ref={track} className="hg-carousel-track" role="region" aria-label="Nơi lưu trú nổi bật" tabIndex={0}>
-       {items.map((h:any)=>(
-        <div key={h.identity.id} className="hotel-ui hg-carousel-slide">
-         <HotelResultCard hotel={h} criteria={criteria} compact/>
+       {items.map((h:any, idx:number)=>(
+        <div key={catalog ? h.id : h.identity.id} className="hotel-ui hg-carousel-slide">
+         {catalog ? <CatalogStay hotel={h} order={idx}/> : <HotelResultCard hotel={h} criteria={criteria} compact/>}
         </div>
        ))}
       </div>
@@ -105,6 +107,7 @@ export function FeaturedStays({hotels,loading,error,refresh,mode,onModeChange,cr
       <Link className="hg-btn-outline" to="/explore">Khám phá Việt Nam</Link>
      </div>
     )}
+    {items.length>0&&!loading&&!error&&<p className="hg-section-note">{catalog?'Giá và phòng trống được xác nhận khi đặt.':'Chọn ngày để xem giá và phòng trống.'}</p>}
    </div>
   </section>
  );

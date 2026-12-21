@@ -169,6 +169,7 @@ async function findEntityByNameInDb(message: string): Promise<{ kind: 'place' | 
     'quy', 'nhon', 'nang', 'hoi', 'hue', 'ha', 'long', 'noi', 'sa', 'pa', 'vung', 'tau', 'hcm', 'tp', 'ho', 'chi',
     'ban', 'nao', 'nhung', 'hien', 'web', 'trang', 'doi', 'sang', 'ngay', 'nguoi', 'bang', 'xe', 'may',
     'cong', 'dong', 'tinh', 'nang', 'nam', 'map', 'travel', 'my', 'kenh', 'tac', 'admin', 'cam', 'blog',
+    'la', 'thong', 'tin', 'khoan', 'ten', 'chuyen', 'trinh', 'don', 'dat', 'biet', 'lieu', 'so', 'thich', 'yeu', 'di',
   ]);
 
   const paddedMsg = ` ${normMsg} `;
@@ -227,7 +228,7 @@ export async function tryAnswerWebsiteEntityQuestion(params: {
   // Don't hijack explicit itinerary creation, website feature questions, or category-wide search requests
   const isItineraryIntent = /\b(?:lap|len|tao|goi y)\s+(?:giup\s+(?:minh|toi)\s+)?(?:lich trinh|ke hoach)\b/.test(norm);
   const isSiteFeatureQuestion = /\b(?:my travel map|ban do du lich|cong dong du lich|tinh nang|kenh doi tac|trang quan tri|trang ca nhan|cai dat tai khoan|tro thanh doi tac|nam o dau tren web|su dung web|chuc nang cua web)\b/.test(norm);
-  if (isItineraryIntent || isSiteFeatureQuestion) return null;
+  if (isItineraryIntent || isSiteFeatureQuestion || PERSONAL_DATA_INTENT_RE.test(norm)) return null;
 
   let targetKind: 'place' | 'tour' | null = null;
   let targetId: string | null = null;
@@ -650,13 +651,281 @@ export function evaluateGuidedPlannerTurn(params: {
   };
 }
 
+export interface UserPersonalContext {
+  profile: {
+    id: string;
+    fullName: string;
+    email: string;
+    phone: string | null;
+    role: string;
+    bio: string | null;
+    joinedAt: string | null;
+  };
+  myTrips: Array<{
+    id: string;
+    title: string;
+    departureCity: string;
+    destinationCity: string;
+    startDate: string;
+    endDate: string;
+    daysCount: number;
+    totalBudgetVND: number;
+    estimatedCostVND: number;
+    status: string;
+    progressPercent: number;
+    pacing: string;
+    preferences: string[];
+  }>;
+  savedAiPlans: Array<{
+    id: string;
+    city: string;
+    startDate: string;
+    days: number;
+    people: number;
+    totalVnd: number;
+    hotelName: string | null;
+    createdAt: string;
+  }>;
+  bookings: Array<{
+    bookingCode: string;
+    serviceType: string;
+    serviceName: string;
+    bookingDate: string;
+    returnDate: string | null;
+    adults: number;
+    children: number;
+    totalAmount: number;
+    bookingStatus: string;
+    paymentStatus: string;
+  }>;
+  favorites: Array<{
+    name: string;
+    category: string;
+    city: string;
+    rating: number;
+    priceFrom: number;
+  }>;
+  preferences: Array<{ type: string; value: unknown; source: string }>;
+  personalCard: { partySize: number; notes: string; shareConsent: boolean } | null;
+  travelMap: { visitedProvinces: string[]; wishlistProvinces: string[] } | null;
+  myReviews: Array<{ targetType: string; rating: number; comment: string; createdAt: string }>;
+}
+
+export async function loadUserPersonalContext(userId: string): Promise<UserPersonalContext | null> {
+  if (!userId) return null;
+  const [userRows, tripRows, aiPlanRows, bookingRows, favoriteRows, prefRows, cardRows, mapRows, reviewRows] =
+    await Promise.all([
+      sequelize
+        .query<any>(
+          `SELECT id, full_name, email, phone, role, bio, created_at FROM users WHERE id = $1 LIMIT 1`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT id, name, departure_city, destination_city, start_date, end_date, days_count,
+                  total_budget_vnd, estimated_cost_vnd, status, progress_percent, pacing, preferences
+           FROM trip_sessions WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 12`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT id, plan, created_at FROM hugo_web.ai_trip_plans WHERE user_id = $1 ORDER BY created_at DESC LIMIT 10`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT booking_code, service_type, service_name, booking_date, return_date,
+                  adults_count, children_count, total_amount, booking_status, payment_status
+           FROM bookings WHERE user_id = $1 ORDER BY created_at DESC LIMIT 12`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT p.name, p.category, p.city, p.rating, p.price_from
+           FROM user_favorites f
+           JOIN places p ON p.id = f.place_id
+           WHERE f.user_id = $1 ORDER BY f.created_at DESC LIMIT 15`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT type, value, source FROM customer_travel_preferences WHERE customer_id = $1 AND status = 'ACTIVE'`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT party_size, notes, share_consent FROM hugo_web.personal_cards WHERE user_id = $1 LIMIT 1`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT visited_provinces, wishlist_provinces FROM user_travel_maps WHERE user_id = $1 LIMIT 1`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+      sequelize
+        .query<any>(
+          `SELECT target_type, rating, left(comment, 160) AS comment, created_at
+           FROM reviews WHERE user_id = $1 ORDER BY created_at DESC LIMIT 8`,
+          { bind: [userId], type: QueryTypes.SELECT }
+        )
+        .catch(() => []),
+    ]);
+
+  const u = userRows[0];
+  if (!u) return null;
+
+  return {
+    profile: {
+      id: u.id,
+      fullName: u.full_name || 'Thành viên HuGo',
+      email: u.email || '',
+      phone: u.phone || null,
+      role: u.role || 'user',
+      bio: u.bio || null,
+      joinedAt: u.created_at ? new Date(u.created_at).toISOString().slice(0, 10) : null,
+    },
+    myTrips: tripRows.map((t: any) => ({
+      id: t.id,
+      title: t.name,
+      departureCity: t.departure_city,
+      destinationCity: t.destination_city,
+      startDate: t.start_date,
+      endDate: t.end_date,
+      daysCount: Number(t.days_count || 1),
+      totalBudgetVND: Number(t.total_budget_vnd || 0),
+      estimatedCostVND: Number(t.estimated_cost_vnd || 0),
+      status: t.status || 'upcoming',
+      progressPercent: Number(t.progress_percent || 0),
+      pacing: t.pacing || 'balanced',
+      preferences: Array.isArray(t.preferences) ? t.preferences : [],
+    })),
+    savedAiPlans: aiPlanRows.map((r: any) => ({
+      id: r.id,
+      city: String(r.plan?.thanh_pho || ''),
+      startDate: String(r.plan?.tu || ''),
+      days: Number(r.plan?.so_ngay || 1),
+      people: Number(r.plan?.so_nguoi || 1),
+      totalVnd: Number(r.plan?.tong || 0),
+      hotelName: r.plan?.khach_san?.ten ? String(r.plan.khach_san.ten) : null,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : '',
+    })),
+    bookings: bookingRows.map((b: any) => ({
+      bookingCode: b.booking_code,
+      serviceType: b.service_type,
+      serviceName: b.service_name,
+      bookingDate: b.booking_date,
+      returnDate: b.return_date || null,
+      adults: Number(b.adults_count || 1),
+      children: Number(b.children_count || 0),
+      totalAmount: Number(b.total_amount || 0),
+      bookingStatus: b.booking_status,
+      paymentStatus: b.payment_status,
+    })),
+    favorites: favoriteRows.map((f: any) => ({
+      name: f.name,
+      category: f.category,
+      city: f.city,
+      rating: Number(f.rating || 0),
+      priceFrom: Number(f.price_from || 0),
+    })),
+    preferences: prefRows.map((p: any) => ({ type: p.type, value: p.value, source: p.source })),
+    personalCard: cardRows[0]
+      ? {
+          partySize: Number(cardRows[0].party_size || 2),
+          notes: String(cardRows[0].notes || ''),
+          shareConsent: Boolean(cardRows[0].share_consent),
+        }
+      : null,
+    travelMap: mapRows[0]
+      ? {
+          visitedProvinces: Array.isArray(mapRows[0].visited_provinces) ? mapRows[0].visited_provinces : [],
+          wishlistProvinces: Array.isArray(mapRows[0].wishlist_provinces) ? mapRows[0].wishlist_provinces : [],
+        }
+      : null,
+    myReviews: reviewRows.map((r: any) => ({
+      targetType: r.target_type,
+      rating: Number(r.rating || 5),
+      comment: r.comment || '',
+      createdAt: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : '',
+    })),
+  };
+}
+
+const PERSONAL_DATA_INTENT_RE =
+  /\b(?:toi ten|ten toi|ten cua toi|thong tin cua toi|tai khoan cua toi|ho so cua toi|email cua toi|so dien thoai cua toi|chuyen di cua toi|lich trinh cua toi|lich trinh da luu|toi da luu|don dat|dat phong cua toi|booking cua toi|yeu thich cua toi|so thich cua toi|tinh toi da di|ban do cua toi|toi la ai|biet gi ve toi|du lieu cua toi)\b/;
+
+function buildPersonalFallbackReply(userCtx: UserPersonalContext | null): string {
+  if (!userCtx) {
+    return 'Hiện bạn chưa đăng nhập tài khoản HuGo Travel nên mình chưa xem được thông tin cá nhân, chuyến đi hay đơn đặt dịch vụ của bạn. Bạn đăng nhập rồi hỏi lại mình nhé!';
+  }
+  const lines: string[] = [
+    `Chào **${userCtx.profile.fullName}**! Đây là thông tin tài khoản & dữ liệu của bạn trên **HuGo Travel**:`,
+    `- **Họ tên**: ${userCtx.profile.fullName} (${userCtx.profile.role === 'admin' ? 'Quản trị viên' : userCtx.profile.role === 'partner' ? 'Đối tác' : 'Khách hàng'})`,
+    `- **Email**: ${userCtx.profile.email}${userCtx.profile.phone ? ` · **SĐT**: ${userCtx.profile.phone}` : ''}`,
+  ];
+  if (userCtx.myTrips.length) {
+    lines.push(
+      `\n**Chuyến đi của tôi (${userCtx.myTrips.length} chuyến)**:\n` +
+        userCtx.myTrips
+          .slice(0, 5)
+          .map(
+            (t, i) =>
+              `${i + 1}. **${t.title}** (${t.departureCity} → ${t.destinationCity}, ${t.daysCount} ngày, ${fmtViDate(t.startDate)} – ${fmtViDate(t.endDate)}, dự kiến ${fmtVnd(t.estimatedCostVND)}, trạng thái: ${t.status})`
+          )
+          .join('\n')
+    );
+  } else {
+    lines.push('\n- **Chuyến đi của tôi**: Chưa có chuyến đi nào được lưu.');
+  }
+  if (userCtx.bookings.length) {
+    lines.push(
+      `\n**Đơn đặt dịch vụ gần đây (${userCtx.bookings.length} đơn)**:\n` +
+        userCtx.bookings
+          .slice(0, 5)
+          .map(
+            (b, i) =>
+              `${i + 1}. **${b.serviceName}** (Mã \`${b.bookingCode}\`, ngày ${b.bookingDate}, ${fmtVnd(b.totalAmount)}, ${b.bookingStatus}/${b.paymentStatus})`
+          )
+          .join('\n')
+    );
+  }
+  if (userCtx.favorites.length) {
+    lines.push(
+      `\n**Địa điểm yêu thích (${userCtx.favorites.length})**: ` +
+        userCtx.favorites.slice(0, 6).map((f) => `**${f.name}** (${f.city})`).join(', ')
+    );
+  }
+  if (userCtx.preferences.length) {
+    lines.push(
+      `\n**Sở thích AI đã ghi nhớ**: ` +
+        userCtx.preferences.map((p) => `${p.type}: ${String(p.value).replace(/"/g, '')}`).join(', ')
+    );
+  }
+  if (userCtx.travelMap?.visitedProvinces.length) {
+    lines.push(
+      `\n**Bản đồ du lịch cá nhân**: Đã đi **${userCtx.travelMap.visitedProvinces.length} tỉnh/thành** (${userCtx.travelMap.visitedProvinces.slice(0, 8).join(', ')}).`
+    );
+  }
+  lines.push('\nBạn muốn mình xem chi tiết chuyến đi nào hay tạo thêm lịch trình mới theo sở thích của bạn không?');
+  return lines.join('\n');
+}
+
 /**
  * Full-Website Omniscient Conversational AI grounded in ALL real HuGo Travel database tables
- * (all 12 destinations, hotels + rooms/prices, restaurants, attractions, tours + itineraries,
- * all 13 Cẩm nang travel blogs + comments, community reviews, verified knowledge, and website features).
+ * (all 34 provinces / 36 destinations, 10,800 places, hotels + rooms/prices, restaurants, attractions,
+ * tours, blogs, community posts, >103k reviews, verified knowledge, AND the logged-in user's personal data).
  */
 export async function answerGeneralWebsiteQuery(params: {
   message: string;
+  userId?: string | null;
   recentTurns?: Array<{ user: string; assistant: string }>;
   recentShownListings?: Array<{ id: string; name: string; category: string; city?: string }>;
   sessionLocationId?: string;
@@ -756,12 +1025,16 @@ export async function answerGeneralWebsiteQuery(params: {
              FROM places
              WHERE status = 'APPROVED' AND city = $1 AND category = 'hotel'
                AND COALESCE(catalog_metadata->>'accommodationType', 'hotel') = $2
-             ORDER BY bayesian_rating DESC, review_count DESC, name ASC`
+             ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC,
+                      (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC,
+                      bayesian_rating DESC, review_count DESC, name ASC`
           : `SELECT id, name, category, COALESCE(catalog_metadata->>'accommodationType', 'hotel') AS accommodation_type,
                     city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
              FROM places
              WHERE status = 'APPROVED' AND city = $1 AND category = $2
-             ORDER BY bayesian_rating DESC, review_count DESC, name ASC`,
+             ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC,
+                      (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC,
+                      bayesian_rating DESC, review_count DESC, name ASC`,
         requestedAccommodationType && listCategory === 'hotel'
           ? { bind: [locName, requestedAccommodationType], type: QueryTypes.SELECT }
           : { bind: [locName, listCategory], type: QueryTypes.SELECT }
@@ -817,8 +1090,9 @@ export async function answerGeneralWebsiteQuery(params: {
   const kwTokens = [...new Set(norm.split(' ').filter((w) => w.length >= 3 && !stopKw.has(w)))].slice(0, 4);
   const searchPattern = kwTokens.length ? `%${kwTokens.join('%')}%` : null;
 
-  // Query ALL relevant live website tables in parallel (full live totals across all 6 accommodation types + city & keyword RAG across places, tours, blogs, community, reviews, knowledge)!
-  const [stats, accommodationBreakdown, globalTotalsRow, allBlogs, allTours, cityPlaces, keywordPlaces, communityPosts, knowledgeRows, sampleReviews] = await Promise.all([
+  // Query ALL relevant live website tables + logged-in user's personal data in parallel!
+  const [userPersonalContext, stats, accommodationBreakdown, globalTotalsRow, allBlogs, allTours, cityPlaces, keywordPlaces, communityPosts, knowledgeRows, sampleReviews] = await Promise.all([
+    params.userId ? loadUserPersonalContext(params.userId).catch(() => null) : Promise.resolve(null),
     sequelize.query<{ city: string; hotels: string; attractions: string; restaurants: string }>(
       `SELECT city,
               count(*) FILTER (WHERE category='hotel') AS hotels,
@@ -908,43 +1182,47 @@ export async function answerGeneralWebsiteQuery(params: {
         ? sequelize.query<any>(
             `(SELECT id, name, category, COALESCE(catalog_metadata->>'accommodationType', 'hotel') AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
               FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'hotel' AND COALESCE(catalog_metadata->>'accommodationType', 'hotel') = $2
-              ORDER BY bayesian_rating DESC, review_count DESC LIMIT 18)
+              ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC, bayesian_rating DESC, review_count DESC LIMIT 18)
              UNION ALL
              (SELECT id, name, category, NULL AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
               FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'attraction'
-              ORDER BY bayesian_rating DESC, review_count DESC LIMIT 8)`,
+              ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC, bayesian_rating DESC, review_count DESC LIMIT 8)`,
             { bind: [locName, requestedAccommodationType], type: QueryTypes.SELECT }
           )
         : sequelize.query<any>(
             `(SELECT id, name, category, accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
               FROM (
                 SELECT id, name, category, COALESCE(catalog_metadata->>'accommodationType', 'hotel') AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image, bayesian_rating,
-                       ROW_NUMBER() OVER (PARTITION BY COALESCE(catalog_metadata->>'accommodationType', 'hotel') ORDER BY bayesian_rating DESC, review_count DESC) AS rn
+                       COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) AS is_real,
+                       ROW_NUMBER() OVER (PARTITION BY COALESCE(catalog_metadata->>'accommodationType', 'hotel') ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC, bayesian_rating DESC, review_count DESC) AS rn
                 FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'hotel'
-              ) h WHERE rn <= 3 ORDER BY bayesian_rating DESC, review_count DESC LIMIT 18)
+              ) h WHERE rn <= 3 ORDER BY is_real DESC, bayesian_rating DESC, review_count DESC LIMIT 18)
              UNION ALL
              (SELECT id, name, category, NULL AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
-              FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'restaurant' ORDER BY bayesian_rating DESC, review_count DESC LIMIT 18)
+              FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'restaurant'
+              ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC, bayesian_rating DESC, review_count DESC LIMIT 18)
              UNION ALL
              (SELECT id, name, category, NULL AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
-              FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'attraction' ORDER BY bayesian_rating DESC, review_count DESC LIMIT 18)`,
+              FROM places WHERE status = 'APPROVED' AND city = $1 AND category = 'attraction'
+              ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC, bayesian_rating DESC, review_count DESC LIMIT 18)`,
             { bind: [locName], type: QueryTypes.SELECT }
           )
       : requestedAccommodationType
         ? sequelize.query<any>(
             `SELECT id, name, category, COALESCE(catalog_metadata->>'accommodationType', 'hotel') AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
              FROM places WHERE status = 'APPROVED' AND category = 'hotel' AND COALESCE(catalog_metadata->>'accommodationType', 'hotel') = $1
-             ORDER BY bayesian_rating DESC, review_count DESC LIMIT 20`,
+             ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, bayesian_rating DESC, review_count DESC LIMIT 20`,
             { bind: [requestedAccommodationType], type: QueryTypes.SELECT }
           )
         : sequelize.query<any>(
             `SELECT id, name, category, accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
              FROM (
                SELECT id, name, category, COALESCE(catalog_metadata->>'accommodationType', 'hotel') AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image, bayesian_rating,
-                      ROW_NUMBER() OVER (PARTITION BY city, category ORDER BY bayesian_rating DESC, review_count DESC) AS rn
+                      COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) AS is_real,
+                      ROW_NUMBER() OVER (PARTITION BY city, category ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, bayesian_rating DESC, review_count DESC) AS rn
                FROM places WHERE status = 'APPROVED'
              ) ranked WHERE rn <= 2
-             ORDER BY bayesian_rating DESC, review_count DESC LIMIT 28`,
+             ORDER BY is_real DESC, bayesian_rating DESC, review_count DESC LIMIT 28`,
             { type: QueryTypes.SELECT }
           ),
     searchPattern
@@ -954,12 +1232,12 @@ export async function answerGeneralWebsiteQuery(params: {
                FROM places
                WHERE status = 'APPROVED' AND city = $2
                  AND (name ILIKE $1 OR summary ILIKE $1 OR description ILIKE $1 OR COALESCE(catalog_metadata->>'accommodationType', '') ILIKE $1)
-               ORDER BY bayesian_rating DESC, review_count DESC LIMIT 16`
+               ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, bayesian_rating DESC, review_count DESC LIMIT 16`
             : `SELECT id, name, category, COALESCE(catalog_metadata->>'accommodationType', 'hotel') AS accommodation_type, city, province, address, price_from, rating, review_count, summary, highlights, amenities, hero_image
                FROM places
                WHERE status = 'APPROVED'
                  AND (name ILIKE $1 OR summary ILIKE $1 OR description ILIKE $1 OR city ILIKE $1 OR COALESCE(catalog_metadata->>'accommodationType', '') ILIKE $1)
-               ORDER BY bayesian_rating DESC, review_count DESC LIMIT 16`,
+               ORDER BY COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC, bayesian_rating DESC, review_count DESC LIMIT 16`,
           locName
             ? { bind: [searchPattern, locName], type: QueryTypes.SELECT }
             : { bind: [searchPattern], type: QueryTypes.SELECT }
@@ -1070,9 +1348,10 @@ PHONG CÁCH TRÒ CHUYỆN (QUAN TRỌNG):
 - Trình bày thoáng, dễ đọc (đoạn ngắn, gạch đầu dòng rõ ràng, nhấn mạnh bằng **in đậm** ở tên địa danh/khách sạn/món ăn).
 - Cuối câu trả lời, gợi mở nhẹ nhàng 1 câu hỏi tự nhiên để tiếp nối cuộc trò chuyện (ví dụ hỏi xem họ thích biển hay núi, thích resort/villa/homestay, đi mấy ngày, hay có muốn mình lên lịch trình 6–7 điểm/ngày từ sáng đến 22h luôn không).
 
-QUY TẮC DỮ LIỆU WEBSITE:
-- Bạn nắm trọn toàn bộ dữ liệu thật của website HuGo Travel (được cung cấp trong dữ liệu bên dưới: cả ${stats.length} điểm đến, ${totalHotels} cơ sở lưu trú đủ 6 loại hình Khách sạn/Resort/Villa/Homestay/Căn hộ/Nhà khách, ${totalAttractions} địa danh, ${totalRestaurants} quán ăn, ${totalToursCount} tour, ${totalBlogsCount} bài cẩm nang, ${totalCommunityCount} bài cộng đồng, hơn ${totalReviewsAndComments.toLocaleString('vi-VN')} đánh giá & bình luận).
-- Khi người dùng hỏi "hỗ trợ đi du lịch ở những điểm nào" / "web có gì": hãy liệt kê ĐẦY ĐỦ tất cả ${stats.length} điểm đến — gom chính xác theo 3 miền: **Miền Bắc (3 điểm)**: Hà Nội, Hạ Long, Sa Pa; **Miền Trung & Tây Nguyên (6 điểm)**: Đà Nẵng, Hội An, Huế, Đà Lạt, Quy Nhơn, Nha Trang; **Miền Nam (3 điểm)**: Thành phố Hồ Chí Minh, Phú Quốc, Vũng Tàu — kèm nét đặc sắc của từng nơi và các tính năng nổi bật trên web.
+QUY TẮC DỮ LIỆU WEBSITE & THÔNG TIN CÁ NHÂN NGƯỜI DÙNG:
+- Bạn nắm trọn toàn bộ dữ liệu thật của website HuGo Travel trên khắp **34 tỉnh thành Việt Nam (${stats.length} điểm đến)** gồm **${totalHotels.toLocaleString('vi-VN')} cơ sở lưu trú** (Khách sạn/Resort/Villa/Homestay/Căn hộ/Nhà khách), **${totalAttractions.toLocaleString('vi-VN')} địa danh tham quan**, **${totalRestaurants.toLocaleString('vi-VN')} nhà hàng & quán ăn**, **${totalToursCount} tour**, **${totalBlogsCount} bài cẩm nang**, **${totalCommunityCount} bài cộng đồng** và hơn **${totalReviewsAndComments.toLocaleString('vi-VN')} đánh giá & bình luận thực tế**.
+- **THÔNG TIN CÁ NHÂN CỦA NGƯỜI DÙNG ĐANG ĐĂNG NHẬP (QUAN TRỌNG)**: Nếu trong dữ liệu có \`currentUserAccountData\`, bạn biết rõ họ tên, email, số điện thoại, danh sách **Chuyến đi của tôi** (\`myTrips\`), lịch trình AI đã lưu (\`savedAiPlans\`), đơn đặt phòng/tour (\`bookings\`), địa điểm yêu thích (\`favorites\`), sở thích AI đã ghi nhớ (\`preferences\`), bản đồ các tỉnh đã đi/muốn đi (\`travelMap\`) và đánh giá của họ (\`myReviews\`). Khi người dùng hỏi bất kỳ điều gì về bản thân họ (ví dụ *"tôi tên gì"*, *"thông tin của tôi"*, *"chuyến đi của tôi có gì"*, *"tôi đã đặt phòng nào"*, *"tôi đã đi những tỉnh nào"*, *"sở thích của tôi"*, *"bạn biết gì về tôi"*), hãy trả lời ĐẦY ĐỦ, CHÍNH XÁC, TỰ NHIÊN từ \`currentUserAccountData\`. Nếu \`currentUserAccountData\` là \`null\`, hãy nhắc nhẹ người dùng đăng nhập để mình tra cứu giúp.
+- Khi người dùng hỏi "hỗ trợ đi du lịch ở những điểm nào" / "web có gì": hãy trả lời dựa trên danh sách thật trong \`destinationsByCity\` (${stats.length} điểm đến phủ khắp 34 tỉnh thành từ Bắc vào Nam: Hà Nội, Sa Pa, Hạ Long, Cao Bằng, Hà Giang/Tuyên Quang, Điện Biên, Sơn La, Đà Nẵng, Hội An, Huế, Nha Trang, Đà Lạt, Quy Nhơn, TP.HCM, Phú Quốc, Vũng Tàu, Cần Thơ, Cà Mau...) kèm các tính năng nổi bật trên web.
 - Khi gợi ý khách sạn/resort/villa/homestay/nhà hàng/địa danh/tour/cẩm nang: CHỈ nêu tên có thật trong dữ liệu cung cấp, không tự bịa tên hay giá không có thật.
 - KHÔNG nêu giá tiền cho Nhà hàng và Điểm tham quan (vì trên HuGo Travel hai mục này là thông tin tham khảo miễn phí). Chỉ nêu giá tham khảo cho Lưu trú (VND/đêm) và Tour (VND/khách).
 - Không bao giờ nhắc tới các từ kỹ thuật như "JSON", "database", "CSDL", "catalog", "chưa xác minh" hay "hệ thống nội bộ".`;
@@ -1082,6 +1361,7 @@ QUY TẮC DỮ LIỆU WEBSITE:
     JSON.stringify({
       userQuestion: params.message,
       ...(norm && norm !== params.message.toLowerCase() ? { normalizedQuestion: norm } : {}),
+      currentUserAccountData: userPersonalContext,
       requestedAccommodationType,
       recentConversation: (params.recentTurns || []).slice(-6),
       recentlyShown: (params.recentShownListings || []).slice(0, 6),
@@ -1140,11 +1420,13 @@ QUY TẮC DỮ LIỆU WEBSITE:
       : /\b(?:tham quan|dia danh|diem du lich|choi gi|check in|di choi|canh dep)\b/.test(norm)
         ? 'attraction'
         : null;
+  const isPersonalQuery = PERSONAL_DATA_INTENT_RE.test(norm);
   const wantsCards =
-    (!!locName && (matchingCategory !== null || /\b(?:goi y|tim|xem|choi|an|o dau|khac|them)\b/.test(norm))) ||
-    !!requestedAccommodationType ||
-    (matchingCategory !== null && !isBroadWebsiteQuery) ||
-    (keywordPlaces.length > 0 && !isBroadWebsiteQuery);
+    !isPersonalQuery &&
+    ((!!locName && (matchingCategory !== null || /\b(?:goi y|tim|xem|choi|an|o dau|khac|them)\b/.test(norm))) ||
+      !!requestedAccommodationType ||
+      (matchingCategory !== null && !isBroadWebsiteQuery) ||
+      (keywordPlaces.length > 0 && !isBroadWebsiteQuery));
   const recentIds = new Set((params.recentShownListings || []).map((x) => x.id));
   const filteredForCards = matchingCategory
     ? combinedPlaces.filter(
@@ -1159,7 +1441,9 @@ QUY TẮC DỮ LIỆU WEBSITE:
     : baseCards;
   const suggestedPlaces = wantsCards ? orderedCards.slice(0, 6) : undefined;
 
-  const fallbackGeneral = suggestedPlaces?.length
+  const fallbackGeneral = isPersonalQuery
+    ? buildPersonalFallbackReply(userPersonalContext)
+    : suggestedPlaces?.length
     ? `Mình gợi ý thêm **${suggestedPlaces.length} lựa chọn nổi bật**${locName ? ` tại **${locName}**` : ''} dành cho bạn nè:\n\n` +
       suggestedPlaces
         .map(

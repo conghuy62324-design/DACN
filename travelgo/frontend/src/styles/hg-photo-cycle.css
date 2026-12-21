@@ -1,0 +1,30 @@
+/* Ảnh thẻ dịch vụ tự chuyển — xem components/common/CardPhotoCycle.tsx */
+.hg-pc { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; }
+.hg-pc > img {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity .9s ease, transform 300ms var(--hg-ease, ease);
+}
+.hg-pc > img.is-on { opacity: 1; }
+/* ảnh đầu nằm trong luồng để giữ chiều cao khi khung cha không đặt tỉ lệ */
+.hg-pc > img:first-child { position: relative; }
+.hg-cat-card:hover .hg-pc > img { transform: scale(1.03); }
+
+/* Thẻ dịch vụ hiện dần khi cuộn tới (class do CardPhotoCycle gắn) */
+html .hg-reveal.hg-reveal { opacity: 0; transform: translateY(18px);
+  transition: opacity .7s ease var(--rv-delay, 0ms), transform .7s cubic-bezier(.2,.7,.2,1) var(--rv-delay, 0ms), border-color .2s, box-shadow .2s; }
+html .hg-reveal.hg-reveal.is-in { opacity: 1; transform: none; }
+/* Máy bật giảm chuyển động: chỉ mờ dần, không nhích */
+@media (prefers-reduced-motion: reduce) { html .hg-reveal.hg-reveal { transform: none; } }
+
+/* Chấm báo ảnh đang xem */
+.hg-pc-dots {
+  position: absolute; left: 50%; bottom: 10px; z-index: 2; translate: -50% 0;
+  display: flex; gap: 5px; padding: 4px 7px; border-radius: 999px; background: #0f172a40; backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+.hg-pc-dots > i { width: 6px; height: 6px; border-radius: 50%; background: #ffffff80; transition: background .3s, width .3s; }
+.hg-pc-dots > i.is-on { width: 14px; border-radius: 3px; background: #fff; }
+
+/* Thẻ nơi lưu trú trang chủ + danh sách khách sạn: giữ tỉ lệ ảnh cũ */
+.hg-pc.hg-pc--stay { aspect-ratio: 1.63; height: auto; }
+.hg-pc.hg-pc--stay > img:first-child { position: absolute; }

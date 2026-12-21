@@ -992,6 +992,7 @@ export class AgentCoreService {
                 if (!isExplicitTripSave && !body.selectedIds?.length) {
                     const smartGeneral = await answerGeneralWebsiteQuery({
                         message: body.message,
+                        userId: user.id,
                         recentTurns: (s.turnMemory || []).map(t => ({ user: t.userSummary, assistant: t.botSummary })),
                         recentShownListings: s.recentShownListings,
                         sessionLocationId: sessionLocId,
@@ -1819,6 +1820,7 @@ export class AgentCoreService {
                         const sessionLocId = resolveLocation(s.proof?.values.destinationCity || s.lastPlanningInput?.destinationCity || s.filters.locationId || s.filters.city)?.id;
                         const smartGeneral = await answerGeneralWebsiteQuery({
                             message: body.message,
+                            userId: user.id,
                             recentTurns: (s.turnMemory || []).map(t => ({ user: t.userSummary, assistant: t.botSummary })),
                             recentShownListings: s.recentShownListings,
                             sessionLocationId: sessionLocId,

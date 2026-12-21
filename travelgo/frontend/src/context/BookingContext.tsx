@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
-import { Booking } from '../types';
+import { useNavigate } from 'react-router-dom';
+import { Booking, type Ticket } from '../types';
 import { useAuth } from './AuthContext';
 import { clearBookingIntent, readBookingIntent } from '../utils/bookingIntentStorage';
 
@@ -9,6 +10,12 @@ export interface BookingModalData {
   serviceName: string;
   unitPrice: number;
   initialDate?: string;
+  /** Optional display fields for the guest prompt. Not sent with the booking. */
+  preview?: {
+    ticket?: Pick<Ticket, 'type' | 'departureCity' | 'arrivalCity' | 'departureTime'>;
+    location?: string;
+    duration?: string;
+  };
   imageUrl?: string;
   recommendationRequestId?: string;
 }
@@ -39,6 +46,7 @@ const BookingContext = createContext<BookingContextType>({
 
 export const BookingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [modalData, setModalData] = useState<BookingModalData | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
@@ -56,6 +64,13 @@ export const BookingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [user?.id]);
 
   const openBooking = (data: BookingModalData) => {
+    // Khách sạn sử dụng hạng phòng thật (Hotel Domain) cần chọn hạng phòng & ngày lưu trú thay vì đặt qua modal giá tham khảo
+    if (data.serviceType === 'hotel' && data.serviceId && import.meta.env.VITE_HOTEL_DOMAIN_ENABLED === 'true') {
+      const qs = new URLSearchParams({ hotel: '1' });
+      if (data.initialDate) qs.set('checkIn', data.initialDate);
+      navigate(`/places/${data.serviceId}?${qs.toString()}#hd-rooms`);
+      return;
+    }
     // An unresolved request belongs to the existing intent, even if another
     // catalog card is clicked while the modal is hidden.
     if (pendingAttempt.current && !confirmedBooking) { setIsOpen(true); return; }

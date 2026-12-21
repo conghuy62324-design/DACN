@@ -40,7 +40,7 @@ function AssistantSession({ token, owner }: { token: string; owner: string }) {
   }, [state.turns, state.busy]);
   const send = () => { nearBottom.current = true; chat.send(); };
   if(mode==='CORE')return <AgentCorePanel token={token} onBack={()=>setMode('G1')}/>;
-  return <div className="min-h-screen bg-slate-50 px-4 pb-20 pt-28 sm:px-6">
+  return <div className="min-h-screen bg-slate-50 px-4 pb-20 pt-6 sm:px-6">
     <div className="mx-auto max-w-4xl min-w-0">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-orange-700"><MessageCircle size={18} /> HuGo Travel</div>

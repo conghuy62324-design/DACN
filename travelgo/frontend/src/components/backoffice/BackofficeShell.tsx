@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, matchPath, useLocation } from 'react-router-dom';
+import { HuGoMark } from '../brand/HuGoBrand';
 import { ChevronDown, ExternalLink, LogOut, Menu, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -143,7 +144,7 @@ const Brand: React.FC<{ area: BackofficeShellProps['area']; subtitle: string; on
   <Link to={AREA_ROOT[area].to!} className="hgbo-brand" aria-label={`HuGo Travel — ${subtitle}`} onClick={onClick}>
     <span className="hgbo-brand__name">HuGo Travel</span>
     <span className="hgbo-brand__sub">{subtitle}</span>
-    <span className="hgbo-brand__mark" aria-hidden="true">H</span>
+    <span className="hgbo-brand__mark hgbo-brand__mark--svg" aria-hidden="true"><HuGoMark size={32} /></span>
   </Link>
 );
 

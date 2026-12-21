@@ -5,6 +5,7 @@ import { FavoritesProvider } from './context/FavoritesContext';
 import { BookingProvider } from './context/BookingContext';
 import { AppRouter } from './router/AppRouter';
 import { TelemetryProvider } from './context/TelemetryContext';
+import { HugoLocalChat } from './components/hugo-local-ai/ChatWidget';
 
 export function App() {
   return (
@@ -15,6 +16,7 @@ export function App() {
           <FavoritesProvider>
             <BookingProvider>
               <AppRouter />
+              <HugoLocalChat />
             </BookingProvider>
           </FavoritesProvider>
         </TelemetryProvider>

@@ -1,119 +1,88 @@
-import {CatalogBreadcrumb,CatalogFeedback,CatalogPageFilters,CatalogPagination,CatalogSkeletonGrid,CatalogState,useCatalogPage} from '../components/explore/CatalogPageFilters';
-import {cuisineLabels} from '../components/explore/ServiceFilters';
-import React from 'react';
-import { Link } from 'react-router-dom';
-import { UtensilsCrossed, MapPin, Heart, Sparkles } from 'lucide-react';
-import { RatingBadge } from '../components/common/RatingBadge';
-import { useFavorites } from '../context/FavoritesContext';
+import { useMemo, useState } from 'react';
+import { MapPin, Search, SlidersHorizontal, UtensilsCrossed } from 'lucide-react';
+import { CatalogBreadcrumb, CatalogFeedback, CatalogPagination, CatalogState } from '../components/explore/CatalogPageFilters';
+import { ServiceFilters } from '../components/explore/ServiceFilters';
+import { LocationCombobox } from '../components/common/LocationCombobox';
+import { categories, useRestaurantCatalog } from './restaurants/useRestaurantCatalog';
+import { restaurantImages } from './restaurants/RestaurantPhotos';
+import { RestaurantCard } from './restaurants/RestaurantCard';
 import '../styles/hg-catalog.css';
+import s from './restaurants/Restaurants.module.css';
 
-export const RestaurantsPage: React.FC = () => {
-  const catalog=useCatalogPage('restaurant');
-  const restaurants=catalog.items;
-  const {toggleFavorite,isFavorite}=useFavorites();
-
-  let list: React.ReactNode = null;
-  if (catalog.loading) list = <CatalogSkeletonGrid label="Đang tải nhà hàng…"/>;
-  else if (!catalog.error && restaurants.length === 0) list = <CatalogState
-    role="status"
-    icon={<UtensilsCrossed size={32} aria-hidden="true"/>}
-    title="Chưa có nhà hàng phù hợp"
-    text="Chưa có nhà hàng tại địa điểm này. Bạn có thể đổi điểm đến hoặc nới bộ lọc."
-  />;
-  else if (!catalog.error) list = (
-    <div className="hg-cat-grid">
-      {restaurants.map((rest) => {
-        const favorited = isFavorite(rest.id);
-        const cuisines = (rest.catalogMetadata?.cuisines || []).map((k) => cuisineLabels[k]).filter(Boolean);
-        return (
-          <article key={rest.id} data-testid="service-catalog-card" className="hg-cat-card">
-            <div className="hg-cat-card__media">
-              <img src={rest.heroImage} alt={rest.name} loading="lazy" decoding="async" onError={(e) => e.currentTarget.parentElement?.classList.add('hg-cat-imgfail')} />
-              <span className="hg-cat-card__badges">
-                {cuisines.length > 0 && <span className="hg-cat-badge">{cuisines.join(' · ')}</span>}
-              </span>
-              <button
-                type="button"
-                aria-pressed={favorited}
-                aria-label={favorited ? 'Bỏ lưu nhà hàng' : 'Lưu nhà hàng'}
-                onClick={() => toggleFavorite(rest)}
-                className="hg-cat-fav"
-              >
-                <Heart size={18} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="hg-cat-card__body">
-              <div className="hg-cat-card__meta">
-                <span>
-                  <MapPin size={14} aria-hidden="true" />
-                  {rest.address || rest.city}
-                </span>
-              </div>
-              <h3 className="hg-cat-card__title">
-                <Link to={`/places/${rest.id}`}>{rest.name}</Link>
-              </h3>
-              <div className="hg-cat-rating">
-                <RatingBadge rating={rest.rating} reviewCount={rest.reviewCount} showBayesianDetail={true} size="sm" />
-              </div>
-              {rest.summary && <p className="hg-cat-card__text">{rest.summary}</p>}
-              {rest.highlights.length > 0 && (
-                <div className="hg-cat-card__tags">
-                  {rest.highlights.slice(0, 4).map((h, i) => (
-                    <span key={i} className="hg-cat-tag hg-cat-tag--muted">{h}</span>
-                  ))}
-                </div>
-              )}
-              <Link className="hg-cat-ai" to={'/assistant?listing='+encodeURIComponent(rest.id)}>
-                <Sparkles size={16} aria-hidden="true" />Tư vấn bằng AI
-              </Link>
-            </div>
-
-            <div className="hg-cat-card__foot">
-              <div className="hg-cat-price">
-                <span className="hg-cat-price__label">Thông tin tham khảo</span>
-                <span className="hg-cat-price__note">{rest.city || rest.province} · Mở cửa hàng ngày</span>
-              </div>
-              <div className="hg-cat-card__actions">
-                <Link to={`/tour-planner?mandatoryPlaceId=${encodeURIComponent(rest.id)}`} className="hg-cat-btn hg-cat-btn--ghost hg-cat-btn--sm">
-                  + Lịch trình
-                </Link>
-                <Link to={`/places/${rest.id}`} className="hg-cat-btn hg-cat-btn--primary hg-cat-btn--sm">
-                  Xem thông tin
-                </Link>
-              </div>
-            </div>
-          </article>
-        );
-      })}
-    </div>
-  );
-
+function RestaurantSearchBar({ catalog: c, choice, select }: ReturnType<typeof useRestaurantCatalog>) {
+  const [open, setOpen] = useState(false);
+  const count = Object.values(c.filters).filter(Boolean).length + Number(c.rating > 0) + Number(c.sort !== 'relevance');
   return (
-    <div className="hg-cat">
-      <header className="hg-cat-head">
-        <div className="hg-container">
-          <CatalogBreadcrumb items={[{label:'Trang chủ',to:'/'},{label:'Nhà hàng'}]}/>
-          <p className="hg-cat-eyebrow"><UtensilsCrossed size={16} aria-hidden="true"/>Ẩm thực ba miền</p>
-          <h1 className="hg-cat-h1">Nhà hàng &amp; quán ăn</h1>
-          <p className="hg-cat-lead">
-            Tổng hợp nhà hàng, quán ăn đặc sản nổi tiếng tại các điểm du lịch Việt Nam để bạn dễ dàng tham khảo địa chỉ, đánh giá và thêm vào lịch trình.
-          </p>
+    <section aria-label="Tìm và lọc dịch vụ">
+      <div className={s.bar}>
+        <div className={s.location}>
+          <MapPin size={22} aria-hidden="true"/>
+          <LocationCombobox label="Điểm đến dịch vụ" value={c.city} onChange={c.setCity}/>
         </div>
-      </header>
+        <label className={s.search}>
+          <Search size={22} aria-hidden="true"/>
+          <input type="search" aria-label="Tìm kiếm dịch vụ" placeholder="Tìm nhà hàng, món ăn, địa chỉ"
+            value={c.search} onChange={e => c.setSearch(e.target.value)}/>
+        </label>
+        <button className={s.filters} type="button" aria-expanded={open} aria-controls="restaurant-filters"
+          onClick={() => setOpen(!open)}>
+          <SlidersHorizontal size={20} aria-hidden="true"/>Bộ lọc{count > 0 && <span>{count}</span>}
+        </button>
+      </div>
+      <div id="restaurant-filters" className={s.panel} hidden={!open}>
+        <ServiceFilters value={c.filters} onChange={c.setFilters} category={c.category} sort={c.sort} onSort={c.setSort}
+          extra={<label className="hg-cat-field">
+            <span>Đánh giá khách hàng</span>
+            <select aria-label="Đánh giá dịch vụ" className="hg-cat-select" value={c.rating} onChange={e => c.setRating(Number(e.target.value))}>
+              <option value={0}>Tất cả</option>
+              <option value={4}>Từ 4/5, có lượt đánh giá</option>
+              <option value={4.5}>Từ 4,5/5, có lượt đánh giá</option>
+            </select>
+          </label>}/>
+      </div>
+      <div className={s.categories} role="group" aria-label="Danh mục ẩm thực">
+        {categories.map(category => (
+          <button key={category.key} type="button" aria-pressed={choice.key === category.key}
+            onClick={() => select(category)}>
+            <category.Icon size={20} aria-hidden="true"/>{category.label}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
-      <div className="hg-container hg-cat-main">
-        <CatalogPageFilters {...catalog}/>
+export function RestaurantsPage() {
+  const view = useRestaurantCatalog();
+  const { catalog } = view;
+  const photos = useMemo(() => restaurantImages(catalog.items), [catalog.items]);
+  return (
+    <div className={'hg-cat ' + s.page}>
+      <div className={s.inner}>
+        <CatalogBreadcrumb items={[{ label:'Trang chủ', to:'/' }, { label:'Nhà hàng' }]}/>
+        <h1>Hôm nay <span>ăn gì<svg viewBox="0 0 146 15" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="currentColor" d="M1 12C26 1 97-5 141 6Q149 9 143 11C96 5 53 7 4 15Q0 15 1 12Z"/>
+        </svg></span>?</h1>
+        <RestaurantSearchBar {...view}/>
         <section aria-label="Danh sách nhà hàng">
-          <div className="hg-cat-resultbar">
-            <h2 className="hg-cat-h2">Nhà hàng phù hợp</h2>
-            <p className="hg-cat-count" role="status">{catalog.loading?'Đang lọc…':catalog.error?'':catalog.meta.total+' nhà hàng'}</p>
-          </div>
+          <h2 className={s.result} aria-live="polite">
+            {catalog.loading ? 'Đang lọc…' : catalog.error ? 'Nhà hàng' : catalog.meta.total + ' nhà hàng'}
+          </h2>
           <CatalogFeedback {...catalog}/>
-          {list}
+          {catalog.loading ? (
+            <div className={s.grid} role="status" aria-label="Đang tải nhà hàng…">
+              {Array.from({ length: 6 }, (_, i) => <div className={s.skeleton} key={i} aria-hidden="true"><i/><i/><i/></div>)}
+            </div>
+          ) : !catalog.error && (catalog.items.length ? (
+            <div className={s.grid}>
+              {catalog.items.map((place, i) => <RestaurantCard key={place.id} rest={place} order={i} images={photos[i]}/>)}
+            </div>
+          ) : <CatalogState role="status" icon={<UtensilsCrossed size={32} aria-hidden="true"/>}
+              title="Chưa có nhà hàng phù hợp"
+              text="Chưa có nhà hàng tại địa điểm này. Bạn có thể đổi điểm đến hoặc nới bộ lọc." />)}
           <CatalogPagination {...catalog}/>
         </section>
       </div>
     </div>
   );
-};
+}

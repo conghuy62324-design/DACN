@@ -30,7 +30,7 @@ export const TelemetryConsent: React.FC = () => {
   </section>;
 
   if (!visible) return (
-    <button data-testid="telemetry-settings" onClick={() => setOpen(true)} className="fixed bottom-4 right-4 z-40 rounded-full border border-slate-200 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-slate-600 shadow-sm backdrop-blur hover:bg-white hover:text-slate-900">
+    <button data-testid="telemetry-settings" onClick={() => setOpen(true)} className="fixed bottom-5 right-24 z-40 rounded-full border border-slate-200 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-slate-600 shadow-sm backdrop-blur hover:bg-white hover:text-slate-900">
       Quyền riêng tư AI
     </button>
   );

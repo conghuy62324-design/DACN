@@ -1,15 +1,27 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { addPin, createMap, fitTo, type Map as MapLibreMap, type Marker as MapLibreMarker } from '../maps/baseMap';
+import { drawRoutes, type RoutePath } from '../itinerary/drawRoutes';
+import { LangContext, initialLang } from '../hugo-local-ai/i18n';
+import type { Position, Target } from '../hugo-local-ai/client';
 import {
+  BedDouble,
+  Bike,
   Car,
+  Compass,
   Ship,
   Plane,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   GripVertical,
   MapPin,
+  Navigation,
   Plus,
   Search,
+  Sparkles,
+  Star,
+  Utensils,
   X,
   ArrowUp,
   ArrowDown,
@@ -17,6 +29,8 @@ import {
   Route,
 } from 'lucide-react';
 import { GeneratedItinerary, ItineraryActivity, ItineraryDay, Place } from '../../types';
+
+const TurnByTurnMapView = React.lazy(() => import('../hugo-local-ai/MapView'));
 
 const DAY_COLORS = ['#e11d48', '#16a34a', '#2563eb', '#ea580c', '#9333ea', '#0d9488', '#a16207'];
 
@@ -53,13 +67,47 @@ function hasValidCoords(a: { latitude?: number | null; longitude?: number | null
   );
 }
 
+const SEA_ISLAND_RE =
+  /(?:đảo\s|hòn\s+tre|hòn\s+tằm|hòn\s+mun|hòn\s+miễu|hòn\s+nội|hòn\s+khô|hòn\s+thơm|hòn\s+móng\s+tay|hòn\s+gầm\s+ghì|hòn\s+mây\s+rút|cù\s+lao|vinwonders\s+nha\s+trang|con\s+sẻ\s+tre|bãi\s+tranh|thủy\s+cung\s+trí\s+nguyên|hang\s+sửng\s+sốt|hang\s+luồn|động\s+thiên\s+cung|ti\s+tốp|lý\s+sơn|cát\s+bà|vịnh\s+lan\s+hạ|vịnh\s+bái\s+tử\s+long)/i;
+
+function isSeaOrIslandActivity(act: ItineraryActivity): boolean {
+  if (act.transportKind === 'flight') return true;
+  return SEA_ISLAND_RE.test(`${act.title || ''} ${act.description || ''}`);
+}
+
+function foldVi(s: string): string {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const HOTEL_RETURN_RE =
+  /\b(?:khach san|ks|ve phong|ve ks|nghi ngoi o phong|nghi trua o phong|nhan phong|tra phong|check.?in|check.?out|quay lai phong|ve noi o|ve cho o|homestay|resort)\b/i;
+
+function isHotelReturnIntent(title: string): boolean {
+  return HOTEL_RETURN_RE.test(foldVi(title));
+}
+
 /** Recalculate sequential start/end times and transit distances whenever user reorders, adds, or removes stops. */
 export function recalculateDaySchedule(day: ItineraryDay): ItineraryDay {
   const activities = day.activities || [];
   if (!activities.length) return { ...day, activities: [] };
 
   const firstTitle = (activities[0].title || '').toLowerCase();
-  let cursor = /ăn sáng|bữa sáng|phở|bún|bánh mì|bánh căn/.test(firstTitle) ? 7 * 60 : 7 * 60 + 30;
+  const firstIsTransit = /bay từ|đi ô tô|đi xe máy|khởi hành/.test(firstTitle);
+  let cursor =
+    firstIsTransit && typeof activities[0].startMinute === 'number'
+      ? activities[0].startMinute
+      : firstIsTransit
+        ? Math.max(300, 8 * 60 - Math.min(240, Number(activities[0].durationMinutes) || 60))
+        : /ăn sáng|bữa sáng|phở|bún|bánh mì|bánh căn/.test(firstTitle)
+          ? 7 * 60 + 30
+          : 8 * 60;
 
   const updated: ItineraryActivity[] = activities.map((act, idx) => {
     let transitMins = 0;
@@ -74,6 +122,16 @@ export function recalculateDaySchedule(day: ItineraryDay): ItineraryDay {
         transitMins = 15;
       }
       cursor += transitMins;
+    }
+
+    // Neo khung giờ ăn uống tự nhiên (trưa >= 11:30, tối >= 18:00, dạo tối >= 19:45)
+    const lowerTitle = (act.title || '').toLowerCase();
+    if (act.timeSlot === 'lunch' || /ăn trưa|bữa trưa/.test(lowerTitle)) {
+      cursor = Math.max(cursor, 11 * 60 + 30);
+    } else if (act.timeSlot === 'dinner' || /ăn tối|bữa tối/.test(lowerTitle)) {
+      cursor = Math.max(cursor, 18 * 60);
+    } else if (act.timeSlot === 'evening') {
+      cursor = Math.max(cursor, 19 * 60 + 45);
     }
 
     const duration = Math.max(30, Number(act.durationMinutes) || (act.category === 'food' ? 75 : 90));
@@ -138,23 +196,42 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
 
   // Add Place Modal state
   const [addModalDay, setAddModalDay] = useState<number | null>(null);
+  const [navModal, setNavModal] = useState<{ origin: Position | null; originLabel?: string; target: Target } | null>(null);
+  const [navLang] = useState(initialLang);
   const [addTab, setAddTab] = useState<'catalog' | 'custom'>('catalog');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogCat, setCatalogCat] = useState<'all' | 'attraction' | 'restaurant' | 'hotel'>('all');
   const [customTitle, setCustomTitle] = useState('');
   const [customDesc, setCustomDesc] = useState('');
   const [customDuration, setCustomDuration] = useState(90);
-  const [customCat, setCustomCat] = useState<'sightseeing' | 'food' | 'leisure'>('sightseeing');
+  const [customCat, setCustomCat] = useState<'sightseeing' | 'food' | 'leisure' | 'hotel'>('sightseeing');
+  const [customSelectedLoc, setCustomSelectedLoc] = useState<{
+    lat: number;
+    lon: number;
+    label: string;
+    placeId?: string;
+    category?: 'sightseeing' | 'food' | 'leisure' | 'hotel';
+  } | null>(null);
+  const [customSuggestions, setCustomSuggestions] = useState<
+    Array<{ ten: string; lat: number; lon: number; placeId?: string; category?: 'sightseeing' | 'food' | 'leisure' | 'hotel' }>
+  >([]);
+  const [customSearching, setCustomSearching] = useState(false);
+  const [customSubmitting, setCustomSubmitting] = useState(false);
 
   // Map refs
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef<Record<string, L.Marker>>({});
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const routeCleanupRef = useRef<(() => void) | null>(null);
+  const markersRef = useRef<Record<string, MapLibreMarker>>({});
 
-  // Ensure every day has clean start/end times calculated on first view
+  // Preserve backend TIME_AWARE_V2 timestamps if already present; only recalculate when missing
   const normalizedDays = useMemo(
-    () => (itinerary.days || []).map((d) => recalculateDaySchedule(d)),
+    () =>
+      (itinerary.days || []).map((d) =>
+        (d.activities || []).every((a) => Boolean(a.expectedStart && a.expectedEnd))
+          ? d
+          : recalculateDaySchedule(d)
+      ),
     [itinerary.days]
   );
 
@@ -316,91 +393,282 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
     setAddModalDay(null);
   };
 
-  const handleAddCustomActivity = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!addModalDay || !customTitle.trim()) return;
-    const targetDay = normalizedDays.find((d) => d.dayNumber === addModalDay);
-    const lastWithCoord = [...(targetDay?.activities || [])].reverse().find(hasValidCoords);
-    const newAct: ItineraryActivity = {
-      id: `custom-${addModalDay}-${Date.now()}`,
-      timeSlot: 'afternoon',
-      title: customTitle.trim(),
-      description: customDesc.trim() || 'Hoạt động tự thêm theo sở thích cá nhân.',
-      category: customCat,
-      durationMinutes: customDuration,
-      estimatedCostVND: 0,
-      latitude: lastWithCoord ? lastWithCoord.latitude! + 0.004 : catalogPlaces[0]?.latitude,
-      longitude: lastWithCoord ? lastWithCoord.longitude! + 0.004 : catalogPlaces[0]?.longitude,
+  // Tìm khách sạn đang lưu trú trong lịch trình (để gắn đúng tọa độ khi người dùng gõ "về khách sạn nghỉ")
+  const tripHotelAnchor = useMemo(() => {
+    const suggested = itinerary.hotelSuggestion;
+    if (suggested && hasValidCoords(suggested)) {
+      return {
+        placeId: suggested.id,
+        name: suggested.name,
+        address: suggested.address || itinerary.destinationCity,
+        lat: suggested.latitude!,
+        lon: suggested.longitude!,
+        imageUrl: suggested.heroImage,
+      };
+    }
+    for (const d of normalizedDays) {
+      for (const a of d.activities || []) {
+        if (a.category === 'hotel' && hasValidCoords(a)) {
+          return {
+            placeId: a.placeId,
+            name: a.title.replace(/^.*?(?:–|-)\s*/, '').trim() || a.title,
+            address: a.description || itinerary.destinationCity,
+            lat: a.latitude!,
+            lon: a.longitude!,
+            imageUrl: a.imageUrl,
+          };
+        }
+      }
+    }
+    return null;
+  }, [itinerary.hotelSuggestion, itinerary.destinationCity, normalizedDays]);
+
+  // Gợi ý tự động địa điểm thật theo tên người dùng tự gõ (từ catalog cùng tỉnh + 10.800 địa điểm /api/ai-local/places)
+  useEffect(() => {
+    if (!addModalDay || addTab !== 'custom') {
+      setCustomSuggestions([]);
+      setCustomSearching(false);
+      return;
+    }
+    const q = customTitle.trim();
+    if (q.length < 2 || customSelectedLoc || isHotelReturnIntent(q)) {
+      setCustomSuggestions([]);
+      setCustomSearching(false);
+      return;
+    }
+
+    const qFold = foldVi(q);
+    const localMatches = catalogPlaces
+      .filter((p) => hasValidCoords(p) && foldVi(`${p.name} ${p.address || ''}`).includes(qFold))
+      .slice(0, 4)
+      .map((p) => ({
+        ten: p.name,
+        lat: p.latitude!,
+        lon: p.longitude!,
+        placeId: p.id,
+        category: (p.category === 'restaurant' ? 'food' : p.category === 'hotel' ? 'hotel' : 'sightseeing') as
+          | 'sightseeing'
+          | 'food'
+          | 'hotel',
+      }));
+
+    if (localMatches.length >= 3) {
+      setCustomSuggestions(localMatches);
+      setCustomSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setCustomSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch('/api/ai-local/places', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ q: `${q} ${itinerary.destinationCity}`.slice(0, 95) }),
+        });
+        const json = res.ok ? await res.json() : null;
+        const remoteRaw: Array<{ ten: string; lat: number; lon: number }> = Array.isArray(json?.data) ? json.data : [];
+        const cityFold = foldVi(itinerary.destinationCity);
+        const filteredRemote = remoteRaw.filter((r) => {
+          if (!Number.isFinite(r.lat) || !Number.isFinite(r.lon)) return false;
+          // Chỉ gợi ý địa điểm thuộc cùng điểm đến nếu có ngoặc tên tỉnh, hoặc nằm gần điểm đến
+          const inCity = foldVi(r.ten).includes(cityFold);
+          const refCoord = tripHotelAnchor || (catalogPlaces[0] && hasValidCoords(catalogPlaces[0]) ? { lat: catalogPlaces[0].latitude!, lon: catalogPlaces[0].longitude! } : null);
+          const nearCity = refCoord ? haversineKm(refCoord.lat, refCoord.lon, r.lat, r.lon) <= 55 : true;
+          return inCity || nearCity;
+        });
+
+        const merged: Array<{
+          ten: string;
+          lat: number;
+          lon: number;
+          placeId?: string;
+          category?: 'sightseeing' | 'food' | 'hotel';
+        }> = [...localMatches];
+        for (const item of filteredRemote) {
+          if (!merged.some((m) => foldVi(m.ten) === foldVi(item.ten))) {
+            merged.push({ ten: item.ten, lat: item.lat, lon: item.lon });
+          }
+          if (merged.length >= 5) break;
+        }
+        if (!cancelled) setCustomSuggestions(merged);
+      } catch {
+        if (!cancelled) setCustomSuggestions(localMatches);
+      } finally {
+        if (!cancelled) setCustomSearching(false);
+      }
+    }, 260);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-    const nextDays = normalizedDays.map((d) =>
-      d.dayNumber === addModalDay ? { ...d, activities: [...d.activities, newAct] } : d
-    );
-    commitDays(nextDays);
-    setSelectedActId(newAct.id);
-    setCustomTitle('');
-    setCustomDesc('');
-    setAddModalDay(null);
+  }, [addModalDay, addTab, customTitle, customSelectedLoc, catalogPlaces, itinerary.destinationCity, tripHotelAnchor]);
+
+  const handleAddCustomActivity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addModalDay || !customTitle.trim() || customSubmitting) return;
+    setCustomSubmitting(true);
+
+    try {
+      const title = customTitle.trim();
+      const titleFold = foldVi(title);
+      let resolvedLat: number | null = null;
+      let resolvedLon: number | null = null;
+      let resolvedPlaceId: string | undefined = undefined;
+      let resolvedCat: 'sightseeing' | 'food' | 'leisure' | 'hotel' = customCat;
+      let resolvedDesc = customDesc.trim();
+      let resolvedImage: string | undefined = undefined;
+
+      // Cách 1: Người dùng đã chọn trực tiếp 1 gợi ý địa điểm thật
+      if (customSelectedLoc) {
+        resolvedLat = customSelectedLoc.lat;
+        resolvedLon = customSelectedLoc.lon;
+        resolvedPlaceId = customSelectedLoc.placeId;
+        if (customSelectedLoc.category) resolvedCat = customSelectedLoc.category;
+        if (!resolvedDesc) resolvedDesc = `Địa điểm tự thêm: ${customSelectedLoc.label}.`;
+      }
+      // Cách 2: Tự nhận diện ý định "về khách sạn nghỉ / quay lại phòng / check-in / check-out"
+      else if (isHotelReturnIntent(title) && tripHotelAnchor) {
+        resolvedLat = tripHotelAnchor.lat;
+        resolvedLon = tripHotelAnchor.lon;
+        resolvedPlaceId = tripHotelAnchor.placeId;
+        resolvedCat = 'hotel';
+        resolvedImage = tripHotelAnchor.imageUrl;
+        if (!resolvedDesc) {
+          resolvedDesc = `Về nghỉ ngơi tại ${tripHotelAnchor.name} (${tripHotelAnchor.address}).`;
+        }
+      }
+      // Cách 3: Thử khớp nhanh địa điểm thật cùng tỉnh trong catalog hoặc /api/ai-local/places
+      else {
+        const localExact = catalogPlaces.find(
+          (p) =>
+            hasValidCoords(p) &&
+            (foldVi(p.name) === titleFold ||
+              (titleFold.length >= 4 && foldVi(p.name).includes(titleFold)))
+        );
+        if (localExact) {
+          resolvedLat = localExact.latitude!;
+          resolvedLon = localExact.longitude!;
+          resolvedPlaceId = localExact.id;
+          resolvedImage = localExact.heroImage;
+          if (!resolvedDesc) resolvedDesc = localExact.summary || localExact.address || `Ghé thăm ${localExact.name}.`;
+        } else if (titleFold.length >= 4) {
+          try {
+            const res = await fetch('/api/ai-local/places', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ q: `${title} ${itinerary.destinationCity}`.slice(0, 95) }),
+            });
+            const json = res.ok ? await res.json() : null;
+            const top = Array.isArray(json?.data) ? json.data[0] : null;
+            const refCoord =
+              tripHotelAnchor ||
+              (catalogPlaces[0] && hasValidCoords(catalogPlaces[0])
+                ? { lat: catalogPlaces[0].latitude!, lon: catalogPlaces[0].longitude! }
+                : null);
+            if (
+              top &&
+              Number.isFinite(top.lat) &&
+              Number.isFinite(top.lon) &&
+              (foldVi(top.ten).includes(titleFold) || titleFold.includes(foldVi(top.ten).split('(')[0].trim())) &&
+              (!refCoord || haversineKm(refCoord.lat, refCoord.lon, top.lat, top.lon) <= 45)
+            ) {
+              resolvedLat = top.lat;
+              resolvedLon = top.lon;
+              if (!resolvedDesc) resolvedDesc = `Địa điểm tại ${itinerary.destinationCity}: ${top.ten}.`;
+            }
+          } catch {
+            // Không tìm được tọa độ -> giữ null (không tự bịa tọa độ)
+          }
+        }
+      }
+
+      // Cách 4 (Hoạt động tự do không có trong hệ thống): giữ latitude = null, longitude = null — KHÔNG tự cộng +0.004!
+      const newAct: ItineraryActivity = {
+        id: `custom-${addModalDay}-${Date.now()}`,
+        placeId: resolvedPlaceId,
+        timeSlot: resolvedCat === 'hotel' ? 'evening' : 'afternoon',
+        title,
+        description:
+          resolvedDesc ||
+          (resolvedLat === null
+            ? 'Hoạt động tự do do bạn thêm (chưa gắn vị trí trên bản đồ).'
+            : 'Hoạt động tự thêm theo sở thích cá nhân.'),
+        category: resolvedCat,
+        durationMinutes: customDuration,
+        estimatedCostVND: 0,
+        latitude: resolvedLat,
+        longitude: resolvedLon,
+        imageUrl: resolvedImage,
+      };
+      const nextDays = normalizedDays.map((d) =>
+        d.dayNumber === addModalDay ? { ...d, activities: [...d.activities, newAct] } : d
+      );
+      commitDays(nextDays);
+      setSelectedActId(newAct.id);
+      setCustomTitle('');
+      setCustomDesc('');
+      setCustomSelectedLoc(null);
+      setCustomSuggestions([]);
+      setAddModalDay(null);
+    } finally {
+      setCustomSubmitting(false);
+    }
   };
 
-  // Init Leaflet map once
+  // Init MapLibre offline Vietnam vector map once
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
-    const map = L.map(mapContainerRef.current, {
-      center: [16.0544, 108.2022],
-      zoom: 12,
-      zoomControl: true,
-      scrollWheelZoom: false,
-    });
-    L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19,
-    }).addTo(map);
-    layerRef.current = L.layerGroup().addTo(map);
+    const map = createMap(mapContainerRef.current, { lat: 16.0544, lon: 108.2022 }, 12);
     mapRef.current = map;
 
     return () => {
+      routeCleanupRef.current?.();
+      routeCleanupRef.current = null;
+      Object.values(markersRef.current).forEach((m) => m.remove());
+      markersRef.current = {};
       map.remove();
       mapRef.current = null;
-      layerRef.current = null;
-      markersRef.current = {};
     };
   }, []);
 
-  // Re-render color-coded pins & polylines whenever itinerary changes (including drag & drop!)
+  // Re-render color-coded pins & real road polylines whenever itinerary changes (including drag & drop!)
   useEffect(() => {
     const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!map || !layer) return;
+    if (!map) return;
 
-    layer.clearLayers();
+    routeCleanupRef.current?.();
+    routeCleanupRef.current = null;
+    Object.values(markersRef.current).forEach((m) => m.remove());
     markersRef.current = {};
+
     const bounds: [number, number][] = [];
+    const routePaths: RoutePath[] = [];
 
     visibleDays.forEach((day) => {
       const dayColor = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
-      const dayPoints: { pos: [number, number]; far: boolean }[] = [];
+      const dayCoords: [number, number][] = [];
+      const dayValidActs: ItineraryActivity[] = [];
 
       day.activities.forEach((act, idx) => {
         if (!hasValidCoords(act)) return;
         const pos: [number, number] = [act.latitude!, act.longitude!];
-        const prev = dayPoints[dayPoints.length - 1];
-        const far = prev ? haversineKm(prev.pos[0], prev.pos[1], pos[0], pos[1]) > 14 : false;
-        dayPoints.push({ pos, far });
+        dayCoords.push(pos);
+        dayValidActs.push(act);
         bounds.push(pos);
 
         const code = `${day.dayNumber}.${idx + 1}`;
         const isSelected = selectedActId === act.id;
         const size = isSelected ? 36 : 30;
-        const icon = L.divIcon({
-          className: 'gody-planner-pin',
-          html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${dayColor};color:#fff;border:${isSelected ? '3px solid #0f172a' : '2.5px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isSelected ? '12px' : '11px'};">${code}</div>`,
-          iconSize: [size, size],
-          iconAnchor: [size / 2, size / 2],
-          popupAnchor: [0, -size / 2 - 4],
-        });
+        const pinEl = document.createElement('div');
+        pinEl.className = 'gody-planner-pin';
+        pinEl.textContent = code;
+        pinEl.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${dayColor};color:#fff;border:${isSelected ? '3px solid #0f172a' : '2.5px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isSelected ? '12px' : '11px'};cursor:pointer;`;
 
-        const marker = L.marker(pos, { icon }).addTo(layer);
-        marker.bindPopup(`
+        const popupEl = document.createElement('div');
+        popupEl.innerHTML = `
           <div style="min-width:200px;max-width:240px;font-family:inherit;">
             ${act.imageUrl ? `<img src="${escapeHtml(act.imageUrl)}" alt="" style="width:100%;height:92px;object-fit:cover;border-radius:8px;margin-bottom:8px;" />` : ''}
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
@@ -410,26 +678,46 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
             <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:3px;">${escapeHtml(act.title)}</div>
             <div style="font-size:12px;color:#475569;line-height:1.45;">${escapeHtml(act.description || '')}</div>
           </div>
-        `);
-        marker.on('click', () => setSelectedActId(act.id));
+        `;
+
+        const marker = addPin(map, pos[0], pos[1], pinEl, {
+          popup: popupEl,
+          onClick: () => setSelectedActId(act.id),
+        });
         markersRef.current[act.id] = marker;
       });
 
-      for (let i = 1; i < dayPoints.length; i++) {
-        L.polyline([dayPoints[i - 1].pos, dayPoints[i].pos], {
+      if (dayCoords.length >= 2) {
+        const legModes = dayValidActs.slice(1).map((endAct, i) => {
+          const startAct = dayValidActs[i];
+          if (startAct.transportKind === 'flight' || endAct.transportKind === 'flight') return 'sea_air' as const;
+          if (isSeaOrIslandActivity(startAct) || isSeaOrIslandActivity(endAct)) return 'sea_air' as const;
+          return 'road' as const;
+        });
+        routePaths.push({
+          id: `planner-route-day-${day.dayNumber}`,
           color: dayColor,
-          weight: 3.5,
-          opacity: 0.85,
-          dashArray: dayPoints[i].far ? '7, 7' : undefined,
-        }).addTo(layer);
+          coords: dayCoords,
+          width: 4,
+          legModes,
+        });
       }
     });
 
-    if (bounds.length === 1) {
-      map.setView(bounds[0], 14);
-    } else if (bounds.length > 1) {
-      map.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 14 });
+    if (routePaths.length > 0) {
+      routeCleanupRef.current = drawRoutes(map, routePaths);
     }
+
+    if (bounds.length === 1) {
+      map.jumpTo({ center: [bounds[0][1], bounds[0][0]], zoom: 13 });
+    } else if (bounds.length > 1) {
+      fitTo(map, bounds, 36, 14);
+    }
+
+    return () => {
+      routeCleanupRef.current?.();
+      routeCleanupRef.current = null;
+    };
   }, [visibleDays, selectedActId]);
 
   useEffect(() => {
@@ -437,8 +725,9 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
     if (!map || !selectedActId) return;
     const act = visibleDays.flatMap((d) => d.activities).find((a) => a.id === selectedActId);
     if (!act || !hasValidCoords(act)) return;
-    map.flyTo([act.latitude!, act.longitude!], 14, { duration: 0.7 });
-    markersRef.current[act.id]?.openPopup();
+    map.flyTo({ center: [act.longitude!, act.latitude!], zoom: 13, duration: 700 });
+    const marker = markersRef.current[act.id];
+    if (marker && !marker.getPopup()?.isOpen()) marker.togglePopup();
   }, [selectedActId, visibleDays]);
 
   const filteredCatalog = useMemo(() => {
@@ -450,10 +739,93 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
     });
   }, [catalogPlaces, catalogSearch, catalogCat]);
 
+  const totalStopsCount = useMemo(
+    () => normalizedDays.reduce((sum, d) => sum + d.activities.length, 0),
+    [normalizedDays]
+  );
+
+  const recommendedHotel = itinerary.hotelSuggestion as (Place & {
+    avgDistanceToStopsKm?: number;
+    convenienceNote?: string;
+  }) | undefined;
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden">
-      {/* Top Day Tabs (Exact Gody Style) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-100 bg-white">
+    <div className="bg-white rounded-2xl border border-[#083B63]/15 shadow-lg overflow-hidden">
+      {/* Unified HuGoTravel Navy + Orange Header (100% đồng nhất với TripMap của Trợ lý AI) */}
+      <header className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#083B63] via-[#0B4978] to-[#0C4D7D] px-5 py-3.5 text-white">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F25C05] text-white shadow-sm">
+            <MapPin className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-extrabold tracking-tight sm:text-lg text-white">
+              {itinerary.destinationCity} · {itinerary.daysCount} ngày {itinerary.nightsCount} đêm
+            </h2>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-sky-100/90">
+              <span>{itinerary.startDate} → {itinerary.endDate}</span>
+              <span>·</span>
+              <span>{totalStopsCount} điểm dừng</span>
+              {itinerary.totalEstimatedCostVND > 0 && (
+                <>
+                  <span>·</span>
+                  <span>Dự kiến {Math.round(itinerary.totalEstimatedCostVND).toLocaleString('vi-VN')} ₫</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25">
+          <GripVertical className="w-3.5 h-3.5 text-orange-300" />
+          Kéo thả để đổi thứ tự – bản đồ tự cập nhật
+        </span>
+      </header>
+
+      {/* Khách sạn AI đề xuất thuận tiện nhất cho tuyến đi chơi */}
+      {recommendedHotel && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-orange-100 bg-gradient-to-r from-orange-50/90 via-white to-sky-50/60 px-5 py-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#083B63] text-white shadow-xs">
+              <BedDouble className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#F25C05] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                  <Sparkles className="w-3 h-3" /> Khách sạn AI đề xuất tiện đường nhất
+                </span>
+                {typeof recommendedHotel.rating === 'number' && recommendedHotel.rating > 0 && (
+                  <span className="inline-flex items-center gap-0.5 text-xs font-bold text-slate-700">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    {recommendedHotel.rating.toFixed(1)}/5
+                  </span>
+                )}
+                {typeof recommendedHotel.priceFrom === 'number' && recommendedHotel.priceFrom > 0 && (
+                  <span className="text-xs font-bold text-[#083B63]">
+                    Từ {Math.round(recommendedHotel.priceFrom).toLocaleString('vi-VN')} ₫/đêm
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-sm font-extrabold text-slate-900 truncate">
+                {recommendedHotel.name}
+              </p>
+              <p className="text-xs text-slate-600">
+                {recommendedHotel.convenienceNote ||
+                  `Nằm gần trung tâm cụm điểm tham quan trong lịch trình (${recommendedHotel.address || itinerary.destinationCity}).`}
+              </p>
+            </div>
+          </div>
+          {recommendedHotel.id && (
+            <Link
+              to={`/places/${encodeURIComponent(recommendedHotel.id)}`}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#F25C05] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#D94E04]"
+            >
+              Xem phòng &amp; Đặt ngay <ExternalLink className="w-3.5 h-3.5" />
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* Top Day Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-100 bg-slate-50/60">
         <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Lọc ngày lịch trình">
           <button
             type="button"
@@ -462,8 +834,8 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
             onClick={() => setSelectedDayTab('all')}
             className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
               selectedDayTab === 'all'
-                ? 'bg-orange-500 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                ? 'bg-[#F25C05] text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-[#083B63] hover:border-orange-300'
             }`}
           >
             Tất cả
@@ -491,11 +863,6 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
             );
           })}
         </div>
-
-        <span className="text-xs text-slate-500 flex items-center gap-1.5">
-          <GripVertical className="w-3.5 h-3.5 text-slate-400" />
-          Kéo thả để đổi thứ tự – giờ giấc &amp; bản đồ tự cập nhật
-        </span>
       </div>
 
       {/* Split-View: Left Scrollable Drag-and-Drop Timeline | Right Sticky Leaflet Map */}
@@ -549,12 +916,38 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                     </div>
                   </button>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
+                    {day.activities.some(hasValidCoords) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const coordsActs = day.activities.filter(hasValidCoords);
+                          if (!coordsActs.length) return;
+                          if (coordsActs.length >= 2) {
+                            setNavModal({
+                              origin: { lat: coordsActs[0].latitude!, lon: coordsActs[0].longitude! },
+                              originLabel: coordsActs[0].title,
+                              target: { ten: coordsActs[1].title, lat: coordsActs[1].latitude!, lon: coordsActs[1].longitude! },
+                            });
+                          } else {
+                            setNavModal({
+                              origin: null,
+                              target: { ten: coordsActs[0].title, lat: coordsActs[0].latitude!, lon: coordsActs[0].longitude! },
+                            });
+                          }
+                        }}
+                        title="Mở bản đồ dẫn đường từng bước cho ngày này"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#083B63] hover:bg-[#0C4D7D] text-white text-[11px] font-bold transition-colors cursor-pointer"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        Dẫn đường
+                      </button>
+                    )}
                     {day.activities.length >= 3 && (
                       <button
                         type="button"
                         onClick={() => handleOptimizeDayRoute(day.dayNumber)}
                         title="Tự động sắp xếp lại thứ tự các điểm trong ngày cho tiện đường nhất"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 text-[11px] font-bold transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#EA580C] border border-orange-200/80 text-[11px] font-bold transition-colors cursor-pointer"
                       >
                         <Route className="w-3.5 h-3.5" />
                         Tối ưu đường
@@ -592,12 +985,28 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                       return (
                         <React.Fragment key={act.id}>
                           {segKm !== null && segMins !== null && (
-                            <div className="flex items-center gap-2 pl-6 py-0.5">
+                            <div className="flex flex-wrap items-center gap-2 pl-6 py-0.5">
                               <div className="w-0.5 h-5 rounded-full" style={{ background: `${color}44` }} />
                               <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-full px-2.5 py-0.5">
                                 {segKm > 14 ? <Ship className="w-3 h-3" /> : <Car className="w-3 h-3" />}
                                 {segKm} km · {segMins} phút
                               </span>
+                              {prev && hasValidCoords(prev) && hasValidCoords(act) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setNavModal({
+                                      origin: { lat: prev.latitude!, lon: prev.longitude! },
+                                      originLabel: prev.title,
+                                      target: { ten: act.title, lat: act.latitude!, lon: act.longitude! },
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-full border border-[#083B63]/20 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#083B63] hover:border-[#F25C05] hover:bg-orange-50 hover:text-[#F25C05] transition cursor-pointer"
+                                >
+                                  <Navigation className="w-3 h-3" />
+                                  Chỉ đường chặng này
+                                </button>
+                              )}
                             </div>
                           )}
 
@@ -630,7 +1039,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                             }`}
                             style={isSelected && !isDragOver ? { borderColor: color } : undefined}
                           >
-                            {/* Thumbnail */}
+                            {/* Thumbnail or Transport Icon */}
                             {act.imageUrl ? (
                               <img
                                 src={act.imageUrl}
@@ -639,6 +1048,27 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                                 className="w-13 h-13 rounded-lg object-cover flex-shrink-0 border border-slate-200"
                                 style={{ width: 52, height: 52 }}
                               />
+                            ) : act.transportKind === 'flight' || act.schedulingSource === 'PLANNER_TRANSIT_MILESTONE' && /máy bay|bay từ|sân bay/i.test(act.title) && !/bằng ô tô|bằng xe máy/i.test(act.title) ? (
+                              <div
+                                className="rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center flex-shrink-0 text-[#083B63]"
+                                style={{ width: 52, height: 52 }}
+                              >
+                                <Plane className="w-5 h-5" />
+                              </div>
+                            ) : act.transportKind === 'motorbike' ? (
+                              <div
+                                className="rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center flex-shrink-0 text-[#083B63]"
+                                style={{ width: 52, height: 52 }}
+                              >
+                                <Bike className="w-5 h-5" />
+                              </div>
+                            ) : act.transportKind === 'car' || act.schedulingSource === 'PLANNER_TRANSIT_MILESTONE' ? (
+                              <div
+                                className="rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center flex-shrink-0 text-[#083B63]"
+                                style={{ width: 52, height: 52 }}
+                              >
+                                <Car className="w-5 h-5" />
+                              </div>
                             ) : (
                               <div
                                 className="rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0 text-slate-400"
@@ -650,20 +1080,38 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
 
                             {/* Time & Content */}
                             <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 mb-0.5">
-                                <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums">
+                                  <Clock className="w-3 h-3" />
                                   {act.expectedStart || '08:30'} - {act.expectedEnd || '10:30'}
                                 </span>
-                                {hasValidCoords(act) ? (
+                                {act.transportKind === 'flight' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#083B63]">
+                                    <Plane className="w-2.5 h-2.5" /> Chặng bay
+                                  </span>
+                                ) : act.transportKind || act.schedulingSource === 'PLANNER_TRANSIT_MILESTONE' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-[#083B63]">
+                                    <Car className="w-2.5 h-2.5" /> Di chuyển
+                                  </span>
+                                ) : act.category === 'food' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-rose-700">
+                                    <Utensils className="w-2.5 h-2.5" /> Ăn uống
+                                  </span>
+                                ) : act.category === 'hotel' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#083B63]">
+                                    <BedDouble className="w-2.5 h-2.5" /> Lưu trú
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#C2410C]">
+                                    <Compass className="w-2.5 h-2.5" /> Tham quan
+                                  </span>
+                                )}
+                                {hasValidCoords(act) && !act.transportKind && (
                                   <span
                                     className="text-[10px] font-extrabold text-white px-1.5 py-0.5 rounded-full"
                                     style={{ background: color }}
                                   >
                                     {day.dayNumber}.{idx + 1}
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
-                                    Chưa có vị trí trên bản đồ
                                   </span>
                                 )}
                               </div>
@@ -674,6 +1122,65 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                                 <p className="text-xs text-slate-500 mt-0.5 line-clamp-2 leading-relaxed">
                                   {act.description}
                                 </p>
+                              )}
+                              {act.transportKind === 'flight' ? (
+                                <div className="mt-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#083B63]">
+                                    <Plane className="w-3 h-3" />
+                                    {act.transitOrigin && act.transitDestination
+                                      ? `${act.transitOrigin.name} → ${act.transitDestination.name}`
+                                      : 'Chặng bay thẳng'}
+                                  </span>
+                                </div>
+                              ) : act.transitOrigin && act.transitDestination ? (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setNavModal({
+                                        origin: { lat: act.transitOrigin!.latitude, lon: act.transitOrigin!.longitude },
+                                        originLabel: act.transitOrigin!.name,
+                                        target: {
+                                          ten: act.transitDestination!.name,
+                                          lat: act.transitDestination!.latitude,
+                                          lon: act.transitDestination!.longitude,
+                                        },
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#083B63]/25 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-[#083B63] hover:border-[#F25C05] hover:bg-[#F25C05] hover:text-white transition cursor-pointer"
+                                  >
+                                    <Navigation className="w-3 h-3" />
+                                    Chỉ đường {act.transitOrigin.name} → {act.transitDestination.name}
+                                  </button>
+                                </div>
+                              ) : hasValidCoords(act) ? (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                  {isSeaOrIslandActivity(act) && (
+                                    <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 text-[11px] font-semibold text-[#083B63]">
+                                      <Ship className="w-3 h-3" /> Đi tàu / cáp treo ra đảo
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setNavModal({
+                                        origin: prev && hasValidCoords(prev) ? { lat: prev.latitude!, lon: prev.longitude! } : null,
+                                        originLabel: prev && hasValidCoords(prev) ? prev.title : undefined,
+                                        target: { ten: act.title, lat: act.latitude!, lon: act.longitude! },
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50/70 px-2.5 py-1 text-[11px] font-bold text-[#EA580C] hover:bg-[#F25C05] hover:text-white transition cursor-pointer"
+                                  >
+                                    <Navigation className="w-3 h-3" />
+                                    Chỉ đường tới đây
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="mt-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
+                                    <MapPin className="w-3 h-3" /> Chưa có vị trí trên bản đồ
+                                  </span>
+                                </div>
                               )}
                             </div>
 
@@ -749,20 +1256,25 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
           <div ref={mapContainerRef} className="w-full h-full min-h-[520px] lg:min-h-[680px]" style={{ zIndex: 1 }} />
 
           <div
-            className="absolute bottom-3.5 left-3.5 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-700 shadow-md"
-            style={{ zIndex: 400 }}
+            className="absolute bottom-3.5 left-3.5 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700 shadow-md"
+            style={{ zIndex: 10 }}
           >
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 h-0.5 bg-slate-700 inline-block" />
-              <Car className="w-3 h-3" /> Đường bộ
+              <i className="h-2.5 w-2.5 rounded-full bg-[#F25C05]" /> Tham quan
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 border-t-2 border-dashed border-blue-600 inline-block" />
-              <Ship className="w-3 h-3" /> Phà / tàu thủy
+              <i className="h-2.5 w-2.5 rounded-full bg-[#e11d48]" /> Ăn uống
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <i className="h-2.5 w-2.5 rounded-full bg-[#083B63]" /> Lưu trú
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 h-0.5 bg-[#083B63] inline-block" />
+              <Car className="w-3 h-3 text-[#083B63]" /> Đường thực tế
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-4 border-t-2 border-dotted border-slate-500 inline-block" />
-              <Plane className="w-3 h-3" /> Máy bay / tàu hỏa
+              <Plane className="w-3 h-3" /> Máy bay / phà
             </span>
           </div>
         </div>
@@ -896,17 +1408,105 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
               </div>
             ) : (
               <form onSubmit={handleAddCustomActivity} className="p-5 space-y-4">
-                <div>
+                {tripHotelAnchor && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-[#083B63] flex items-center gap-1.5">
+                        <BedDouble className="w-3.5 h-3.5 text-[#F25C05]" />
+                        Gắn nhanh khách sạn của chuyến đi
+                      </div>
+                      <div className="text-[11px] text-slate-600 truncate">{tripHotelAnchor.name}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomTitle(`Về khách sạn nghỉ ngơi – ${tripHotelAnchor.name}`);
+                        setCustomCat('hotel');
+                        setCustomSelectedLoc({
+                          lat: tripHotelAnchor.lat,
+                          lon: tripHotelAnchor.lon,
+                          label: tripHotelAnchor.name,
+                          placeId: tripHotelAnchor.placeId,
+                          category: 'hotel',
+                        });
+                        setCustomDesc(`Về nghỉ ngơi tại ${tripHotelAnchor.name} (${tripHotelAnchor.address}).`);
+                      }}
+                      className="shrink-0 rounded-lg bg-[#083B63] hover:bg-[#0B4978] px-3 py-1.5 text-[11px] font-bold text-white transition cursor-pointer"
+                    >
+                      Chọn khách sạn này
+                    </button>
+                  </div>
+                )}
+
+                <div className="relative">
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Tên địa điểm / quán ăn / hoạt động *
                   </label>
                   <input
                     required
                     value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder="Ví dụ: Uống cà phê ngắm hoàng hôn, Ghé chợ đêm..."
+                    onChange={(e) => {
+                      setCustomTitle(e.target.value);
+                      setCustomSelectedLoc(null);
+                    }}
+                    placeholder="Ví dụ: Về khách sạn nghỉ, Ghé chợ đêm, Uống cà phê..."
                     className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:outline-none focus:border-orange-400"
                   />
+
+                  {/* Trạng thái nhận diện vị trí tự động */}
+                  {customSelectedLoc ? (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] text-emerald-800">
+                      <span className="truncate font-semibold">
+                        📍 Đã khớp vị trí bản đồ: {customSelectedLoc.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomSelectedLoc(null)}
+                        className="shrink-0 text-emerald-700 hover:underline font-bold cursor-pointer"
+                      >
+                        Bỏ ghim
+                      </button>
+                    </div>
+                  ) : isHotelReturnIntent(customTitle) && tripHotelAnchor ? (
+                    <div className="mt-1.5 rounded-lg bg-sky-50 border border-sky-200 px-3 py-1.5 text-[11px] text-[#083B63] font-medium">
+                      🏨 Tự động nhận diện: sẽ dẫn đường về đúng <b>{tripHotelAnchor.name}</b> trên bản đồ.
+                    </div>
+                  ) : customTitle.trim().length >= 2 && !customSearching && customSuggestions.length === 0 ? (
+                    <div className="mt-1.5 rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-[11px] text-slate-600">
+                      Không có trong danh sách tọa độ — sẽ lưu dạng <b>hoạt động tự do</b> (không thả ghim sai lên bản đồ).
+                    </div>
+                  ) : null}
+
+                  {/* Gợi ý địa điểm thật để người dùng chọn tọa độ chuẩn */}
+                  {customSuggestions.length > 0 && !customSelectedLoc && (
+                    <div className="mt-1.5 rounded-xl border border-slate-200 bg-white shadow-md overflow-hidden divide-y divide-slate-100">
+                      <div className="px-3 py-1.5 bg-slate-50 text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">
+                        Gợi ý địa điểm có sẵn tọa độ bản đồ
+                      </div>
+                      {customSuggestions.map((sg, i) => (
+                        <button
+                          key={`${sg.ten}-${i}`}
+                          type="button"
+                          onClick={() => {
+                            setCustomTitle(sg.ten);
+                            setCustomSelectedLoc({
+                              lat: sg.lat,
+                              lon: sg.lon,
+                              label: sg.ten,
+                              placeId: sg.placeId,
+                              category: sg.category,
+                            });
+                            if (sg.category) setCustomCat(sg.category);
+                            setCustomSuggestions([]);
+                          }}
+                          className="w-full text-left px-3 py-2 hover:bg-orange-50 flex items-center gap-2 text-xs text-slate-800 cursor-pointer"
+                        >
+                          <MapPin className="w-3.5 h-3.5 text-[#F25C05] shrink-0" />
+                          <span className="truncate font-semibold">{sg.ten}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -919,6 +1519,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                       <option value="sightseeing">Tham quan / Check-in</option>
                       <option value="food">Ăn uống / Cà phê</option>
                       <option value="leisure">Nghỉ ngơi / Dạo phố</option>
+                      <option value="hotel">Lưu trú / Về khách sạn</option>
                     </select>
                   </div>
                   <div>
@@ -967,6 +1568,22 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Modal Dẫn đường từng bước tích hợp trực tiếp vào Lịch trình */}
+      {navModal && (
+        <LangContext.Provider value={navLang}>
+          <Suspense fallback={null}>
+            <TurnByTurnMapView
+              position={navModal.origin}
+              originLabel={navModal.originLabel}
+              target={navModal.target}
+              onPick={(pt) => setNavModal((prev) => (prev ? { ...prev, origin: pt, originLabel: undefined } : null))}
+              onMove={(pt) => setNavModal((prev) => (prev ? { ...prev, origin: pt } : null))}
+              onClose={() => setNavModal(null)}
+            />
+          </Suspense>
+        </LangContext.Provider>
       )}
     </div>
   );

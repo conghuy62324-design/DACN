@@ -42,12 +42,44 @@ function Steps({done}:{done:boolean}){
  </ol>;
 }
 
+type ComboLeg = { ratePlanId: string; promotionId?: string; rooms: Array<{ adults: number; childAges: number[] }> };
+
 export default function HotelCheckoutPage(){
  const{id}=useParams(),location=useLocation(),{user,sessionGeneration}=useAuth(),params=new URLSearchParams(location.search),criteria=readSearch(location.search),rateId=params.get('ratePlanId')||'',promo=params.get('promotionId')||'';
- const [data,setData]=useState<any>(),[selected,setSelected]=useState<any>(),[error,setError]=useState(''),[prepared,setPrepared]=useState<any>(),[accepted,setAccepted]=useState(false),[busy,setBusy]=useState(false),[booking,setBooking]=useState<any>(),[unknown,setUnknown]=useState(false),[expired,setExpired]=useState(false),[retry,setRetry]=useState(0),[contact,setContact]=useState({name:'',email:'',phone:'',notes:''});
+ const comboRaw=params.get('combo')||'';
+ const comboLegs:ComboLeg[]= (() => {
+  if(!comboRaw)return [];
+  try{
+   const parsed=JSON.parse(comboRaw);
+   return Array.isArray(parsed)?parsed.filter((x:any)=>x?.ratePlanId&&Array.isArray(x?.rooms)&&x.rooms.length>0):[];
+  }catch{return [];}
+ })();
+ const isCombo=comboLegs.length>0;
+ const [data,setData]=useState<any>(),[selected,setSelected]=useState<any>(),[comboSelected,setComboSelected]=useState<Array<{leg:ComboLeg;room:any;offer:any;quote:any}>>([]),[error,setError]=useState(''),[prepared,setPrepared]=useState<any>(),[accepted,setAccepted]=useState(false),[busy,setBusy]=useState(false),[booking,setBooking]=useState<any>(),[comboBookings,setComboBookings]=useState<any[]>([]),[unknown,setUnknown]=useState(false),[expired,setExpired]=useState(false),[retry,setRetry]=useState(0),[contact,setContact]=useState({name:'',email:'',phone:'',notes:''});
  const lock=useRef(false),controller=useRef<AbortController>(),keyRef=useRef(''),generation=useRef(sessionGeneration);generation.current=sessionGeneration;
- const storageKey='hotel-stay-intent:'+user?.id+':'+JSON.stringify([id,rateId,criteria.checkIn,criteria.checkOut,criteria.rooms,promo]);
- useEffect(()=>{const c=new AbortController();setData(undefined);setSelected(undefined);setPrepared(undefined);setAccepted(false);setExpired(false);setError('');const invalid=stayError(criteria);if(invalid||!criteria.checkIn||!rateId){setError(invalid||'Cần chọn đủ ngày, khách và gói giá trước khi xem checkout.');return;}void api.get('/hotels/'+id,{params:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:JSON.stringify(criteria.rooms),offers:'true'},signal:c.signal}).then((r:any)=>{if(c.signal.aborted)return;const room=r.data.rooms.find((x:any)=>x.offers.some((o:any)=>o.ratePlanId===rateId)),offer=room?.offers.find((x:any)=>x.ratePlanId===rateId);const quote=promo?offer?.promotionChoices?.find((p:any)=>p.id===promo)?.quote:offer?.quote;setData(r.data);if(!quote){setError('Gói giá/ưu đãi không còn đáp ứng yêu cầu. Quay lại chọn phòng, không tự thay bằng giá khác.');return;}setSelected({room,offer,quote});}).catch(e=>{if(!c.signal.aborted)setError(e.message||'Chưa tải được báo giá.');});return()=>c.abort();},[id,location.search,retry]);
+ const storageKey='hotel-stay-intent:'+user?.id+':'+JSON.stringify([id,isCombo?comboLegs:rateId,criteria.checkIn,criteria.checkOut,criteria.rooms,promo]);
+ useEffect(()=>{
+  const c=new AbortController();
+  setData(undefined);setSelected(undefined);setComboSelected([]);setPrepared(undefined);setAccepted(false);setExpired(false);setError('');
+  const invalid=stayError(criteria);
+  if(invalid||!criteria.checkIn||(!rateId&&!isCombo)){setError(invalid||'Cần chọn đủ ngày, khách và gói giá trước khi xem checkout.');return;}
+  if(isCombo){
+   void Promise.all(comboLegs.map(leg=>api.get('/hotels/'+id,{params:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:JSON.stringify(leg.rooms),offers:'true'},signal:c.signal}).then((r:any)=>{
+    const room=r.data.rooms.find((x:any)=>x.offers.some((o:any)=>o.ratePlanId===leg.ratePlanId));
+    const offer=room?.offers.find((o:any)=>o.ratePlanId===leg.ratePlanId);
+    const quote=leg.promotionId?offer?.promotionChoices?.find((p:any)=>p.id===leg.promotionId)?.quote:offer?.quote;
+    return {hotelData:r.data,leg,room,offer,quote};
+   }))).then(results=>{
+    if(c.signal.aborted)return;
+    setData(results[0]?.hotelData);
+    if(results.some(x=>!x.quote)){setError('Một hoặc nhiều hạng phòng trong combo không còn đáp ứng yêu cầu. Quay lại chọn phòng.');return;}
+    setComboSelected(results.map(({leg,room,offer,quote})=>({leg,room,offer,quote})));
+   }).catch(e=>{if(!c.signal.aborted)setError(e.message||'Chưa tải được báo giá cho combo phòng.');});
+   return()=>c.abort();
+  }
+  void api.get('/hotels/'+id,{params:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:JSON.stringify(criteria.rooms),offers:'true'},signal:c.signal}).then((r:any)=>{if(c.signal.aborted)return;const room=r.data.rooms.find((x:any)=>x.offers.some((o:any)=>o.ratePlanId===rateId)),offer=room?.offers.find((x:any)=>x.ratePlanId===rateId);const quote=promo?offer?.promotionChoices?.find((p:any)=>p.id===promo)?.quote:offer?.quote;setData(r.data);if(!quote){setError('Gói giá/ưu đãi không còn đáp ứng yêu cầu. Quay lại chọn phòng, không tự thay bằng giá khác.');return;}setSelected({room,offer,quote});}).catch(e=>{if(!c.signal.aborted)setError(e.message||'Chưa tải được báo giá.');});
+  return()=>c.abort();
+ },[id,location.search,retry]);
  useEffect(()=>{controller.current?.abort();setPrepared(undefined);setAccepted(false);setBooking(undefined);setUnknown(false);setError('');setContact({name:user?.fullName||'',email:user?.email||'',phone:user?.phone||'',notes:''});if(user){let saved:any;try{saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');}catch{}keyRef.current=saved?.key||crypto.randomUUID();sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current}));}else keyRef.current='';return()=>controller.current?.abort();},[user?.id,sessionGeneration,storageKey]);
  useEffect(()=>{const until=prepared?.validUntil||data?.validUntil;if(!until)return;const timer=setTimeout(()=>{setExpired(true);setPrepared(undefined);setAccepted(false);},Math.max(50,Date.parse(until)-Date.now()+50));return()=>clearTimeout(timer);},[prepared,data]);
  const change=(key:string,value:string)=>{setContact(c=>({...c,[key]:value}));setPrepared(undefined);setAccepted(false);};
@@ -57,19 +89,32 @@ export default function HotelCheckoutPage(){
   else{const result=await hotelBookingRequest('/bookings/hotel/intent-status',{idempotencyKey:keyRef.current},undefined,c.signal);if(generation.current===captured){setUnknown(false);if(result){setBooking(result);setPrepared(undefined);setAccepted(false);}else setError('Chưa có đơn đã ghi nhận cho ý định này. Bạn có thể lấy lại báo giá, vẫn giữ cùng mã chống trùng.');}}
  }catch(e:any){if(generation.current!==captured)return;const uncertain=action==='confirm'&&(e.name==='AbortError'||e instanceof TypeError);if(uncertain){setUnknown(true);setError('Chưa rõ đơn đã được ghi nhận hay chưa. Hãy kiểm tra đơn trước khi thử lại; không tạo mã ý định khác.');}else{setError(e.message||'Chưa hoàn thành yêu cầu.');if(action==='confirm'){setPrepared(undefined);setAccepted(false);}}}finally{clearTimeout(timer);lock.current=false;if(generation.current===captured)setBusy(false);}};
  const submitBooking=async()=>{
-  if(!accepted||busy||expired||!selected||!data?.bookingEnabled||unknown)return;
-  if(prepared&&Date.now()<Date.parse(prepared.validUntil)){
+  const ready=isCombo?comboSelected.length>0:!!selected;
+  if(!accepted||busy||expired||!ready||!data?.bookingEnabled||unknown)return;
+  if(!isCombo&&prepared&&Date.now()<Date.parse(prepared.validUntil)){
    await request('confirm');
    return;
   }
   if(lock.current)return;
   lock.current=true;setBusy(true);setError('');
   const captured=sessionGeneration,c=new AbortController();controller.current=c;
-  const timer=setTimeout(()=>c.abort(),15000);
+  const timer=setTimeout(()=>c.abort(),25000);
   try{
-   const prep=await hotelBookingRequest('/bookings/hotel/'+id+'/prepare',{ratePlanId:rateId,stay:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:criteria.rooms,...(promo?{promotionId:promo}:{})},contact},keyRef.current,c.signal);
-   const result=await hotelBookingRequest('/bookings/hotel/confirm',{confirmation:prep.confirmation,accepted:true},keyRef.current,c.signal);
-   if(generation.current===captured){setBooking(result);setPrepared(undefined);setAccepted(false);setUnknown(false);sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current,bookingId:result.id}));}
+   if(isCombo){
+    const created:any[]=[];
+    for(let i=0;i<comboSelected.length;i++){
+     const item=comboSelected[i];
+     const legKey=`${keyRef.current}:combo:${i}`;
+     const prep=await hotelBookingRequest('/bookings/hotel/'+id+'/prepare',{ratePlanId:item.leg.ratePlanId,stay:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:item.leg.rooms,...(item.leg.promotionId?{promotionId:item.leg.promotionId}:{})},contact},legKey,c.signal);
+     const res=await hotelBookingRequest('/bookings/hotel/confirm',{confirmation:prep.confirmation,accepted:true},legKey,c.signal);
+     created.push(res);
+    }
+    if(generation.current===captured){setComboBookings(created);setBooking(created[0]);setPrepared(undefined);setAccepted(false);setUnknown(false);}
+   }else{
+    const prep=await hotelBookingRequest('/bookings/hotel/'+id+'/prepare',{ratePlanId:rateId,stay:{checkIn:criteria.checkIn,checkOut:criteria.checkOut,rooms:criteria.rooms,...(promo?{promotionId:promo}:{})},contact},keyRef.current,c.signal);
+    const result=await hotelBookingRequest('/bookings/hotel/confirm',{confirmation:prep.confirmation,accepted:true},keyRef.current,c.signal);
+    if(generation.current===captured){setBooking(result);setPrepared(undefined);setAccepted(false);setUnknown(false);sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current,bookingId:result.id}));}
+   }
   }catch(e:any){
    if(generation.current!==captured)return;
    const uncertain=e.name==='AbortError'||e instanceof TypeError;
@@ -78,6 +123,9 @@ export default function HotelCheckoutPage(){
   }finally{clearTimeout(timer);lock.current=false;if(generation.current===captured)setBusy(false);}
  };
  const stay=prepared?.snapshot,quote=stay?.quote||selected?.quote;
+ const comboTotalVnd=comboSelected.reduce((s,x)=>s+Number(x.quote?.totalVnd||0),0);
+ const comboRoomCount=comboSelected.reduce((s,x)=>s+x.leg.rooms.length,0);
+ const readySelection=isCombo?comboSelected.length>0:!!selected;
  const mobile=useIsMobile();
  const[summaryOpen,setSummaryOpen]=useState(false);
 
@@ -86,29 +134,46 @@ export default function HotelCheckoutPage(){
   <p>{error}</p>
  </div>;
 
- const summaryBody=data&&selected?<>
+ const summaryBody=data&&readySelection?<>
   {data.hotelMedia[0]&&<div className="hg-co-sum__photo">
    <HgPhoto src={data.hotelMedia[0].url} alt={data.hotelMedia[0].altText||data.identity.name} lazy={false}/>
   </div>}
   <div className="hg-co-sum__inner">
-   <p className="hg-co-sum__eyebrow">Lựa chọn của bạn</p>
+   <p className="hg-co-sum__eyebrow">{isCombo?'Combo phòng bạn đã chọn':'Lựa chọn của bạn'}</p>
    <h2 className="hg-co-sum__hotel">{data.identity.name}</h2>
    {data.address?.fullAddress&&<p className="hg-co-sum__address">{data.address.fullAddress}</p>}
    <hr/>
-   <h3 className="hg-co-sum__room">{selected.room.name}</h3>
-   {selected.offer.terms?.name&&<p className="hg-co-sum__rate">{selected.offer.terms.name}</p>}
-   <div className="hg-co-sum__dates">
-    <div><span>Nhận phòng</span><b>{stayDateLabel(criteria.checkIn)}</b></div>
-    <div><span>Trả phòng</span><b>{stayDateLabel(criteria.checkOut)}</b></div>
-   </div>
-   <p className="hg-co-sum__stay">{quote?.nights} đêm · {criteria.rooms.length} phòng</p>
-   <ul className="hg-co-sum__guests">
-    {criteria.rooms.map((r:any,i:number)=><li key={i}>Phòng {i+1}: {r.adults} người lớn{r.childAges.length?', trẻ em tuổi '+r.childAges.join(', '):''}</li>)}
-   </ul>
-   <hr/>
-   {quote&&!expired?<HotelPriceBreakdown quote={quote}/>:<p className="hg-notice"><Info size={16} aria-hidden="true"/><span>Chưa có tổng giá còn hiệu lực. Hãy kiểm tra lại.</span></p>}
-   {selected.offer.terms?.cancellation?.terms&&<p className="hg-co-sum__terms">{selected.offer.terms.cancellation.terms}</p>}
-   <p className="hg-notice hg-notice--info hg-co-sum__pay"><Info size={16} aria-hidden="true"/><span>Chưa thanh toán. Không có cổng thanh toán/thẻ trong bước này.</span></p>
+   {isCombo?<>
+    <div className="hg-co-sum__dates">
+     <div><span>Nhận phòng</span><b>{stayDateLabel(criteria.checkIn)}</b></div>
+     <div><span>Trả phòng</span><b>{stayDateLabel(criteria.checkOut)}</b></div>
+    </div>
+    <p className="hg-co-sum__stay">{comboSelected[0]?.quote?.nights} đêm · {comboRoomCount} phòng ({comboSelected.length} hạng/gói giá)</p>
+    <ul className="hg-co-sum__guests">
+     {comboSelected.map((item,idx)=><li key={item.leg.ratePlanId+':'+idx}><strong>{item.leg.rooms.length} × {item.room.name}</strong> ({item.offer.terms?.name||'Gói giá'}) — {vnd(item.quote.totalVnd)}</li>)}
+    </ul>
+    <hr/>
+    <p style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',margin:'8px 0',fontSize:'18px',fontWeight:800,color:'#083B63'}}>
+     <span>Tổng cộng</span>
+     <span>{vnd(comboTotalVnd)}</span>
+    </p>
+    <p className="hg-notice hg-notice--info hg-co-sum__pay"><Info size={16} aria-hidden="true"/><span>Đã gồm thuế/phí bắt buộc. Chưa thanh toán trong bước này.</span></p>
+   </>:<>
+    <h3 className="hg-co-sum__room">{selected.room.name}</h3>
+    {selected.offer.terms?.name&&<p className="hg-co-sum__rate">{selected.offer.terms.name}</p>}
+    <div className="hg-co-sum__dates">
+     <div><span>Nhận phòng</span><b>{stayDateLabel(criteria.checkIn)}</b></div>
+     <div><span>Trả phòng</span><b>{stayDateLabel(criteria.checkOut)}</b></div>
+    </div>
+    <p className="hg-co-sum__stay">{quote?.nights} đêm · {criteria.rooms.length} phòng</p>
+    <ul className="hg-co-sum__guests">
+     {criteria.rooms.map((r:any,i:number)=><li key={i}>Phòng {i+1}: {r.adults} người lớn{r.childAges.length?', trẻ em tuổi '+r.childAges.join(', '):''}</li>)}
+    </ul>
+    <hr/>
+    {quote&&!expired?<HotelPriceBreakdown quote={quote}/>:<p className="hg-notice"><Info size={16} aria-hidden="true"/><span>Chưa có tổng giá còn hiệu lực. Hãy kiểm tra lại.</span></p>}
+    {selected.offer.terms?.cancellation?.terms&&<p className="hg-co-sum__terms">{selected.offer.terms.cancellation.terms}</p>}
+    <p className="hg-notice hg-notice--info hg-co-sum__pay"><Info size={16} aria-hidden="true"/><span>Chưa thanh toán. Không có cổng thanh toán/thẻ trong bước này.</span></p>
+   </>}
   </div>
  </>:!data&&!error?<div className="hg-co-sum__inner" role="status" aria-label="Đang tải lựa chọn">
   <span className="hg-skel hg-co-skel--photo" aria-hidden="true"/>
@@ -142,12 +207,14 @@ export default function HotelCheckoutPage(){
    {booking?<div className="hg-co-done">
     <p className="hg-notice hg-notice--success" role="status">
      <Check size={16} aria-hidden="true"/>
-     <span>{booking.idempotentReplay?'Đơn này đã được ghi nhận trước đó; đây là bản lưu đã xác nhận, không tạo đơn thứ hai.':'Đã ghi nhận đặt phòng thử nghiệm. Đơn đang chờ cơ sở xác nhận và chưa thanh toán.'}</span>
+     <span>{comboBookings.length>1?`Đã ghi nhận ${comboBookings.length} đơn đặt phòng trong combo của bạn. Các đơn đang chờ cơ sở xác nhận và chưa thanh toán.`:booking.idempotentReplay?'Đơn này đã được ghi nhận trước đó; đây là bản lưu đã xác nhận, không tạo đơn thứ hai.':'Đã ghi nhận đặt phòng thử nghiệm. Đơn đang chờ cơ sở xác nhận và chưa thanh toán.'}</span>
     </p>
-    <HotelBookingSummary booking={booking} onCancel={async bid=>{const result=await hotelBookingRequest('/bookings/'+bid+'/cancel',{},undefined);setBooking(result);}}/>
+    {comboBookings.length>1
+     ? comboBookings.map((b,idx)=><div key={b.id||idx} style={{marginBottom:16}}><HotelBookingSummary booking={b} onCancel={async bid=>{const result=await hotelBookingRequest('/bookings/'+bid+'/cancel',{},undefined);setComboBookings(prev=>prev.map(x=>x.id===bid?result:x));}}/></div>)
+     : <HotelBookingSummary booking={booking} onCancel={async bid=>{const result=await hotelBookingRequest('/bookings/'+bid+'/cancel',{},undefined);setBooking(result);}}/>}
     <div className="hg-co-after">
      <Link className="hg-btn hg-btn--cta hg-btn--lg" to="/bookings">Xem đơn của tôi<ArrowRight size={16} aria-hidden="true"/></Link>
-     <button type="button" className="hg-btn hg-btn--outline hg-btn--lg" onClick={()=>{keyRef.current=crypto.randomUUID();sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current}));setBooking(undefined);setPrepared(undefined);setAccepted(false);setRetry(v=>v+1);}}>Bắt đầu một đơn mới</button>
+     <button type="button" className="hg-btn hg-btn--outline hg-btn--lg" onClick={()=>{keyRef.current=crypto.randomUUID();sessionStorage.setItem(storageKey,JSON.stringify({key:keyRef.current}));setBooking(undefined);setComboBookings([]);setPrepared(undefined);setAccepted(false);setRetry(v=>v+1);}}>Bắt đầu một đơn mới</button>
     </div>
    </div>:<div className="hg-co-layout">
     {summary}
@@ -206,7 +273,7 @@ export default function HotelCheckoutPage(){
         <input type="checkbox" aria-label="Đồng ý giá và điều kiện đặt phòng" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/>
         <span>Tôi đã xem thông tin, tổng giá và chính sách; tôi đồng ý xác nhận đặt phòng này.</span>
        </label>
-       <button type="button" className="hg-btn hg-btn--cta hg-btn--lg hg-co-primary" disabled={!accepted||busy||!selected||expired||!data?.bookingEnabled||unknown} onClick={()=>void submitBooking()}>{busy?'Đang xử lý đặt phòng…':'Xác nhận đặt phòng'}</button>
+       <button type="button" className="hg-btn hg-btn--cta hg-btn--lg hg-co-primary" disabled={!accepted||busy||!readySelection||expired||!data?.bookingEnabled||unknown} onClick={()=>void submitBooking()}>{busy?'Đang xử lý đặt phòng…':isCombo?`Xác nhận đặt ${comboRoomCount} phòng`:'Xác nhận đặt phòng'}</button>
        {errorNotice}
        {unknown&&<button type="button" className="hg-link hg-co-status" disabled={busy} onClick={()=>void request('status')}>Kiểm tra trạng thái đơn vừa gửi</button>}
       </div>
