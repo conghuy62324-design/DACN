@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import { addBaseMap } from '../maps/baseMap';
 import { Place } from '../../types';
 import { placeMarker, placePopup } from '../../utils/mapPopup';
 import { GoogleMap } from '../maps/GoogleMap';
@@ -31,13 +32,7 @@ const LegacyMapView: React.FC<MapViewProps> = ({ places, selectedPlace, onSelect
       scrollWheelZoom: true,
     });
 
-    // OpenStreetMap Germany is reachable in the local demo network where the
-    // default OSM tile host may be blocked.
-    L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Tiles: <a href="https://openstreetmap.de/">OpenStreetMap Deutschland</a>',
-      maxZoom: 19,
-    }).addTo(map);
+    addBaseMap(map);
 
     mapInstanceRef.current = map;
 

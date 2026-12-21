@@ -1,6 +1,7 @@
 import { PlaceData } from './placeService.js';
 import { RecommendationRepository } from '../repositories/recommendationRepository.js';
 import { RatingService } from './ratingService.js';
+import { cachedReviewSignals, reviewFit, reviewQuality } from './reviewSignals.js';
 import { GeoService, Coordinates } from './geoService.js';
 import {matchesLocation,resolveLocation} from '../geography/vietnam.js';
 
@@ -145,9 +146,12 @@ export class RecommendationService {
 
     const results = places.map((place) => {
       const bayesianScore = RatingService.calculateBayesianAverage(place.reviewCount, place.rating);
-      const qualityScore = round6(Math.min(1, Math.max(0, bayesianScore / 5)));
+      // Có dữ liệu đánh giá thật thì chấm theo sao thật, tỷ lệ chê, điểm phụ và điều khách khen;
+      // không có thì giữ cách chấm cũ theo điểm hiển thị.
+      const signal = cachedReviewSignals()?.get(place.id);
+      const qualityScore = round6(signal ? reviewQuality(signal, place.rating, place.reviewCount) : Math.min(1, Math.max(0, bayesianScore / 5)));
       const preference = this.calculatePreferenceMatch(place, query.preferences);
-      const preferenceScore = round6(preference.score);
+      const preferenceScore = round6(Math.min(1, preference.score + 0.3 * reviewFit(signal, query.preferences)));
       const budgetScore = round6(this.calculateBudgetSuitability(place.priceFrom, query.dailyBudgetPerPerson));
       const distanceScore = round6(query.centerCoords
         ? this.calculateDistanceScore(query.centerCoords, place)

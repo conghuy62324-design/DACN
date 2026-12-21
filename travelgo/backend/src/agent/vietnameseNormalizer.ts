@@ -28,6 +28,9 @@ export function normalizeVietnamese(message:string){
   ntn:'nhu the nao',nv:'nhu vay',j:'gi',z:'vay',
   xiu:'chut',tui:'toi',mik:'minh',mk:'minh',mn:'moi nguoi',nhg:'nhung',bt:'binh thuong',
   hnay:'hom nay',ngmai:'ngay mai',ctuan:'cuoi tuan',
+  // Kiểu gõ chat hay gặp: "cb" chuẩn bị, "đj" đi, "mún" muốn, "ngừi" người, "k" không, "thg" tháng.
+  cb:'chuan bi',dj:'di',mun:'muon',ngui:'nguoi',nguoj:'nguoi',thg:'thang',bnhieu:'bao nhieu',hnao:'hom nao',
+  dt:'dien thoai',sdt:'so dien thoai',gđ:'gia dinh',gd:'gia dinh',
   tphcm:'tp hcm',hcm:'tp hcm'
  };
  const compounds:Record<string,string>={
@@ -45,6 +48,14 @@ export function normalizeVietnamese(message:string){
   'danh','review','kiem','choi','tham','diem','tour','them','giam','tang','chon','sanh','tiet',
   'hoach','khong','duoc','nhieu','muon','giup','sang','chuan','chinh','khuyen','trung','trai'
  ];
+ const keepAsIs=new Set([
+  // Từ đúng chính tả nhưng chỉ cách một từ trên một chữ cái: giữ nguyên, không "sửa" nhầm
+  // (trong -> trung, thiet -> tiet, them/then, thang/than...).
+  'trong','thiet','thi','tho','thoi','the','then','tron','trang','tranh','trinh','khanh','thanh','hanh','danh','nhanh',
+  'chung','nhung','phong','thong','chong','song','long','dong','hong','mong','cong','vong','trau','trao','chieu','thieu','phieu',
+  'cuoi','tuoi','muoi','chan','than','khan','tran','gian','hanh','tien','tieng','kien','mien','dien','lien','bang','dang','vang',
+  'nhan','nhin','tham','thap','thac','tinh','sinh','minh','binh','ninh','linh','dinh','thuc','chuc','trach','dich','tich','lanh'
+ ]);
  const vocabSet=new Set(vocabulary);
  // Damerau-Levenshtein distance <= 1 (supports insertion, deletion, substitution, and adjacent transposition).
  const damerau1=(a:string,b:string)=>{
@@ -70,7 +81,7 @@ export function normalizeVietnamese(message:string){
  };
  const word=(w:string)=>{
   if(aliases[w]||compounds[w])return aliases[w]||compounds[w];
-  if(vocabSet.has(w))return w;
+  if(vocabSet.has(w)||keepAsIs.has(w))return w;
   // Collapse stretched or double-typed letters (e.g. khachhhhh -> khach, sann -> san, biien -> bien)
   const collapsed=w.replace(/([a-z])\1+/g,'$1');
   if(collapsed!==w&&vocabSet.has(collapsed))return collapsed;
@@ -91,7 +102,13 @@ export function normalizeVietnamese(message:string){
   return alternatives.length===1?alternatives[0]:w;
  };
  // Preserve decimals, dates and compact numeric units. Do not fuzzy-rewrite places or numbers.
- const normalized=travelNumberSpacing(literalVietnamese(raw)).replace(/\b[a-z]+\b/g,word).replace(/\s+/g,' ').replace(/[.!?]+$/,'').trim();
+ const normalized=travelNumberSpacing(literalVietnamese(raw)).replace(/\b[a-z]+\b/g,word)
+  // "t8".."t12" là tháng (t1–t7 hay dùng cho thứ trong tuần nên giữ nguyên).
+  .replace(/\bt(8|9|1[0-2])\b/g,'thang $1')
+  // Tên quen thuộc gõ sai dấu/âm cuối: "sài gòng", "đà lạc", "xe khác", "nha chang".
+  .replace(/\bsai gong\b/g,'sai gon').replace(/\bda lac\b/g,'da lat').replace(/\bxe khac\b/g,'xe khach').replace(/\bnha chang\b/g,'nha trang')
+  .replace(/\bphu (?:wuoc|woc|quot|quoc)\b/g,'phu quoc').replace(/\bvung (?:tao|tau)\b/g,'vung tau').replace(/\bha loi\b/g,'ha noi')
+  .replace(/\s+/g,' ').replace(/[.!?]+$/,'').trim();
  const result={raw,normalized};if(scope&&scope.size<128&&message.length<=2000)scope.set(message,Object.freeze({...result}));return result;
 }
 
@@ -107,7 +124,7 @@ export function conversationalLocation(value:string,explicit:boolean):GeoLocatio
 }
 
 // Derived once from the sole shared static geography; no mutable/private retrieval is cached.
-const locationCandidates=[...DESTINATIONS,...PROVINCES].flatMap(g=>[g.name,g.catalogName,...g.aliases,...(g.kind==='destination'?[geoFold(g.name).split(' ').map(w=>w[0]).join('')]:[])].map(n=>({g,key:geoFold(n),canonical:geoFold(n)===geoFold(g.name)||geoFold(n)===geoFold(g.catalogName)}))).sort((a,b)=>b.key.length-a.key.length);
+const locationCandidates=[...DESTINATIONS,...PROVINCES].flatMap(g=>[g.name,g.catalogName,...g.aliases,...((g as any).legacyNames||[]),...(g.kind==='destination'?[geoFold(g.name).split(' ').map(w=>w[0]).join('')]:[])].map(n=>({g,key:geoFold(n),canonical:geoFold(n)===geoFold(g.name)||geoFold(n)===geoFold(g.catalogName)}))).sort((a,b)=>b.key.length-a.key.length);
 export function travelLocations(text:string,awaiting?:string,extraLocations:readonly GeoLocation[]=[]){
  const hits:{geo:GeoLocation;start:number;end:number;role?:'departureCity'|'destinationCity'}[]=[];
  const dynamic=extraLocations.filter(g=>g.id.startsWith('area:')).flatMap(g=>[g.name,g.catalogName].map(n=>({g,key:geoFold(n),canonical:true})));
@@ -158,7 +175,8 @@ export function travelLocations(text:string,awaiting?:string,extraLocations:read
 export type MoneyMention={amount:number;start:number;end:number;scope:'group'|'listing'|'person'|'person_day'|'group_day'|'unknown';relative?:1|-1;category?:'hotel'|'restaurant'};
 export function moneyMentions(text:string):MoneyMention[]{
  const result:MoneyMention[]=[];
- const pattern=/\b(\d+(?:[.,]\d+)?)\s*(trieu|tr|cu|nghin|ngan|k|vnd|dong)(\d)?\b/g;
+ // "ngày 15/1/2027 ngân sách 6 triệu": 2027 là năm, "ngân" thuộc "ngân sách".
+ const pattern=/\b(\d+(?:[.,]\d+)?)\s*(trieu|tr|cu|nghin|ngan(?! sach\b)|k|vnd|dong)(\d)?\b/g;
  for(const m of text.matchAll(pattern)){const unit=m[2],mult=/^(trieu|tr|cu)$/.test(unit)?1000000:/^(k|nghin|ngan)$/.test(unit)?1000:1;
   const amount=Number(m[1].replace(',','.'))*mult+(m[3]?Number(m[3])*mult/10:0),start=m.index!,end=start+m[0].length;
   const preceding=text.slice(Math.max(text.lastIndexOf(',',start-1),text.lastIndexOf(';',start-1),-1)+1,start),suffix=text.slice(end,end+35);

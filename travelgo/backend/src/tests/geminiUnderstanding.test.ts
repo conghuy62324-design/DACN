@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {acceptableRewrite,understandWithGemini} from '../agent/geminiUnderstanding.js';
+import {needsDeeperReading} from '../agent/messageUnderstanding.js';
+const env={NODE_ENV:'development',LLM_PROVIDER:'gemini',GEMINI_API_KEY:'khoa-gia-de-test'} as any;
+const answer=(message:string,calls:any[]=[])=>(async(u:any,o:any)=>{calls.push({u,o});return new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify({message})}]}}]}))}) as any;
+test('chỉ hỏi Gemini khi bộ quy tắc chưa hiểu hết',async()=>{const calls:any[]=[];assert.equal(needsDeeperReading('tìm khách sạn ở Đà Nẵng dưới 1tr'),false);assert.equal(needsDeeperReading('ok đi'),false);
+ assert.equal(await understandWithGemini('tìm khách sạn ở Đà Nẵng',undefined,env,answer('khác',calls)),'tìm khách sạn ở Đà Nẵng');assert.equal(calls.length,0);
+ assert.equal(await understandWithGemini('tìm rì sọt ở Nha Trang',undefined,env,answer('tìm resort ở Nha Trang',calls)),'tìm resort ở Nha Trang');assert.equal(calls.length,1);assert(!String(calls[0].u).includes('khoa-gia'));});
+test('không có khóa hoặc không ở máy phát triển thì không gọi',async()=>{const calls:any[]=[];for(const e of [{...env,GEMINI_API_KEY:''},{...env,NODE_ENV:'production'},{...env,LLM_PROVIDER:'ollama'}])await understandWithGemini('tìm rì sọt ở Nha Trang',undefined,e,answer('x',calls));assert.equal(calls.length,0);});
+test('không gửi câu có thông tin riêng tư',async()=>{const calls:any[]=[];await understandWithGemini('rì sọt nha trang, sđt 0901234567',undefined,env,answer('x',calls));assert.equal(calls.length,0);});
+test('bỏ kết quả đổi số, đảo phủ định hoặc thêm hành động',()=>{assert(!acceptableRewrite('rì sọt 2 người','resort 3 người'));assert(!acceptableRewrite('không thích rì sọt','thích resort'));assert(!acceptableRewrite('thích rì sọt này','không thích resort này'));assert(!acceptableRewrite('rì sọt này ngon','lưu lịch trình resort này'));assert(acceptableRewrite('rì sọt 2 người','resort cho 2 người'));});
+test('Gemini lỗi thì dùng câu cũ',async()=>{const s='tìm rì sọt ở Nha Trang';for(const f of [async()=>new Response('',{status:429}),async()=>{throw Error('mạng')},async()=>new Response('{}')])assert.equal(await understandWithGemini(s,undefined,env,f as any),s);});

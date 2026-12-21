@@ -1,10 +1,45 @@
+import { operatorIn } from '../data/coachOperators.js';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '../config/database.js';
 import { resolveLocation, matchesLocation } from '../geography/vietnam.js';
 import { normalizeVietnamese, moneyMentions, travelLocations } from './vietnameseNormalizer.js';
 import { vietnamToday } from './vietnameseConversation.js';
+import { projectModelMessage } from './modelPrivacy.js';
 import { geminiGenerateContentUrl } from './geminiFunctionProvider.js';
 import type { PlannerInput } from '../services/tourPlannerService.js';
+import type { IntercityMode } from '../services/tripCostService.js';
+import { intercityMode, statedBudget } from './tripCostAssistant.js';
+import { isInfoQuestion, localTravelAdvice, offTopicReply, generalHelpReply, isPlannableCity, outsideCatalogReply } from './travelAdvice.js';
+import { readAdaptivePlanEdit } from './adaptivePlanEdit.js';
+import type { GeneratedItinerary } from '../services/tourPlannerService.js';
+
+import { reviewSignals, reviewQuality, topicShare, praiseText, starsText } from '../services/reviewSignals.js';
+
+/** Nhu cầu trong câu hỏi → chủ đề khách hay nhắc trong bình luận. */
+const NEED_TOPICS: [RegExp, string][] = [
+  [/\b(?:gia dinh|tre em|tre nho|con nho|em be|cho be)\b/, 'family'], [/\b(?:yen tinh|thu gian|chill)\b/, 'quiet'],
+  [/\b(?:gan bien|view bien|sat bien|ra bien)\b/, 'beach'], [/\bview\b/, 'view'], [/\bsach\b/, 'clean'],
+  [/\b(?:ngon|dam da)\b/, 'tasty'], [/\b(?:re|hop ly|binh dan|dang tien)\b/, 'value'], [/\b(?:ho boi|be boi)\b/, 'pool'],
+  [/\b(?:an sang|buffet sang)\b/, 'breakfast'], [/\b(?:trung tam|di bo|tien di lai)\b/, 'central'],
+  [/\b(?:chup anh|check in|song ao)\b/, 'photo'], [/\b(?:hoang hon|binh minh|san may)\b/, 'sunset'],
+  [/\b(?:nhiet tinh|than thien|phuc vu tot)\b/, 'staff'], [/\b(?:lich su|van hoa)\b/, 'history'],
+];
+
+/** Địa danh quen thuộc → thành phố có dữ liệu, để "khách sạn gần Hồ Gươm" tìm ở Hà Nội. */
+const LANDMARK_CITY: [RegExp, string][] = [
+  [/\b(?:ho guom|ho hoan kiem|hoan kiem|pho co ha noi|trang tien|ho tay|van mieu|lang bac|noi bai)\b/, 'Hà Nội'],
+  [/\b(?:ben thanh|quan 1|nguyen hue|bui vien|tan son nhat|landmark 81|dinh doc lap|cu chi)\b/, 'Thành phố Hồ Chí Minh'],
+  [/\b(?:my khe|son tra|ba na|cau rong|ngu hanh son|han market|cho han)\b/, 'Đà Nẵng'],
+  [/\b(?:chua cau|an bang|bay mau|cu lao cham|song hoai)\b/, 'Hội An'],
+  [/\b(?:dai noi|thien mu|truong tien|song huong|lang khai dinh)\b/, 'Huế'],
+  [/\b(?:ho xuan huong|cau dat|langbiang|tuyen lam|datanla|lien khuong)\b/, 'Đà Lạt'],
+  [/\b(?:fansipan|cat cat|ta van|o quy ho)\b/, 'Sa Pa'],
+  [/\b(?:bai chay|tuan chau|ti top|sung sot)\b/, 'Hạ Long'],
+  [/\b(?:ky co|eo gio|ghenh rang)\b/, 'Quy Nhơn'],
+  [/\b(?:hon chong|ponagar|vinwonders nha trang|tran phu nha trang)\b/, 'Nha Trang'],
+  [/\b(?:bai sao|duong dong|ganh dau|hon thom|an thoi|bai truong)\b/, 'Phú Quốc'],
+  [/\b(?:bai sau|bai truoc|nghinh phong|bach dinh)\b/, 'Vũng Tàu'],
+];
 
 const fold = (v: string) =>
   normalizeVietnamese(v || '').normalized.replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -30,7 +65,8 @@ async function callGeminiText(
   const temperature = options?.temperature ?? 0.65;
   const maxOutputTokens = options?.maxOutputTokens ?? 1200;
   if (process.env.LLM_PROVIDER === 'gemini' && key) {
-    const candidateModels = [...new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'])];
+    // Mẫu nhanh đi trước: mẫu lớn thường quá 8,5 giây, làm khách chờ gấp ba rồi vẫn phải quay về mẫu này.
+    const candidateModels = [...new Set(['gemini-3.5-flash-lite', primaryModel, 'gemini-3.8-flash'])];
     for (const model of candidateModels) {
       try {
         const r = await fetch(geminiGenerateContentUrl(model), {
@@ -166,12 +202,27 @@ async function findEntityByNameInDb(message: string): Promise<{ kind: 'place' | 
     'khach', 'san', 'nha', 'hang', 'quan', 'an', 'diem', 'tham', 'resort', 'hotel', 'villa', 'homestay',
     'tour', 'du', 'lich', 'tai', 'o', 'va', 'cua', 'cho', 'minh', 'toi', 'hoi', 've', 'co', 'gi', 'ngon', 'khong',
     'dau', 'gia', 'bao', 'nhieu', 'review', 'danh', 'spa', 'beach', 'da', 'lat', 'phu', 'quoc', 'nha', 'trang',
-    'quy', 'nhon', 'nang', 'hoi', 'hue', 'ha', 'long', 'noi', 'sa', 'pa', 'vung', 'tau', 'hcm', 'tp', 'ho', 'chi',
+    'quy', 'nhon', 'sai', 'gon', 'saigon', 'minh', 'nang', 'hoi', 'hue', 'ha', 'long', 'noi', 'sa', 'pa', 'vung', 'tau', 'hcm', 'tp', 'ho', 'chi',
     'ban', 'nao', 'nhung', 'hien', 'web', 'trang', 'doi', 'sang', 'ngay', 'nguoi', 'bang', 'xe', 'may',
     'cong', 'dong', 'tinh', 'nang', 'nam', 'map', 'travel', 'my', 'kenh', 'tac', 'admin', 'cam', 'blog',
   ]);
 
   const paddedMsg = ` ${normMsg} `;
+  // Từ thường gặp trong câu hỏi, không đủ để coi là đang gọi tên một nơi ("5 triệu" ≠ "Nhà Khách Triệu Đô").
+  const commonWords = new Set([
+    'trieu', 'nghin', 'tram', 'ngan', 'sach', 'thang', 'mien', 'nam', 'bac', 'trung', 'dong', 'tay', 'son', 'thanh', 'binh',
+    'duong', 'hoa', 'lo', 'tau', 'bay', 'di', 'den', 'tu', 'mua', 'bao', 'lau', 'xa', 'gan', 'trong', 'tam', 'nhat', 'an',
+    'tan', 'hai', 'ba', 'bon', 'chup', 'anh', 'thich', 'lich', 'su', 'dia', 'dao', 'khu', 'di', 'tich', 'lang', 'cho', 'pho',
+    'bien', 'nui', 'ho', 'song', 'cau', 'cua', 'vuon', 'doi', 'thac', 'chua', 'nha', 'tho', 'cong', 'vien', 'ben', 'dem',
+  ]);
+  // Hai từ liền nhau trong tên phải xuất hiện liền nhau trong câu, và không phải toàn từ thường gặp.
+  const sharesPhrase = (tokens: string[]) => {
+    for (let i = 0; i + 1 < tokens.length; i++) {
+      const pair = `${tokens[i]} ${tokens[i + 1]}`;
+      if (paddedMsg.includes(` ${pair} `) && !(commonWords.has(tokens[i]) && commonWords.has(tokens[i + 1]))) return true;
+    }
+    return false;
+  };
 
   for (const p of places) {
     const fullName = fold(p.name);
@@ -179,7 +230,7 @@ async function findEntityByNameInDb(message: string): Promise<{ kind: 'place' | 
     const sameCityBonus = hintedCity && fold(p.city) === hintedCity ? 60 : 0;
     const wrongCityPenalty = hintedCity && fold(p.city) !== hintedCity ? -40 : 0;
 
-    if (coreName.length >= 5 && paddedMsg.includes(` ${coreName} `)) {
+    if (coreName.length >= 8 && coreName.includes(' ') && paddedMsg.includes(` ${coreName} `)) {
       const score = 120 + coreName.length + sameCityBonus + wrongCityPenalty;
       if (!best || score > best.score) best = { kind: 'place', id: p.id, score };
       continue;
@@ -194,7 +245,9 @@ async function findEntityByNameInDb(message: string): Promise<{ kind: 'place' | 
     if (coreTokens.length >= 2) {
       const matched = coreTokens.filter((w) => msgWords.has(w));
       const ratio = matched.length / coreTokens.length;
-      if (matched.length >= 2 && (ratio >= 0.5 || (sameCityBonus > 0 && matched.length >= 2))) {
+      const distinctive = matched.filter((w) => !commonWords.has(w)).length;
+      if (matched.length >= 2 && distinctive >= 1 && sharesPhrase(coreName.split(' ')) &&
+        (ratio >= 0.6 || (sameCityBonus > 0 && ratio >= 0.5))) {
         const score = 60 + matched.length * 15 + Math.round(ratio * 20) + sameCityBonus + wrongCityPenalty;
         if (score >= 70 && (!best || score > best.score)) best = { kind: 'place', id: p.id, score };
       }
@@ -313,7 +366,7 @@ Yêu cầu:
 
     const normalizedQuestion = normalizeVietnamese(params.message).normalized;
     const payload = JSON.stringify({
-      userQuestion: params.message,
+      userQuestion: projectModelMessage(params.message).text,
       ...(normalizedQuestion && normalizedQuestion !== params.message.toLowerCase() ? { normalizedQuestion } : {}),
       recentConversation: (params.recentTurns || []).slice(-3),
       websiteData: facts,
@@ -347,7 +400,7 @@ Yêu cầu:
   const system = `Bạn là HuGo Travel AI. Trả lời tự nhiên, chi tiết và súc tích bằng tiếng Việt về tour du lịch này dựa trên dữ liệu HuGo Travel được cung cấp. Nêu lịch trình nổi bật, thời lượng, giá tham khảo, điểm bao gồm và đánh giá khách hàng nếu có. Nếu khách hàng viết tắt, dùng teencode, thiếu dấu hoặc gõ sai chính tả, hãy chủ động suy luận đúng ý từ ngữ cảnh và trả lời tự nhiên mà không bắt bẻ lỗi chính tả.`;
   const aiReply = await callGeminiText(
     system,
-    JSON.stringify({ userQuestion: params.message, tour: { ...tour, reviews: tourReviews } }),
+    JSON.stringify({ userQuestion: projectModelMessage(params.message).text, tour: { ...tour, reviews: tourReviews } }),
     params.signal
   );
 
@@ -369,6 +422,14 @@ export interface PendingPlanDraft {
   children?: number;
   transportation?: 'car' | 'motorbike';
   totalBudget?: number;
+  /** Khách có nói ngân sách; không thì totalBudget chỉ là mức mặc định, đừng nhắc tới. */
+  budgetStated?: boolean;
+  /** Khách vừa xin bản rẻ hơn: mức tự đặt để nhắm tới, không phải ngân sách khách nói. */
+  cheaperTarget?: number;
+  /** Điểm khách đã yêu cầu bỏ khỏi lịch. */
+  excludedPlaceIds?: string[];
+  /** Phương tiện giữa hai nơi, khác với phương tiện tại điểm đến. */
+  intercity?: IntercityMode;
   preferences?: string[];
   pacing?: 'balanced' | 'relaxed' | 'packed';
 }
@@ -376,7 +437,8 @@ export interface PendingPlanDraft {
 export type GuidedPlannerOutcome =
   | { kind: 'ask'; draft: PendingPlanDraft; reply: string }
   | { kind: 'ready'; input: PlannerInput; draft: PendingPlanDraft }
-  | { kind: 'cancelled'; reply: string };
+  | { kind: 'cancelled'; reply: string }
+  | { kind: 'info'; reply: string };
 
 /**
  * Guided itinerary collector matching the manual TourPlannerPage fields:
@@ -397,23 +459,52 @@ export function evaluateGuidedPlannerTurn(params: {
   existingValues?: Record<string, any>;
   existingOptional?: Record<string, any>;
   lastPlanningInput?: Partial<PlannerInput>;
+  lastTrip?: { total: number; budgetStated?: boolean; intercity?: IntercityMode };
+  lastPlan?: GeneratedItinerary;
+  excludedPlaceIds?: string[];
 }): GuidedPlannerOutcome | null {
   const norm = fold(params.message);
   const inProgress = !!params.pendingDraft?.active;
 
+  // "bỏ thác Datanla ra": lập lại lịch, loại điểm đó; nếu điểm không có trong lịch thì nói rõ.
+  let removeId: string | undefined;
+  if (params.lastPlan && params.lastPlanningInput && /^\s*(?:bo|loai|xoa|khong di|khong ghe)\b/.test(norm)) {
+    const edit = readAdaptivePlanEdit(params.message, params.lastPlanningInput as PlannerInput, params.lastPlan, []);
+    if (edit?.removePlaceId) removeId = edit.removePlaceId;
+    else if (edit?.question) return { kind: 'info', reply: edit.question };
+  }
+
+  const mentionedDest = travelLocations(norm, 'destination').find((l) => l.role !== 'departureCity')?.geo.catalogName;
+  // "thôi đi Nha Trang đi" / "đổi sang Đà Nẵng": đổi điểm đến của lịch đang có, không phải hủy.
+  const wantsDestChange = !!mentionedDest && /\b(?:thoi di|doi sang|doi qua|chuyen sang|chuyen qua|doi diem den|thay vao do|di (?:\S+ )?thay)\b/.test(norm) &&
+    (!!params.lastPlanningInput || inProgress) && mentionedDest !== (params.lastPlanningInput?.destinationCity || params.pendingDraft?.destinationCity);
+
   // Cancel active planning draft if user wants to stop
-  if (inProgress && /\b(?:thoi|huy|bo qua|khong tao nua|khong lap nua|dung lai)\b/.test(norm)) {
+  if (inProgress && !wantsDestChange && /\b(?:thoi|huy|bo qua|khong tao nua|khong lap nua|dung lai)\b/.test(norm)) {
     return { kind: 'cancelled', reply: 'Mình đã hủy việc tạo lịch trình. Bạn muốn mình hỗ trợ tìm khách sạn, quán ăn hay điểm tham quan nào khác không?' };
   }
 
+  // Câu hỏi thông tin ("Đà Lạt 3 ngày tốn bao nhiêu", "đi Sa Pa tháng 12 mặc gì") không phải yêu cầu lập lịch.
+  const asksInfo = isInfoQuestion(params.message) || /\b(?:bao nhieu|co nen|nen di|co gi|o dau|the nao|ra sao|khong\s*$)\b/.test(norm);
+  const tripCue = /\b(?:\d{1,2}\s*(?:ngay|n)(?:\s*\d{1,2}\s*(?:dem|d))?|cuoi tuan|trong ngay|\d{1,2}\s*(?:nguoi|khach)|ngay mai|tuan sau|thang sau|ngay \d{1,2}|\d{1,2}\s*[/-]\s*\d{1,2})\b/.test(norm);
+  const travelVerb = /\b(?:di|du lich|choi|ghe|ve|ra|vao)\b/.test(norm);
   const wantsPlan =
-    /\b(?:lap|len|tao|xay dung|thiet ke|viet|lam|sap xep|goi y|de xuat)\s+(?:giup\s+(?:minh|toi)\s+|cho\s+(?:minh|toi)\s+)?(?:lai\s+)?(?:lich trinh|ke hoach|chuyen di)\b/.test(norm) ||
-    (/\b(?:lich trinh|ke hoach)\s+(?:du lich\s+)?(?:di\s+)?(?:tu\s+|o\s+|tai\s+)?/.test(norm) && /\b(?:\d+\s*(?:ngay|n)|cuoi tuan|nguoi|tu\s+|toi\s+|den\s+)\b/.test(norm));
+    /\b(?:lap|len|tao|xay dung|thiet ke|viet|lam|sap xep|goi y|de xuat)\s+(?:giup\s+(?:minh|toi)\s+|cho\s+(?:minh|toi)\s+)?(?:lai\s+)?(?:lich trinh|ke hoach|chuyen di|lich|plan|tour)\b/.test(norm) ||
+    (/\b(?:lich trinh|ke hoach)\s+(?:du lich\s+)?(?:di\s+)?(?:tu\s+|o\s+|tai\s+)?/.test(norm) && /\b(?:\d+\s*(?:ngay|n)|cuoi tuan|nguoi|tu\s+|toi\s+|den\s+)\b/.test(norm)) ||
+    // "đi Đà Lạt 3 ngày 2 người", "cuối tuần này về Vũng Tàu"
+    ((!params.lastPlanningInput || mentionedDest !== params.lastPlanningInput.destinationCity) && !asksInfo && !!mentionedDest && travelVerb && tripCue) ||
+    // "muốn đi Đà Lạt", "định đi biển 3 ngày"
+    (!params.lastPlanningInput && !asksInfo && /\b(?:muon di|dinh di|tinh di|du dinh di|sap di|chuan bi di|plan di)\b/.test(norm) &&
+      (!!mentionedDest || tripCue || /\b(?:bien|nui|dao|nghi duong|san may)\b/.test(norm)));
 
-  const wantsEditExisting =
+  const wantsCheaper = !!params.lastPlanningInput && !!params.lastTrip && /\b(?:re hon|tiet kiem hon|it tien hon|(?:giam|bot)(?: bot)? (?:chi phi|tien))\b/.test(norm) &&
+    (!/\b(?:khach san|phong|quan|nha hang|tour|bao nhieu)\b/.test(norm) || /\b(?:doi|chon|lay|o)\s+(?:khach san|ks|phong|cho o)\b/.test(norm));
+  const relativePeople = norm.match(/\b(them|bot|giam|tang)\s+(\d{1,2}|mot|hai|ba)\s*(?:nguoi|khach|ban|nguoi lon)\b/);
+  const wantsEditExisting = wantsCheaper || wantsDestChange || !!removeId ||
+    !!params.lastPlanningInput && /\bngan sach\b/.test(norm) && moneyMentions(norm).length > 0 ||
     !!params.lastPlanningInput &&
     /\b(?:doi sang|sua thanh|chinh thanh|them|bot|tang|giam|chuyen sang)\b/.test(norm) &&
-    /\b(?:ngay|dem|nguoi|tre em|be|nho|trieu|tr|xe may|o to|nghi duong|kham pha)\b/.test(norm);
+    /\b(?:ngay|dem|nguoi|tre em|be|nho|trieu|tr|xe may|o to|may bay|xe khach|nghi duong|kham pha)\b/.test(norm);
 
   // If user is mid-draft but clearly switched to asking about a restaurant/hotel/attraction, pause draft
   if (inProgress && !wantsPlan && /\b(?:quan nay|nha hang nay|khach san nay|cho nay|co gi ngon|co gi choi|tim khach san|tim nha hang|tim quan)\b/.test(norm)) {
@@ -434,8 +525,11 @@ export function evaluateGuidedPlannerTurn(params: {
         children: params.lastPlanningInput.children,
         transportation: params.lastPlanningInput.transportation as 'car' | 'motorbike',
         totalBudget: params.lastPlanningInput.totalBudget,
+        budgetStated: params.lastTrip?.budgetStated,
+        intercity: params.lastTrip?.intercity,
         preferences: params.lastPlanningInput.preferences,
         pacing: params.lastPlanningInput.pacing as any,
+        excludedPlaceIds: [...new Set([...(params.excludedPlaceIds || []), ...(removeId ? [removeId] : [])])],
       }
     : { ...(params.pendingDraft || {}), active: true };
 
@@ -450,6 +544,13 @@ export function evaluateGuidedPlannerTurn(params: {
   if (!explicitDep && !explicitDest && genericLoc) {
     if (!base.destinationCity) base.destinationCity = genericLoc;
     else if (!base.departureCity) base.departureCity = genericLoc;
+  }
+  if (wantsDestChange && mentionedDest) base.destinationCity = mentionedDest;
+  // Điểm đến chưa có dữ liệu (Ninh Bình, Hà Giang…): nói ngay, không hỏi thêm thông tin vô ích.
+  if (base.destinationCity && !isPlannableCity(base.destinationCity)) {
+    const city = base.destinationCity;
+    base.destinationCity = undefined;
+    return { kind: 'ask', draft: base, reply: outsideCatalogReply(params.message, city) };
   }
   // Handle "từ X tới/đến/đi Y" explicitly only when X and Y contain real letters (never numeric dates like "từ 17 đến 19"!)
   const fromToMatch = norm.match(/\btu\s+([a-z][a-z\s]{1,30}?)\s+(?:toi|den|di|sang|ra|vao)\s+([a-z][a-z\s]{1,30}?)(?:\s+(?:ngay|tu|trong|cho|bang|\d)|$)/);
@@ -472,6 +573,8 @@ export function evaluateGuidedPlannerTurn(params: {
     }
   } else if (/\bcuoi tuan\b/.test(norm)) {
     base.durationDays = 2;
+  } else if (/\b(?:trong ngay|di ve trong ngay|1 ngay)\b/.test(norm)) {
+    base.durationDays = 1;
   }
 
   const [ty, tm, td] = today.split('-').map(Number);
@@ -509,7 +612,7 @@ export function evaluateGuidedPlannerTurn(params: {
     }
   } else {
     const dayRange = norm.match(/(?:tu\s+)?(?:ngay\s+|mung\s+)?(\d{1,2})\s*(?:den|toi|-)\s*(?:ngay\s+|mung\s+)?(\d{1,2})\b/);
-    const singleDay = norm.match(/(?:^|[^0-9]\s+)(?:ngay|mung)\s+(\d{1,2})\b(?!\s*(?:dem|d)\b)/);
+    const singleDay = norm.match(/(?:^|[^0-9]\s+)(?:ngay|mung)\s+(\d{1,2})\b(?!\s*(?:dem|d|nguoi|khach|ban|nguoi lon|tre em|be|ngay|n)\b)/);
     if (dayRange && +dayRange[1] >= 1 && +dayRange[1] <= 31 && +dayRange[2] >= 1 && +dayRange[2] <= 31) {
       const s = resolveDay(+dayRange[1], today);
       if (s) {
@@ -523,7 +626,7 @@ export function evaluateGuidedPlannerTurn(params: {
         if (base.startDate && !base.endDate && resolved >= base.startDate) base.endDate = resolved;
         else base.startDate = resolved;
       }
-    } else if (/\bngay mai\b/.test(norm)) {
+    } else if (/\bngay mai\b|^\s*mai\b|\bmai (?:di|khoi hanh|xuat phat)\b/.test(norm)) {
       base.startDate = addDays(today, 1);
     } else if (/\bngay kia\b/.test(norm)) {
       base.startDate = addDays(today, 2);
@@ -538,12 +641,22 @@ export function evaluateGuidedPlannerTurn(params: {
   if (base.startDate && !base.endDate && base.durationDays) {
     base.endDate = addDays(base.startDate, base.durationDays - 1);
   }
+  // Ngày đã qua (ví dụ ghi năm 2020): không lập lịch cho quá khứ, hỏi lại ngày.
+  if (base.startDate && base.startDate < today) {
+    const past = base.startDate;
+    base.startDate = undefined;
+    base.endDate = undefined;
+    return { kind: 'ask', draft: base, reply: `Ngày ${fmtViDate(past)} đã qua rồi nên mình chưa lên lịch được. Bạn cho mình ngày khởi hành mới (từ hôm nay ${fmtViDate(today)} trở đi) nhé, ví dụ: *"khởi hành ${fmtViDate(addDays(today, 7))}"*.` };
+  }
 
   // 3. Party size
   const adultsMatch = norm.match(/\b(\d{1,2})\s*(?:nguoi lon|lon)\b/);
   const childrenMatch = norm.match(/\b(\d{1,2})\s*(?:tre em|tre nho|be|nho)\b/);
-  const generalPeople = !adultsMatch ? norm.match(/\b(\d{1,2})\s*(?:nguoi|khach|ban|thanh vien)\b/) : null;
-  if (adultsMatch) base.adults = Math.max(1, Number(adultsMatch[1]));
+  const generalPeople = !adultsMatch && !relativePeople ? norm.match(/\b(\d{1,2})\s*(?:nguoi|khach|ban|thanh vien)\b/) : null;
+  if (relativePeople && base.adults) {
+    const n = Number(relativePeople[2]) || ({ mot: 1, hai: 2, ba: 3 } as Record<string, number>)[relativePeople[2]] || 1;
+    base.adults = Math.max(1, base.adults + (/^(?:them|tang)$/.test(relativePeople[1]) ? n : -n));
+  } else if (adultsMatch) base.adults = Math.max(1, Number(adultsMatch[1]));
   else if (generalPeople) base.adults = Math.max(1, Number(generalPeople[1]));
   else if (/\b(?:nguoi yeu|cap doi|2 vo chong|hai vo chong|hai nguoi)\b/.test(norm)) base.adults = 2;
   else if (/\b(?:mot minh|1 minh|solo)\b/.test(norm)) base.adults = 1;
@@ -553,11 +666,15 @@ export function evaluateGuidedPlannerTurn(params: {
 
   // 4. Transportation
   if (/\bxe may\b/.test(norm)) base.transportation = 'motorbike';
-  else if (/\bo to|xe hoi|xe gia dinh|xe khach|may bay\b/.test(norm)) base.transportation = 'car';
+  else if (/\bo to|xe hoi|xe gia dinh|xe khach|may bay\b/.test(norm) || operatorIn(norm)) base.transportation = 'car';
 
   // 5. Optional Budget, Preferences, Pacing
-  const monies = moneyMentions(norm).filter((m) => m.scope === 'group' || m.amount >= 500_000);
-  if (monies.length) base.totalBudget = monies[0].amount;
+  const budget = statedBudget(normalizeVietnamese(params.message).normalized, (base.adults || 1) + (base.children || 0));
+  if (budget) { base.totalBudget = budget; base.budgetStated = true; }
+  else if (wantsCheaper) base.cheaperTarget = Math.round(params.lastTrip!.total * 0.8 / 100_000) * 100_000;
+  const ride = intercityMode(norm);
+  // "xe máy" một mình là xe đi lại ở nơi đến, trừ khi nói rõ là chạy xe máy đi.
+  if (ride && (ride !== 'motorbike' || /\b(?:phuot|chay xe may|bang xe may|di xe may)\b/.test(norm))) base.intercity = ride;
 
   const prefMap: Array<[string, RegExp]> = [
     ['bien', /\b(?:bien|dao|boi|tam bien)\b/],
@@ -579,14 +696,18 @@ export function evaluateGuidedPlannerTurn(params: {
   // Check missing REQUIRED fields (matching TourPlannerPage!)
   const missing: string[] = [];
   if (!base.departureCity) missing.push('• Điểm xuất phát (ví dụ: TP. Hồ Chí Minh, Hà Nội, Nha Trang...)');
-  if (!base.destinationCity) missing.push('• Điểm đến muốn du lịch (ví dụ: Đà Lạt, Phú Quốc, Đà Nẵng, Huế...)');
+  if (!base.destinationCity) missing.push(base.preferences?.includes('bien')
+    ? '• Điểm đến biển bạn muốn (gợi ý: Phú Quốc, Nha Trang, Đà Nẵng, Quy Nhơn, Vũng Tàu, Hạ Long)'
+    : base.preferences?.includes('thien-nhien')
+      ? '• Điểm đến bạn muốn (gợi ý vùng núi, thiên nhiên: Đà Lạt, Sa Pa, Hạ Long)'
+      : '• Điểm đến muốn du lịch (ví dụ: Đà Lạt, Phú Quốc, Đà Nẵng, Huế...)');
   if (!base.startDate || !base.endDate) {
     if (base.startDate && !base.endDate) {
       missing.push(`• Ngày kết thúc hoặc số ngày đi (bạn đã chọn khởi hành ${fmtViDate(base.startDate)}, ví dụ: về ngày 19/12 hoặc đi 3 ngày 2 đêm)`);
     } else if (base.durationDays && !base.startDate) {
-      missing.push(`• Ngày khởi hành (bạn đã chọn đi ${base.durationDays} ngày, ví dụ: khởi hành ngày 17/12/2026)`);
+      missing.push(`• Ngày khởi hành (bạn đã chọn đi ${base.durationDays} ngày, ví dụ: khởi hành ngày ${fmtViDate(addDays(today, 7))})`);
     } else {
-      missing.push('• Ngày khởi hành & ngày kết thúc (ví dụ: từ 17/12/2026 đến 19/12/2026, hoặc từ ngày 17 đi 3 ngày 2 đêm)');
+      missing.push(`• Ngày khởi hành & ngày kết thúc (ví dụ: từ ${fmtViDate(addDays(today, 7))} đến ${fmtViDate(addDays(today, 9))}, hoặc khởi hành ${fmtViDate(addDays(today, 7))} đi 3 ngày 2 đêm)`);
     }
   }
   if (!base.adults) missing.push('• Số lượng khách (ví dụ: 2 người lớn, hoặc 2 người lớn 1 trẻ em)');
@@ -646,6 +767,8 @@ export function evaluateGuidedPlannerTurn(params: {
       transportation: base.transportation!,
       preferences: (base.preferences || []) as PlannerInput['preferences'],
       pacing: base.pacing || 'balanced',
+      // Giữ điểm đã bỏ khi đổi ngày/người; bỏ đi khi đổi sang thành phố khác.
+      ...(base.excludedPlaceIds?.length && !wantsDestChange ? { excludedPlaceIds: base.excludedPlaceIds } : {}),
     },
   };
 }
@@ -663,8 +786,21 @@ export async function answerGeneralWebsiteQuery(params: {
   signal?: AbortSignal;
 }): Promise<{ reply: string; suggestedPlaces?: any[]; resolvedLocationId?: string; resolvedCityName?: string } | null> {
   const norm = fold(params.message);
+  // "tham quan" không phải "quán".
+  const diningNorm = norm.replace(/\btham quan\b/g, ' ');
+  const sessionCity = params.sessionLocationId ? resolveLocation(params.sessionLocationId)?.catalogName : undefined;
+  // Câu ngoài lề và câu hỏi thông tin (mùa, thời tiết, mặc gì, đi lại, visa…) trả lời từ kiến thức có sẵn:
+  // nhanh, không tốn lượt Gemini và không gắn thẻ khách sạn lạc đề.
+  const offTopic = offTopicReply(params.message);
+  if (offTopic) return { reply: offTopic };
+  const infoQuestion = isInfoQuestion(params.message);
+  if (infoQuestion) {
+    const advice = localTravelAdvice(params.message, sessionCity);
+    if (advice) return { reply: advice };
+  }
+  const landmark = LANDMARK_CITY.find(([re]) => re.test(norm))?.[1];
   const locs = travelLocations(norm, 'destination');
-  const explicitLocId = locs[0]?.geo.id;
+  const explicitLocId = locs[0]?.geo.id || (landmark ? resolveLocation(landmark)?.id : undefined);
   // Detect if the user is asking broadly across all destinations (do NOT narrow to sessionLocationId in that case!)
   const isBroadWebsiteQuery =
     !explicitLocId &&
@@ -713,7 +849,7 @@ export async function answerGeneralWebsiteQuery(params: {
   const listCategory: 'hotel' | 'restaurant' | 'attraction' | 'tour' | null =
     /\b(?:tour|lich trinh tron goi)\b/.test(norm)
       ? 'tour'
-      : /\b(?:nha hang|quan an|quan ngon|an uong|am thuc|quan)\b/.test(norm)
+      : /\b(?:nha hang|quan an|quan ngon|an uong|am thuc|quan)\b/.test(diningNorm)
         ? 'restaurant'
         : /\b(?:khach san|ks|resort|villa|biet thu|homestay|can ho|apartment|nha khach|guesthouse|luu tru|cho o|noi o)\b/.test(norm)
           ? 'hotel'
@@ -1077,11 +1213,56 @@ QUY TẮC DỮ LIỆU WEBSITE:
 - KHÔNG nêu giá tiền cho Nhà hàng và Điểm tham quan (vì trên HuGo Travel hai mục này là thông tin tham khảo miễn phí). Chỉ nêu giá tham khảo cho Lưu trú (VND/đêm) và Tour (VND/khách).
 - Không bao giờ nhắc tới các từ kỹ thuật như "JSON", "database", "CSDL", "catalog", "chưa xác minh" hay "hệ thống nội bộ".`;
 
-  const aiReply = await callGeminiText(
-    system,
+  // Thẻ đính kèm (tối đa 6): chọn đúng loại khách hỏi; câu hỏi thông tin thì không gắn thẻ.
+  const vegetarian = /\b(?:an chay|quan chay|nha hang chay|thuan chay|do chay|mon chay)\b/.test(diningNorm);
+  const matchingCategory = /\b(?:khach san|ks|resort|villa|biet thu|homestay|can ho|apartment|nha khach|guesthouse|cho nghi|luu tru|cho o|noi o|phong)\b/.test(norm)
+    ? 'hotel'
+    : vegetarian || /\b(?:nha hang|quan|an ngon|an uong|dac san|hai san|bun|pho|lau|ca phe|cafe|banh|an gi|an o dau|an toi|an sang|an trua|mon gi|mon ngon|am thuc)\b/.test(diningNorm)
+      ? 'restaurant'
+      : /\b(?:tham quan|dia danh|diem du lich|diem den|cho (?:nao )?(?:di )?choi|choi (?:gi|o|dau)|co gi (?:choi|hay|dep|vui)|co gi|vui choi|check in|di choi|canh dep|tre em|cho be|con nho)\b/.test(norm)
+        ? 'attraction'
+        : null;
+  const wantsCards = !infoQuestion && (
+    // "gợi ý chỗ đi biển gần Sài Gòn" hỏi điểm đến, không phải khách sạn ở Sài Gòn.
+    (!!locName && (matchingCategory !== null || (/\b(?:tim|xem|khac|them)\b/.test(norm) && !/\b(?:gan|quanh|nen di dau|di dau|cho di)\b/.test(norm)))) ||
+    !!requestedAccommodationType ||
+    (matchingCategory !== null && !isBroadWebsiteQuery));
+  const recentIds = new Set((params.recentShownListings || []).map((x) => x.id));
+  let filteredForCards = matchingCategory
+    ? combinedPlaces.filter(
+        (p) =>
+          p.category === matchingCategory &&
+          (!requestedAccommodationType || p.accommodation_type === requestedAccommodationType)
+      )
+    : combinedPlaces;
+  if (vegetarian) filteredForCards = filteredForCards.filter((p) => /\bchay\b/.test(fold(`${p.name} ${p.summary || ''} ${(p.highlights || []).join(' ')}`)));
+  const signals = await reviewSignals();
+  const wantedTopics = NEED_TOPICS.filter(([re]) => re.test(norm)).map(([, t]) => t);
+  if (matchingCategory === 'hotel' && /\b(?:re nhat|gia re|re|binh dan|tiet kiem|duoi \d|it tien)\b/.test(norm))
+    filteredForCards = [...filteredForCards].sort((a, b) => (Number(a.price_from) || 9e9) - (Number(b.price_from) || 9e9));
+  else if (matchingCategory && signals.size) {
+    // Xếp theo đánh giá thật của khách: sao thật, tỷ lệ chê, và mức khách khen đúng điều đang hỏi (gia đình, yên tĩnh, gần biển...).
+    const fit = (p: any) => { const s = signals.get(p.id); return reviewQuality(s, Number(p.rating), Number(p.review_count)) + 0.6 * wantedTopics.reduce((n, t) => n + topicShare(s, t), 0); };
+    filteredForCards = [...filteredForCards].map((p, i) => ({ p, i, f: fit(p) })).sort((a, b) => b.f - a.f || a.i - b.i).map((x) => x.p);
+  }
+  const baseCards = filteredForCards.length || vegetarian ? filteredForCards : combinedPlaces;
+  const orderedCards = wantsMoreAlternatives
+    ? [...baseCards.filter((p) => !recentIds.has(p.id)), ...baseCards.filter((p) => recentIds.has(p.id))]
+    : baseCards;
+  const suggestedPlaces = wantsCards && orderedCards.length ? orderedCards.slice(0, 6) : undefined;
+  const vegetarianNote = vegetarian && !filteredForCards.length
+    ? `Hiện HuGo Travel chưa có quán chay nào được ghi nhận${locName ? ` ở ${locName}` : ''}. Bạn có thể hỏi quán thường có món chay không, hoặc để mình tìm quán ăn khác nhé.`
+    : '';
+
+  const aiRaw = vegetarianNote ? null : await callGeminiText(
+    system + `\n- Nếu có "attachedCards": website sẽ hiện các thẻ này ngay dưới câu trả lời. Khi nêu tên cụ thể, ưu tiên đúng các nơi trong attachedCards và không giới thiệu nơi khác loại (ví dụ khách hỏi quán ăn thì không kể khách sạn).
+- Câu hỏi về mùa, thời tiết, đi lại: trả lời đúng kiến thức chung, nói rõ là theo mùa/ước tính, không bịa số liệu, không bịa địa danh.
+- Không dùng tiêu đề Markdown (#, ##, ###); chỉ dùng **in đậm** và gạch đầu dòng.
+- Nơi nào có "customerReviews" (sao và số đánh giá thật, điều khách hay khen): khi gợi ý nơi đó, nêu ngắn lý do theo đúng dữ liệu này (ví dụ "4,8★ từ 40 đánh giá, khách hay khen sạch sẽ"); ưu tiên nơi được khen đúng điều khách đang cần; không bịa lời khen ngoài dữ liệu.`,
     JSON.stringify({
-      userQuestion: params.message,
+      userQuestion: projectModelMessage(params.message).text,
       ...(norm && norm !== params.message.toLowerCase() ? { normalizedQuestion: norm } : {}),
+      ...(suggestedPlaces?.length ? { attachedCards: suggestedPlaces.map((p: any) => ({ name: p.name, category: p.category, city: p.city })) } : {}),
       requestedAccommodationType,
       recentConversation: (params.recentTurns || []).slice(-6),
       recentlyShown: (params.recentShownListings || []).slice(0, 6),
@@ -1096,6 +1277,7 @@ QUY TẮC DỮ LIỆU WEBSITE:
         rating: Number(p.rating || 0),
         reviewCount: Number(p.review_count || 0),
         summary: String(p.summary || '').slice(0, 140),
+        ...(signals.get(p.id) ? { customerReviews: { stars: Number(signals.get(p.id)!.stars.toFixed(2)), count: signals.get(p.id)!.count, oftenPraised: praiseText(signals.get(p.id), 3, wantedTopics) || undefined } } : {}),
         highlights: Array.isArray(p.highlights) ? p.highlights.slice(0, 3) : [],
         ...(p.category === 'hotel' ? { priceFromVnd: Number(p.price_from || 0) } : {}),
       })),
@@ -1132,46 +1314,21 @@ QUY TẮC DỮ LIỆU WEBSITE:
     { temperature: 0.7, maxOutputTokens: 1600 }
   );
 
-  // Attach rich visual cards (up to 6) when user asks for places/hotels/resorts/villas/homestays/food
-  const matchingCategory = /\b(?:khach san|ks|resort|villa|biet thu|homestay|can ho|apartment|nha khach|guesthouse|o dau|cho nghi|luu tru)\b/.test(norm)
-    ? 'hotel'
-    : /\b(?:nha hang|quan|an ngon|an uong|dac san|hai san|bun|pho|lau|ca phe|banh)\b/.test(norm)
-      ? 'restaurant'
-      : /\b(?:tham quan|dia danh|diem du lich|choi gi|check in|di choi|canh dep)\b/.test(norm)
-        ? 'attraction'
-        : null;
-  const wantsCards =
-    (!!locName && (matchingCategory !== null || /\b(?:goi y|tim|xem|choi|an|o dau|khac|them)\b/.test(norm))) ||
-    !!requestedAccommodationType ||
-    (matchingCategory !== null && !isBroadWebsiteQuery) ||
-    (keywordPlaces.length > 0 && !isBroadWebsiteQuery);
-  const recentIds = new Set((params.recentShownListings || []).map((x) => x.id));
-  const filteredForCards = matchingCategory
-    ? combinedPlaces.filter(
-        (p) =>
-          p.category === matchingCategory &&
-          (!requestedAccommodationType || p.accommodation_type === requestedAccommodationType)
-      )
-    : combinedPlaces;
-  const baseCards = filteredForCards.length ? filteredForCards : combinedPlaces;
-  const orderedCards = wantsMoreAlternatives
-    ? [...baseCards.filter((p) => !recentIds.has(p.id)), ...baseCards.filter((p) => recentIds.has(p.id))]
-    : baseCards;
-  const suggestedPlaces = wantsCards ? orderedCards.slice(0, 6) : undefined;
-
   const fallbackGeneral = suggestedPlaces?.length
     ? `Mình gợi ý thêm **${suggestedPlaces.length} lựa chọn nổi bật**${locName ? ` tại **${locName}**` : ''} dành cho bạn nè:\n\n` +
       suggestedPlaces
         .map(
           (p: any, i: number) =>
-            `${i + 1}. **${p.name}** (${p.city})${p.category === 'hotel' && Number(p.price_from) > 0 ? ` — từ **${fmtVnd(Number(p.price_from))}/đêm**` : ''} · ⭐ ${Number(p.rating || 4.7).toFixed(1)}/5 (${p.review_count || 0} đánh giá)\n   ${String(p.summary || p.address || '').slice(0, 140)}`
+            `${i + 1}. **${p.name}** (${p.city})${p.category === 'hotel' && Number(p.price_from) > 0 ? ` — từ **${fmtVnd(Number(p.price_from))}/đêm**` : ''} · ${signals.get(p.id) ? starsText(signals.get(p.id)) : `⭐ ${Number(p.rating || 4.7).toFixed(1)}/5 (${p.review_count || 0} đánh giá)`}\n   ${praiseText(signals.get(p.id), 2, wantedTopics) ? `Khách hay khen: ${praiseText(signals.get(p.id), 2, wantedTopics)}. ` : ''}${String(p.summary || p.address || '').slice(0, 120)}`
         )
         .join('\n') +
       `\n\nBạn bấm vào từng thẻ bên dưới để xem hình ảnh, địa chỉ và đánh giá chi tiết nhé! Nếu muốn mình lên luôn lịch trình 6–7 điểm/ngày từ sáng đến 22h cứ nhắn mình nha.`
-    : `Hiện tại **HuGo Travel** hỗ trợ đầy đủ **${stats.length} điểm đến du lịch hot nhất Việt Nam** với **${totalHotels} cơ sở lưu trú** (${accommodationCounts.hotel || 0} Khách sạn, ${accommodationCounts.resort || 0} Resort, ${accommodationCounts.villa || 0} Villa, ${accommodationCounts.homestay || 0} Homestay, ${accommodationCounts.apartment || 0} Căn hộ, ${accommodationCounts.guesthouse || 0} Nhà khách), **${totalAttractions} địa danh tham quan**, **${totalRestaurants} quán ăn nổi tiếng**, **${totalToursCount} tour có lịch trình & bản đồ**, **${totalBlogsCount} bài cẩm nang**, **${totalCommunityCount} bài chia sẻ cộng đồng** và hơn **${totalReviewsAndComments.toLocaleString('vi-VN')} đánh giá & bình luận thực tế**:\n\n` +
-      stats.map((s) => `• **${s.city}**: ${s.hotels} lưu trú, ${s.attractions} địa danh, ${s.restaurants} quán ăn`).join('\n') +
-      `\n\nBạn đang có dự định đi đâu hay thích không khí biển, núi, hay phố cổ để mình tư vấn kỹ hơn hoặc lên lịch trình 6–7 điểm/ngày từ sáng đến 22h luôn cho bạn nhé?`;
+    : vegetarianNote || localTravelAdvice(params.message, sessionCity) || (/\b(?:web|website|hugo|ho tro nhung|nhung diem nao|bao nhieu diem|diem den nao|tinh nang)\b/.test(norm) ? `Hiện tại **HuGo Travel** hỗ trợ đầy đủ **${stats.filter((s) => Number(s.hotels) > 0).length} điểm đến du lịch hot nhất Việt Nam** với **${totalHotels} cơ sở lưu trú** (${accommodationCounts.hotel || 0} Khách sạn, ${accommodationCounts.resort || 0} Resort, ${accommodationCounts.villa || 0} Villa, ${accommodationCounts.homestay || 0} Homestay, ${accommodationCounts.apartment || 0} Căn hộ, ${accommodationCounts.guesthouse || 0} Nhà khách), **${totalAttractions} địa danh tham quan**, **${totalRestaurants} quán ăn nổi tiếng**, **${totalToursCount} tour có lịch trình & bản đồ**, **${totalBlogsCount} bài cẩm nang**, **${totalCommunityCount} bài chia sẻ cộng đồng** và hơn **${totalReviewsAndComments.toLocaleString('vi-VN')} đánh giá & bình luận thực tế**:\n\n` +
+      stats.filter((s) => Number(s.hotels) > 0).map((s) => `• **${s.city}**: ${s.hotels} lưu trú, ${s.attractions} địa danh, ${s.restaurants} quán ăn`).join('\n') +
+      `\n\nBạn đang có dự định đi đâu hay thích không khí biển, núi, hay phố cổ để mình tư vấn kỹ hơn hoặc lên lịch trình 6–7 điểm/ngày từ sáng đến 22h luôn cho bạn nhé?` : generalHelpReply());
 
+  // Gemini đôi khi dùng tiêu đề Markdown mà khung chat không hiển thị: đổi thành chữ đậm.
+  const aiReply = aiRaw ? aiRaw.replace(/^\s{0,3}#{1,6}\s*(.+?)\s*#*\s*$/gm, '**$1**').replace(/\*\*\*\*/g, '') : null;
   const finalReply = aiReply || fallbackGeneral;
 
   return {

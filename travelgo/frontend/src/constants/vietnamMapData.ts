@@ -13,7 +13,7 @@ export interface VietnamProvincePath {
   d: string;
 }
 
-export const VIETNAM_MAP_VIEWBOX = '0 0 650 820';
+export const VIETNAM_MAP_VIEWBOX = '0 0 670 870';
 
 export const VIETNAM_PROVINCES: VietnamProvincePath[] = [
   {

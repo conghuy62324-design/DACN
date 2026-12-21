@@ -17,7 +17,7 @@ export function serializePlace(place: any) {
   const value = place.toJSON ? place.toJSON() : place;
   return { ...value, priceFrom: number(value.priceFrom), rating: number(value.rating), bayesianRating: number(value.bayesianRating), latitude: number(value.latitude), longitude: number(value.longitude) };
 }
-function publicPlace(place:any){const value=place.toJSON?place.toJSON():place;return {...serializePlace(place),geography:publicGeography(value),priceFrom:value.priceFrom==null?null:Number(value.priceFrom),rating:value.rating==null?null:Number(value.rating),reviewCount:value.reviewCount==null?null:Number(value.reviewCount),priceUnit:value.catalogMetadata?.source==='DEMO'?'VND giả định DEMO / đơn vị chưa xác minh':'VND / đơn vị chưa xác minh',isDemo:value.catalogMetadata?.source==='DEMO'};}
+function publicPlace(place:any){const value=place.toJSON?place.toJSON():place;return {...serializePlace(place),geography:publicGeography(value),priceFrom:value.priceFrom==null?null:Number(value.priceFrom),rating:value.rating==null?null:Number(value.rating),reviewCount:value.reviewCount==null?null:Number(value.reviewCount),...(value.catalogMetadata?.coordinateBasis==='UNVERIFIED'?{latitude:null,longitude:null}:{}),priceUnit:value.catalogMetadata?.source==='DEMO'?'VND giả định DEMO / đơn vị chưa xác minh':'VND / đơn vị chưa xác minh',isDemo:value.catalogMetadata?.source==='DEMO'};}
 function cleanInput(input:any,previous:CatalogMetadata={}){
  const fields=['name','category','summary','description','city','province','district','address','latitude','longitude','priceFrom','duration','heroImage','galleryImages','highlights','amenities','openingHours','contactInfo'];
  const next:any=Object.fromEntries(fields.filter(k=>input[k]!==undefined).map(k=>[k,input[k]]));

@@ -1,0 +1,47 @@
+# Máy chủ tìm đường cho HuGo (GraphHopper 11). Chỉ nghe 127.0.0.1; trình duyệt luôn đi qua backend.
+# Đường dẫn dữ liệu do start-router.ps1 truyền vào bằng -Ddw.graphhopper.*
+graphhopper:
+  datareader.file: ""
+  graph.location: graph-cache
+  # MMAP: dữ liệu nằm trên đĩa, máy 8 GB RAM vẫn nhập được cả Việt Nam.
+  graph.dataaccess.default_type: MMAP
+  import.osm.ignored_highways: ""
+  custom_models.directory: custom_models
+  graph.encoded_values: car_access, car_average_speed, road_access, road_class, surface, track_type, foot_access, foot_priority, foot_average_speed, foot_road_access, hike_rating, mtb_rating, country
+  profiles:
+    - name: car
+      turn_costs:
+        vehicle_types: [motorcar, motor_vehicle]
+      custom_model_files: [car_vn.json]
+    - name: motorbike
+      turn_costs:
+        vehicle_types: [motorcycle, motor_vehicle]
+      custom_model_files: [motorbike_vn.json]
+    - name: foot
+      custom_model_files: [foot.json]
+  # Chuẩn bị mốc (LM) để tuyến dài liên tỉnh vẫn nhanh.
+  profiles_lm:
+    - profile: car
+    - profile: motorbike
+    - profile: foot
+  prepare.lm.landmarks: 8
+  prepare.lm.threads: 1
+  prepare.min_network_size: 200
+  routing.snap_preventions_default: tunnel, bridge, ferry
+  routing.non_ch.max_waypoint_distance: 2500000
+
+server:
+  application_connectors:
+    - type: http
+      port: 8989
+      bind_host: 127.0.0.1
+  admin_connectors:
+    - type: http
+      port: 8990
+      bind_host: 127.0.0.1
+  request_log:
+    # Không ghi tọa độ của khách ra nhật ký.
+    appenders: []
+logging:
+  appenders:
+    - type: console

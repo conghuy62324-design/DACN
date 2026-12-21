@@ -3,6 +3,8 @@ import { User, UserRole } from '../types';
 import { AuthService, pendingOtp, type PendingOtp } from '../services/authService';
 import { AgentService } from '../services/agentService';
 import { agentSessions } from '../utils/agentSessionLifecycle';
+import { clearChat } from '../utils/assistantChatStore';
+import { api } from '../services/api';
 
 interface AuthContextType {
   user: User | null;
@@ -38,6 +40,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const token = tokenRef.current;
     // Erasure uses captured credentials and never blocks clearing local auth.
     void agentSessions.authExit(token, ownerRef.current, signal => AgentService.forSession(token || undefined).revokeAll(signal));
+    // Phiên trò chuyện của trợ lý được giữ khi tải lại trang, nên đăng xuất phải xóa nó trên máy chủ.
+    if (token) void api.delete('/agent/core/sessions', { headers: { Authorization: `Bearer ${token}` }, timeout: 5000 }).catch(() => undefined);
   };
 
   const clearSession = () => {
@@ -47,6 +51,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     localStorage.removeItem('travelgo_user');
     localStorage.removeItem('travelgo_token');
+    clearChat();
     setLoading(false);
   };
 

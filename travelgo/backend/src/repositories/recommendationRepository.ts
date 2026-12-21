@@ -17,7 +17,7 @@ const databaseLoader: ApprovedPlaceLoader = async () => {
       const raw: unknown = value.priceFrom;
       return { ...serializePlace(place), catalogPriceAvailable:
         (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) &&
-        Number.isFinite(Number(raw)) && Number(raw) >= 0 };
+        Number.isFinite(Number(raw)) && Number(raw) > 0 }; // Cột giá mặc định 0: danh mục chưa có giá, không phải miễn phí.
     }));
     totalPages = result.pages;
     page += 1;

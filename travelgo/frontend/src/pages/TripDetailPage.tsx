@@ -1,8 +1,9 @@
 import { PlannerBudgetNotice } from '../components/common/PlannerBudgetNotice';
 import { TripItineraryEditor } from '../components/common/TripItineraryEditor';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import L from 'leaflet';
+import { TripRouteMap } from '../components/maps/TripRouteMap';
+import { hasValidCoords } from '../components/maps/itineraryStops';
 import { GoogleMap } from '../components/maps/GoogleMap';
 import { googleMapsSelected } from '../utils/googleMapsLoader';
 import {
@@ -31,7 +32,11 @@ import { TripService } from '../services/tripService';
 import { TripSession, TripCheckin, ItineraryDay, ItineraryActivity } from '../types';
 import { PREFERENCE_OPTIONS } from '../constants/travelPreferences';
 import { tripCostView } from '../utils/tripCosts';
-import { roundMapMarker, tripPopup } from '../utils/mapPopup';
+import { StayBadge, TravelLegRow, timeLabel, travelLeg } from '../components/itinerary/ActivityTiming';
+import { tripPhaseHint } from '../utils/tripPhase';
+
+/** "2026-12-17" → "17/12/2026". */
+const viDate = (iso?: string) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : iso || '');
 
 export const TripDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -55,9 +60,7 @@ export const TripDetailPage: React.FC = () => {
   const [showExportModal, setShowExportModal] = useState(false);
 
   // Map References
-  const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const [directionsTo, setDirectionsTo] = useState<string | null>(null);
 
   useEffect(() => {
     if (id) {
@@ -206,63 +209,6 @@ export const TripDetailPage: React.FC = () => {
     }
   };
 
-  // Map effect
-  useEffect(() => {
-    if (googleMapsSelected() || !trip || !mapContainerRef.current) return;
-
-    if (!mapInstanceRef.current) {
-      const map = L.map(mapContainerRef.current, {
-        center: [16.0544, 108.2022],
-        zoom: 12,
-        scrollWheelZoom: true,
-      });
-
-      L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Tiles: <a href="https://openstreetmap.de/">OpenStreetMap Deutschland</a>',
-        maxZoom: 19,
-      }).addTo(map);
-
-      markersLayerRef.current = L.layerGroup().addTo(map);
-      mapInstanceRef.current = map;
-    }
-
-    const map = mapInstanceRef.current;
-    const markersGroup = markersLayerRef.current;
-    if (!map || !markersGroup) return;
-
-    markersGroup.clearLayers();
-    const allCoords: [number, number][] = [];
-
-    trip.days.forEach((day) => {
-      day.activities.forEach((act) => {
-        if (!act.latitude || !act.longitude) return;
-
-        const pos: [number, number] = [act.latitude, act.longitude];
-        allCoords.push(pos);
-
-        const isChecked = trip.progress?.checkedActivityIds.includes(act.id) ?? false;
-
-        const customIcon = L.divIcon({
-          className: 'custom-checkin-marker',
-          html: roundMapMarker(isChecked ? '✓' : `N${day.dayNumber}`, isChecked ? '#10b981' : '#0284c7', 30),
-          iconSize: [30, 30],
-          iconAnchor: [15, 15],
-        });
-
-        const marker = L.marker(pos, { icon: customIcon });
-        marker.bindPopup(tripPopup(act, isChecked));
-
-        markersGroup.addLayer(marker);
-      });
-    });
-
-    if (allCoords.length > 0) {
-      const bounds = L.latLngBounds(allCoords);
-      map.fitBounds(bounds, { padding: [40, 40] });
-    }
-  }, [trip]);
-
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 pt-28 pb-16 flex items-center justify-center">
@@ -320,7 +266,7 @@ export const TripDetailPage: React.FC = () => {
                   {trip.daysCount} Ngày • {trip.nightsCount === undefined ? 'Chưa lưu số đêm' : `${trip.nightsCount} Đêm`}
                 </span>
                 <span className="text-xs text-slate-500">
-                  {trip.startDate} &rarr; {trip.endDate}
+                  {viDate(trip.startDate)} &rarr; {viDate(trip.endDate)}
                 </span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
@@ -391,6 +337,7 @@ export const TripDetailPage: React.FC = () => {
           <p data-testid="trip-status" className="mt-3 text-sm font-semibold">
             Trạng thái: {({ upcoming: 'Chưa bắt đầu', active: 'Đang diễn ra', completed: 'Đã kết thúc', cancelled: 'Đã hủy' })[trip.status]}
           </p>
+          {tripPhaseHint(trip) && <p data-testid="trip-phase-hint" className="mt-1 text-xs font-semibold text-amber-700">{tripPhaseHint(trip)}</p>}
           <p className="text-xs text-slate-500 mt-1">Kết thúc chuyến đi giữ nguyên tỷ lệ check-in các hoạt động.</p>
           {actionError && <p role="alert" className="text-sm text-red-700 mt-2">{actionError}</p>}
 
@@ -444,7 +391,7 @@ export const TripDetailPage: React.FC = () => {
             </div>
             {preferenceDraft.length === 0 && (
               <p data-testid="empty-trip-preferences" className="text-xs text-slate-500 mt-3">
-                Chưa có sở thích nào được lưu. Các Trip cũ vẫn hoạt động bình thường.
+                Chưa có sở thích nào được lưu.
               </p>
             )}
             {preferenceMessage && (
@@ -535,22 +482,24 @@ export const TripDetailPage: React.FC = () => {
                 <div key={day.dayNumber} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                   <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <h3 className="font-bold text-slate-900 text-base">{day.themeTitle}</h3>
-                    <span className="text-xs text-slate-500">{day.date}</span>
+                    <span className="text-xs text-slate-500">{viDate(day.date)}</span>
                   </div>
                   <p className="text-xs text-slate-600">
                     Ước tính đã lưu của ngày: {new Intl.NumberFormat('vi-VN').format(day.dayEstimatedCostVND)}đ{trip.costBasis === 'GROUP_VND_V1' ? ' / nhóm' : ' (đơn vị bản cũ chưa xác nhận)'}
-                    {day.lodgingCostSource && <span className="block">{day.lodgingCostSource}</span>}
                     {trip.costBasis === 'GROUP_VND_V1' && ` • Lưu trú ${day.lodgingNights ?? 0} đêm: ${new Intl.NumberFormat('vi-VN').format(day.lodgingEstimatedCostVND ?? 0)}đ / nhóm, đã gồm trong tổng ngày.`}
                   </p>
 
                   <div className="space-y-4">
-                    {day.activities.map((act) => {
+                    {day.activities.map((act, index) => {
                       const checkin = trip.checkins.find((c) => c.resolvedActivityId === act.id);
                       const isChecked = !!checkin;
+                      const leg = travelLeg(day.activities, index);
+                      const isFood = act.category === 'food';
 
                       return (
+                        <React.Fragment key={act.id}>
+                        {leg && <TravelLegRow leg={leg} />}
                         <div
-                          key={act.id}
                           data-testid="saved-trip-activity"
                           data-activity-id={act.id}
                           data-place-id={act.placeId || ''}
@@ -563,9 +512,10 @@ export const TripDetailPage: React.FC = () => {
                           <div className="flex items-start justify-between gap-4">
                             <div>
                               <div className="flex items-center gap-2 mb-1">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                  {act.timeSlot}
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
+                                  <Clock className="w-3 h-3" /> {timeLabel(act)}
                                 </span>
+                                <StayBadge activity={act} food={isFood} />
                                 {isChecked && (
                                   <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
                                     <Check className="w-3 h-3" />
@@ -576,7 +526,11 @@ export const TripDetailPage: React.FC = () => {
                               </div>
                               <h4 className="font-bold text-slate-900 text-sm">{act.title}</h4>
                               <p className="text-xs text-slate-500 mt-1 leading-relaxed">{act.description}</p>
-                              {act.costSource && <p className="text-xs text-slate-500">{act.costSource}</p>}
+                              {hasValidCoords(act) && !googleMapsSelected() && (
+                                <button type="button" onClick={() => setDirectionsTo(act.id)} className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer">
+                                  <Navigation className="w-3.5 h-3.5" /> Chỉ đường
+                                </button>
+                              )}
                               <p className="text-xs text-slate-500 mt-1">Ước tính đã lưu: {new Intl.NumberFormat('vi-VN').format(act.estimatedCostVND)}đ{trip.costBasis === 'GROUP_VND_V1' ? ' / nhóm' : ' (chưa xác nhận đơn vị)'}</p>
                             </div>
 
@@ -637,6 +591,7 @@ export const TripDetailPage: React.FC = () => {
                             ) : null}
                           </div>
                         </div>
+                        </React.Fragment>
                       );
                     })}
                   </div>
@@ -652,11 +607,9 @@ export const TripDetailPage: React.FC = () => {
                   <MapPin className="w-4 h-4 text-sky-600" />
                   Bản đồ theo dõi thực địa
                 </span>
-                <span className="text-[11px] text-emerald-600 font-bold">
-                  ✓ Xanh lá: Đã check-in
-                </span>
+                <span className="text-[11px] text-slate-600 font-bold">Ngày {activeDay}</span>
               </div>
-              {googleMapsSelected() ? <GoogleMap height={450} points={trip.days.flatMap(d=>d.activities.map(a=>({id:a.id,name:a.title,latitude:a.latitude,longitude:a.longitude})))}/> : <div ref={mapContainerRef} className="w-full z-10" style={{ height: 450 }} />}
+              {googleMapsSelected() ? <GoogleMap height={450} points={trip.days.flatMap(d=>d.activities.map(a=>({id:a.id,name:a.title,latitude:a.latitude,longitude:a.longitude})))}/> : <TripRouteMap days={trip.days} activeDay={activeDay} transportation={(trip as any).transportation} hotelSuggestion={(trip as any).hotelSuggestion} onPickDay={setActiveDay} directionsTo={directionsTo} onDirectionsClosed={() => setDirectionsTo(null)} height={450} />}
             </div>
 
             {/* Convert to Blog Card */}

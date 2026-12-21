@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import { addBaseMap } from '../maps/baseMap';
 import { MapPin, Compass, Utensils, Bed, ExternalLink } from 'lucide-react';
 import { Place } from '../../types';
 import { formatCurrencyVND } from '../../utils/formatters';
@@ -72,10 +73,7 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
       scrollWheelZoom: false,
     });
 
-    L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(map);
+    addBaseMap(map);
 
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -88,7 +86,7 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
     };
   }, []);
 
-  // Render markers + route polyline
+  // Render markers. Đây là danh sách gợi ý, không phải tuyến đi, nên không nối các điểm
   useEffect(() => {
     const map = mapRef.current;
     const layer = layerRef.current;
@@ -98,20 +96,6 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
     markersRef.current = {};
 
     if (!visiblePlaces.length) return;
-
-    // Draw dashed itinerary route connecting attractions
-    const attractions = visiblePlaces.filter((p) => p.category === 'attraction');
-    if (attractions.length >= 2) {
-      L.polyline(
-        attractions.map((a) => [a.latitude, a.longitude] as [number, number]),
-        {
-          color: '#0f766e',
-          weight: 3,
-          opacity: 0.75,
-          dashArray: '8, 8',
-        }
-      ).addTo(layer);
-    }
 
     let stopOrder = 0;
     const boundsPoints: [number, number][] = [];
@@ -207,7 +191,7 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
           <MapPin size={16} color="#0f766e" />
-          <span>Bản đồ tuyến điểm &amp; gợi ý tại {destinationCity}</span>
+          <span>Bản đồ điểm gợi ý tại {destinationCity}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Lọc điểm trên bản đồ">
           {([
@@ -263,7 +247,7 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#0f766e', display: 'inline-block' }} />
-            Điểm tham quan (đánh số lộ trình)
+            Điểm tham quan
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#d97706', display: 'inline-block' }} />

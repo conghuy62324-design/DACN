@@ -5,6 +5,8 @@ import {MODEL_ADVISORY_SCHEMA,renderModelAdvisory} from './modelAdvisory.js';
 import {normalizeVietnamese} from './vietnameseNormalizer.js';
 import {classifyTravelRequest,compactSynthesisContext,compactTravelContext,processingBudgetFor,routeTravelTools,type TravelProcessingMode} from './smartTravelRouting.js';
 
+/** Cỡ tối đa của thẻ kết quả gửi về trình duyệt; lịch nhiều ngày có kèm toạ độ để vẽ đường. */
+export const MAX_CARD_BYTES=24_000;
 export const READ_TOOLS=['resolve_location','nearby_hotels','catalog_hotels','catalog_restaurants','catalog_places','catalog_tours','catalog_tickets','travel_blogs','travel_bundle','personal_context','approved_knowledge','compare_listings','review_insights','cost_advice','plan_itinerary','replan_itinerary','compare_itineraries','destination_discovery','booking_preview'] as const;
 export type ReadTool=typeof READ_TOOLS[number];
 const boundedSchemas=new WeakSet<object>();
@@ -174,7 +176,7 @@ export async function runBoundedTravelOrchestration(input:{
   let result:ReadEvidence;
   try{result=await Promise.race([adapter(plan,results,AbortSignal.any([input.signal,controller.signal])),new Promise<never>((_,reject)=>{timer=setTimeout(()=>{const error=problem('AGENT_TOOL_TIMEOUT','Công cụ đọc dữ liệu quá thời gian.',504);controller.abort(error);reject(error);},Math.min(4000,remaining()));})]);}finally{clearTimeout(timer);}
   check();calls++;usedTools.push(name);
-  if(!result||typeof result!=='object'||!result.facts||Object.keys(result.facts).length>8||Buffer.byteLength(JSON.stringify(result.facts))>6500||Buffer.byteLength(JSON.stringify(result.cards??[]))>16000)throw problem('AGENT_TOOL_OUTPUT_INVALID','Dữ liệu công cụ vượt giới hạn.',502);
+  if(!result||typeof result!=='object'||!result.facts||Object.keys(result.facts).length>8||Buffer.byteLength(JSON.stringify(result.facts))>6500||Buffer.byteLength(JSON.stringify(result.cards??[]))>MAX_CARD_BYTES)throw problem('AGENT_TOOL_OUTPUT_INVALID','Dữ liệu công cụ vượt giới hạn.',502);
   for(const[id,value]of Object.entries(result.facts)){if(!/^[a-z][a-z0-9.]{1,40}$/i.test(id)||Object.hasOwn(facts,id)||typeof value!=='string'||value.length>900||!safeToolFact(value))throw problem('AGENT_TOOL_OUTPUT_INVALID','Dữ liệu công cụ chưa hợp lệ.',502);facts[id]=value;}
   if(result.cards)cards.push(...result.cards.slice(0,5).map(card=>({tool:name,card})));results[name]=result;input.onEvidence?.(name,result);
  }

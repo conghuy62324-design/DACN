@@ -9,7 +9,7 @@ import {projectModelMessage,assertProjectedProposal,safeModelValue} from '../age
 import {costIntelligenceEnabled,readCostCriteria,costNumericRoles,costAdviceReferences,eligibleCostEvidence,buildCostAdvice,renderCostAdvice,costFactPool,renderCostFact,type ModelCostFact,type CostCriteria,type CostReference} from '../agent/costIntelligence.js';
 import {TravelWebRetrieval,renderWebStatus,approvedWebCards} from './travelWebRetrieval.js';
 import {publicGapProposal} from '../agent/webTravelPolicy.js';
-import {intelligentPlanningEnabled,readPlanningAct,renderPlanningSummary,controlledPlanningContext,planningHypothesis} from '../agent/planningIntelligence.js';
+import {intelligentPlanningEnabled,readPlanningAct,renderPlanningSummary,plannedRoadTotals,controlledPlanningContext,planningHypothesis} from '../agent/planningIntelligence.js';
 import {prepareTripSnapshot} from '../utils/tripSnapshot.js';
 import {TIME_AWARE_V2,catalogFingerprint} from '../utils/plannerScheduling.js';
 import type {PlannerInput,GeneratedItinerary} from './tourPlannerService.js';
@@ -23,7 +23,7 @@ import { CORE_INTENT_V2, CORE_CLARIFICATION_SYSTEM, CORE_OPERATION_DESCRIPTIONS,
 import { NATURAL_CHAT_V3, NATURAL_RESPONSE_SCHEMA, NATURAL_UNDERSTANDING_SYSTEM, naturalAcknowledgement, affirmativeTravelConfirmation, accountGreeting, socialSpeechAct, readVietnameseConversation, naturalQuestion, naturalProposal, validateNaturalPatch, type NaturalState } from '../agent/vietnameseConversation.js';
 import { GROUNDED_RESPONSE_SCHEMA, groundedFacts,groundedEvidenceAuthorities, renderGrounded,boundedGroundingFacts,catalogCostFacts } from '../agent/naturalGrounding.js';
 import {MODEL_ADVISORY_SCHEMA,renderModelAdvisory} from '../agent/modelAdvisory.js';
-import {READ_TOOLS,llmFirstOrchestrationEnabled,runBoundedTravelOrchestration,safeToolFact,type OrchestrationResult,type ReadAdapter,type ReadTool} from '../agent/boundedTravelOrchestration.js';
+import {READ_TOOLS,MAX_CARD_BYTES,llmFirstOrchestrationEnabled,runBoundedTravelOrchestration,safeToolFact,type OrchestrationResult,type ReadAdapter,type ReadTool} from '../agent/boundedTravelOrchestration.js';
 import {GEMINI_USAGE,GeminiUsageMonitor} from '../agent/geminiUsage.js';
 import {classifyTravelRequest,compactTravelContext,type TravelProcessingMode} from '../agent/smartTravelRouting.js';
 import {VersionedResponseCache,VersionedRetrievalCache,knowledgeRowsVersionStamp} from '../agent/versionedRetrievalCache.js';
@@ -40,6 +40,10 @@ import type { AgentRequestLimits,ModelInvocationIdentity } from '../agent/limits
 import { agentRequestLimits } from '../agent/requestLimits.js';
 import {matchesLocation,resolveLocation,PROVINCES,DESTINATIONS,locationsWithCatalog} from '../geography/vietnam.js';
 import {geographicEvidence,transportEvidence,ambiguousBudgetQuestion,unsupportedTransportEvidence,unsupportedTransportAnswer} from '../agent/geographicEvidence.js';
+import {geminiUnderstandingEnabled,understandWithGemini} from '../agent/geminiUnderstanding.js';
+import {understandMessage} from '../agent/messageUnderstanding.js';
+import {answerTripCost,planCostText,type CostDraft} from '../agent/tripCostAssistant.js';
+import {costOfPlan,lodgingAllowance,shortVnd,type IntercityMode,type TripCost} from './tripCostService.js';
 import {moneyMentions,normalizeVietnamese,withVietnameseNormalizationScope} from '../agent/vietnameseNormalizer.js';
 import {verifiedTravelQuestion,travelLabels} from '../agent/vietnameseConversation.js';
 import {understandConsultation,consultantMemory,catalogContextFilters,attributeAnswer,comparisonExplanation,type ConsultantMemory} from '../agent/travelConsultant.js';
@@ -58,6 +62,8 @@ import {ReviewInsightService,reviewInsightsEnabled} from './reviewInsightService
 import {localGeminiDemoCatalogEnabled} from './catalogPolicy.js';
 import {memoryCandidates,memoryInterestIds,reviewEvidenceText,reviewTradeoffSummary} from '../agent/customerPersonalization.js';
 import {readAdaptivePlanEdit} from '../agent/adaptivePlanEdit.js';
+import {answerAboutPlan} from '../agent/travelAdvice.js';
+import {planWhyText} from '../agent/planExplain.js';
 import {GEMINI_ADAPTIVE_DECISION_SCHEMA,GEMINI_ADAPTIVE_DECISION_SYSTEM,verifyGeminiAdaptiveDecision} from '../agent/geminiAdaptiveDecision.js';
 import {recalculateAdaptivePlan} from './adaptivePlanService.js';
 import {compareTravelOptions,itineraryDecisionSignals,rankTravelListings} from './travelDecisionService.js';
@@ -121,6 +127,8 @@ type State = {
     hotelConstraints?:HotelRequestConstraints;
     pendingCatalogQuery?:CatalogSearchIntent;
     pendingPlanDraft?:PendingPlanDraft;
+    costDraft?:CostDraft;
+    lastTrip?:{cost:TripCost;total:number;budgetStated?:boolean;intercity?:IntercityMode};
     lastCatalogQuery?:CatalogSearchIntent;
     turnMemory?:TurnMemoryEntry[];
     recentShownListings?:ShownListingMemory[];
@@ -191,12 +199,16 @@ type Dependencies = {
 };
 function plannerPreviewCard(plan:GeneratedItinerary,hotelPrice:number|null){
     const activities=plan.days.flatMap(day=>day.activities);
-    return {type:'ITINERARY_PREVIEW',source:'TourPlannerService',saved:false,
+    const road=plannedRoadTotals(plan),spot=(p:any)=>typeof p?.latitude==='number'&&typeof p?.longitude==='number'?{latitude:+p.latitude.toFixed(5),longitude:+p.longitude.toFixed(5)}:{};
+    const card={type:'ITINERARY_PREVIEW',source:'TourPlannerService',saved:false,
         days:plan.days.slice(0,10).map(day=>({date:day.date,dayNumber:day.dayNumber,
             dayCostVnd:day.dayEstimatedCostVND,lodgingVnd:day.lodgingEstimatedCostVND,
             activities:day.activities.slice(0,8).map(activity=>({title:activity.title,
                 ...(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(activity.placeId||'')?{placeId:activity.placeId}:{}),
-                category:activity.category,expectedStart:activity.expectedStart,
+                category:activity.category,expectedStart:activity.expectedStart,expectedEnd:activity.expectedEnd,...spot(activity),
+                // Chặng đi tới điểm này: phút đã tính đèn đỏ, xe đông theo giờ khởi hành; km đường thật.
+                ...(typeof activity.transitBeforeMinutes==='number'?{travelMinutesBefore:activity.transitBeforeMinutes}:{}),
+                ...(typeof activity.transitBeforeMeters==='number'?{travelKmBefore:Math.round(activity.transitBeforeMeters/100)/10}:{}),
                 costVnd:activity.estimatedCostVND,
                 ...(activity.recommendationReason?{reason:activity.recommendationReason.slice(0,180)}:{})}))})),
         cost:{estimatedVnd:plan.totalEstimatedCostVND,budgetVnd:plan.totalBudgetUserVND,
@@ -204,10 +216,15 @@ function plannerPreviewCard(plan:GeneratedItinerary,hotelPrice:number|null){
             lodgingVnd:plan.days.reduce((sum,day)=>sum+day.lodgingEstimatedCostVND,0),
             foodVnd:activities.filter(activity=>activity.category==='food').reduce((sum,activity)=>sum+activity.estimatedCostVND,0),
             sightseeingVnd:activities.filter(activity=>activity.category==='sightseeing').reduce((sum,activity)=>sum+activity.estimatedCostVND,0)},
-        ...(plan.hotelSuggestion?{hotel:{id:plan.hotelSuggestion.id,name:plan.hotelSuggestion.name,priceFrom:hotelPrice}}:{}),
+        ...(plan.hotelSuggestion?{hotel:{id:plan.hotelSuggestion.id,name:plan.hotelSuggestion.name,priceFrom:hotelPrice,...spot(plan.hotelSuggestion)}}:{}),
+        transportation:plan.transportation,...(road?{roadMeters:road.meters,roadMinutes:road.minutes}:{}),
         routeKm:plan.planning?.route.afterKm??null,
         feasibility:plan.planning?.feasibility||'DATA_INSUFFICIENT',
         signals:itineraryDecisionSignals(plan)};
+    // Lịch quá dài: bỏ toạ độ (mất bản đồ trong chat) thay vì để cả câu trả lời bị từ chối vì vượt cỡ.
+    if(Buffer.byteLength(JSON.stringify(card))>MAX_CARD_BYTES-1000)
+        for(const activity of card.days.flatMap(day=>day.activities) as any[]){delete activity.latitude;delete activity.longitude;delete activity.expectedEnd;}
+    return card;
 }
 export class AgentCoreService {
     private nativeHotels: NativeHotelTools | undefined;
@@ -263,7 +280,7 @@ export class AgentCoreService {
         this.timer=setInterval(()=>this.sweep(),60000);
         this.timer.unref();
     }
-    privacy(user?: AuthUser) { const configured=this.provider.configuredFor?.(user?.id||'')??this.provider.configured;return { ...CORE_NOTICE, text:this.provider.kind==='gemini'?'Khi Gemini được bật, câu hỏi hiện tại và thông tin chuyến đi đã xác nhận được gửi đến Google Gemini để tư vấn. TravelGo chỉ dùng dữ liệu TravelGo được phép hiển thị; phiên nhớ tạm tối đa 15 phút. Chuyến đi đã lưu cần bạn đồng ý riêng. Booking và thanh toán luôn cần xác nhận riêng.':CORE_NOTICE.text, provider:this.provider.kind??'off', modelConfigured: configured, greeting: accountGreeting(user?.fullName), languageStatus: configured ? 'configured_not_health_checked' : 'disabled' }; }
+    privacy(user?: AuthUser) { const configured=this.provider.configuredFor?.(user?.id||'')??this.provider.configured;return { ...CORE_NOTICE, text:this.provider.kind==='gemini'||geminiUnderstandingEnabled()?'Khi Gemini được bật, câu hỏi hiện tại và thông tin chuyến đi đã xác nhận được gửi đến Google Gemini để tư vấn. TravelGo chỉ dùng dữ liệu TravelGo được phép hiển thị; phiên nhớ tạm tối đa 15 phút. Chuyến đi đã lưu cần bạn đồng ý riêng. Booking và thanh toán luôn cần xác nhận riêng.':CORE_NOTICE.text, provider:this.provider.kind??'off', modelConfigured: configured, greeting: accountGreeting(user?.fullName), languageStatus: configured ? 'configured_not_health_checked' : 'disabled' }; }
     dispose() { clearInterval(this.timer); this.store.dispose(); this.states.clear(); this.retrievalCache.clear(); this.responseCache.clear(); }
     private sweep() { for (const [id, s] of this.states)
         if (s.expires <= this.now())
@@ -273,7 +290,10 @@ export class AgentCoreService {
             this.states.delete(id); return { revoked: true }; }
     async chat(user: AuthUser, body: any, outer: AbortSignal = AbortSignal.timeout(25000)) {
         const signal=AbortSignal.any([outer,AbortSignal.timeout(25000)]);
-        return withVietnameseNormalizationScope(()=>this.chatTurn(user,body,signal));
+        // Hiểu viết tắt và lỗi gõ ngay ở cửa vào, để mọi bước sau cùng đọc một câu.
+        const understood=typeof body?.message==='string'?understandMessage(body.message):undefined;
+        const turn=understood?.changed?{...body,message:understood.message}:body;
+        return withVietnameseNormalizationScope(()=>this.chatTurn(user,turn,signal));
     }
     private async chatTurn(user: AuthUser, body: any, outer: AbortSignal) {
         let providerFailed=false;
@@ -296,6 +316,8 @@ export class AgentCoreService {
         outer.throwIfAborted();
         const epoch=this.store.captureOwnerEpoch(user.id);
         await this.limits.consume(user.id,{lane:'core-chat',sessionId:req.id,requestId:req.requestId});
+        // Sau khi đã tính lượt: câu bộ quy tắc chưa hiểu hết thì nhờ Gemini diễn đạt lại.
+        if(typeof body.message==='string'&&!body.selection&&!body.language)body={...body,message:await understandWithGemini(body.message,outer)};
         outer.throwIfAborted();
         const turn = this.store.begin(user.id, req, body.message, epoch, true), meta = turn.metadata();
         const turnStarted=performance.now();
@@ -528,6 +550,18 @@ export class AgentCoreService {
                 if(social){if(s.language?.pending)s.language.pending.revision=s.revision;return reply('completed',social);}
             }
             const directText=fold(body.message);
+            if(natural&&s.lastPlan&&!body.language&&!body.selection&&!body.selectedIds?.length&&!body.tripId){
+                // Hỏi về lịch đang có: "ngày 2 đi đâu", "tổng chi phí", "trời mưa thì sao", "chỗ cho trẻ em".
+                const about=answerAboutPlan(body.message,s.lastPlan,s.lastTrip?.cost as any);
+                if(about)return reply('completed',about);
+            }
+            if(natural&&isLocalSmartAssistantEnabled()&&!body.language&&!body.selection&&!body.selectedIds?.length&&!body.tripId&&!body.useTripContext){
+                const money=await read(()=>answerTripCost({message:body.message,draft:s!.costDraft,from:s!.lastPlanningInput?.departureCity||s!.pendingPlanDraft?.departureCity,
+                    to:s!.pendingPlanDraft?.destinationCity||resolveLocation(s!.proof?.values.destinationCity||s!.lastPlanningInput?.destinationCity||s!.filters.locationId||s!.filters.city)?.catalogName,
+                    lastCost:s!.lastTrip?.cost,lastPlan:s!.lastPlan,catalog:()=>this.catalog.eligible()}));
+                current();
+                if(money){s.costDraft=money.draft;return reply('completed',money.reply);}
+            }
             if(natural&&!body.selection&&!body.tripId&&Array.isArray(body.selectedIds)&&body.selectedIds.length===1&&/\b(?:danh gia|binh luan|khen|che|review)\b/.test(directText)){
                 const listing=await read(()=>this.catalog.details(body.selectedIds[0]));current();
                 const insight=(await read(()=>ReviewInsightService.getBatch([listing.id])))[0];current();
@@ -865,11 +899,15 @@ export class AgentCoreService {
                     existingValues: s.proof?.values,
                     existingOptional: s.proof?.optionalValues,
                     lastPlanningInput: s.lastPlanningInput,
+                    lastTrip: s.lastTrip,
+                    lastPlan: s.lastPlan as any,
+                    excludedPlaceIds: (s.lastPlanningInput as any)?.excludedPlaceIds,
                 });
                 if (guidedPlan?.kind === 'cancelled') {
                     s.pendingPlanDraft = undefined;
                     return reply('completed', guidedPlan.reply);
                 }
+                if (guidedPlan?.kind === 'info') return reply('completed', guidedPlan.reply);
                 if (guidedPlan?.kind === 'ask') {
                     s.pendingPlanDraft = guidedPlan.draft;
                     return reply('needs_input', guidedPlan.reply);
@@ -879,19 +917,35 @@ export class AgentCoreService {
                     const catalog = await read(() => this.catalog.eligible());
                     current();
                     const planningInput = { ...guidedPlan.input, planningVersion: TIME_AWARE_V2 };
-                    const generated = await read(() => withinDeadline(() => this.planner(planningInput as any, { catalog }), 15000));
-                    current();
+                    const stated = guidedPlan.draft.budgetStated ? guidedPlan.input.totalBudget : null, wanted = guidedPlan.draft.intercity;
+                    const days = Math.round((Date.parse(guidedPlan.input.endDate) - Date.parse(guidedPlan.input.startDate)) / 86400000) + 1;
+                    const goal = guidedPlan.draft.cheaperTarget ?? stated;
+                    const lodgingBudgetVnd = goal ? await read(() => lodgingAllowance({ ...guidedPlan.input, totalBudget: goal }, days, wanted)) : undefined;
+                    const build = async (thrifty: boolean) => {
+                        const plan = await read(() => withinDeadline(() => this.planner(planningInput as any, { catalog, lodgingBudgetVnd, thrifty }), 15000));
+                        current();
+                        const cost = await read(() => costOfPlan({ plan, from: guidedPlan.input.departureCity, wanted, budget: stated, catalog }));
+                        current();
+                        return { plan, cost, thrifty };
+                    };
+                    let built = await build(!!guidedPlan.draft.cheaperTarget);
+                    // Vượt ngân sách khách nêu: thử lại với điểm miễn phí và quán bình dân, giữ bản rẻ hơn.
+                    if (built.cost.overBudget && !built.thrifty) { const saver = await build(true); if (saver.cost.total < built.cost.total) built = saver; }
+                    const generated = built.plan, tripCost = built.cost, previous = s.lastTrip;
                     const hotel = generated.hotelSuggestion;
                     const hotelPrice = hotel ? this.catalog.publicListing(hotel).priceFrom : null;
-                    const p = { ...generated, ...(hotel ? { hotelSuggestion: { id: hotel.id, name: hotel.name, category: hotel.category, city: hotel.city, province: hotel.province, priceFrom: hotelPrice, catalogPriceAvailable: hotelPrice !== null } } : {}) };
+                    const p = { ...generated, ...(hotel ? { hotelSuggestion: { id: hotel.id, name: hotel.name, category: hotel.category, city: hotel.city, province: hotel.province, priceFrom: hotelPrice, catalogPriceAvailable: hotelPrice !== null, latitude: hotel.latitude, longitude: hotel.longitude, heroImage: hotel.heroImage } } : {}) };
                     const result = {
                         type: 'itinerary',
                         source: 'TourPlannerService',
                         itinerary: p,
                         cost: { currency: 'VND', basis: p.costBasis, estimated: p.totalEstimatedCostVND, budget: p.totalBudgetUserVND, budgetStatus: p.budgetStatus, overBudget: p.overBudgetVND },
+                        tripCost,
                         warnings: ['Đây là lịch trình gợi ý từ dữ liệu thật của HuGo Travel; chưa lưu Trip hoặc đặt dịch vụ.', ...p.costAssumptions, ...p.constraintViolations],
                     };
                     const usedIds = [...new Set([...(p.selectedPlaceIds || []), ...(hotel ? [hotel.id] : [])])].sort();
+                    s.costDraft = undefined;
+                    s.lastTrip = { cost: tripCost, total: tripCost.total, budgetStated: !!stated, intercity: wanted };
                     s.lastPlan = structuredClone(p);
                     s.lastPlanningInput = structuredClone(planningInput) as PlannerInput;
                     s.planState = { input: structuredClone(planningInput) as PlannerInput, plan: structuredClone(generated), catalogStamp: catalogFingerprint(catalog, usedIds) };
@@ -911,8 +965,13 @@ export class AgentCoreService {
                     s.sourceProof = this.catalogProof(catalog, usedIds);
                     const daysCount = p.days.length;
                     const replyMsg =
-                        `Mình đã tạo xong lịch trình ${p.destinationCity} ${daysCount} ngày ${Math.max(0, daysCount - 1)} đêm (xuất phát từ ${guidedPlan.input.departureCity}, ${p.startDate.split('-').reverse().join('/')} – ${p.endDate.split('-').reverse().join('/')}) cho ${guidedPlan.input.adults} người lớn${guidedPlan.input.children ? ` và ${guidedPlan.input.children} trẻ em` : ''}, di chuyển bằng ${guidedPlan.input.transportation === 'motorbike' ? 'xe máy' : 'ô tô'}.\n` +
-                        `Bạn xem chi tiết từng ngày bên dưới — nếu muốn điều chỉnh ngày, số người hay phương tiện cứ nhắn mình, hoặc bấm "Xem trước lưu chuyến đi" để lưu vào Chuyến đi của tôi nhé!`;
+                        `Mình đã tạo xong lịch trình ${p.destinationCity} ${daysCount} ngày ${Math.max(0, daysCount - 1)} đêm (xuất phát từ ${guidedPlan.input.departureCity}, ${p.startDate.split('-').reverse().join('/')} – ${p.endDate.split('-').reverse().join('/')}) cho ${guidedPlan.input.adults} người lớn${guidedPlan.input.children ? ` và ${guidedPlan.input.children} trẻ em` : ''}, đi lại tại nơi đến bằng ${guidedPlan.input.transportation === 'motorbike' ? 'xe máy' : 'ô tô'}.\n` +
+                        `\n${planCostText(tripCost)}` + planWhyText(p) +
+                        (built.thrifty ? '\nĐể tiết kiệm, mình đã chọn phòng giá mềm, quán bình dân và ưu tiên điểm miễn phí.' : '') +
+                        (guidedPlan.draft.cheaperTarget && previous ? previous.total - tripCost.total > 50_000
+                            ? `\nRẻ hơn bản trước khoảng **${shortVnd(previous.total - tripCost.total)}**.`
+                            : '\nĐây đã gần mức thấp nhất cho đúng số ngày, số người và cách đi này; muốn giảm nữa thì bớt ngày hoặc đổi cách đi.' : '') + '\n\n' +
+                        `Bấm **Xem trên bản đồ** hoặc từng ngày bên dưới để xem đường đi. Nếu muốn điều chỉnh ngày, số người hay phương tiện cứ nhắn mình, hoặc bấm "Xem trước lưu chuyến đi" để lưu vào Chuyến đi của tôi nhé!`;
                     return reply('completed', replyMsg, { tool: 'plan_trip', result });
                 }
 

@@ -63,6 +63,29 @@ export function readAdaptivePlanEdit(message:string,input:PlannerInput,plan:Gene
     const changedParty=s.match(/\b(?:doi|chuyen|thay)\s+(?:so\s+)?(?:nguoi|khach|nguoi lon)?\s*(?:thanh|sang|con)\s*(\d{1,2})\s*(?:nguoi|khach|nguoi lon)\b/);
     if(changedParty)patch.adults=Number(changedParty[1]);
   }
+  if(!party&&patch.adults===undefined){
+    const relativeParty=s.match(/\b(them|bot|giam|tang)\s+(\d{1,2}|mot|hai|ba)\s*(?:nguoi|khach|nguoi lon|ban)\b/);
+    if(relativeParty){
+      const n=number(relativeParty[2])*(/^(?:bot|giam)$/.test(relativeParty[1])?-1:1);
+      patch.adults=Math.max(1,input.adults+n);
+    }
+  }
+  // "bỏ thác Datanla ra", "không đi Dinh Bảo Đại nữa": tìm theo tên trong lịch đang có.
+  if(!/\b(?:so|thu)\s*\d/.test(s)){
+    const removal=s.match(/\b(?:bo|loai|xoa|khong (?:di|ghe))\s+(?:diem\s+|cho\s+)?(.{3,60}?)(?:\s+(?:ra|di|nua|khoi lich|khoi lich trinh|giup|nhe|nha))*\s*$/);
+    if(removal){
+      const want=removal[1].replace(/\b(?:o|tai|trong lich|ra)\b/g,' ').replace(/\s+/g,' ').trim();
+      const fold=(v:string)=>normalizeVietnamese(v).normalized;
+      const tokens=want.split(' ').filter(w=>w.length>=2);
+      const sights=plan.days.flatMap(day=>day.activities.filter(a=>a.placeId&&a.category==='sightseeing'));
+      const scored=sights.map(a=>{const name=fold(a.title);return{a,hit:tokens.filter(w=>new RegExp(`\\b${w}\\b`).test(name)).length};})
+        .filter(x=>x.hit>=Math.max(1,Math.ceil(tokens.length*0.6))).sort((x,y)=>y.hit-x.hit);
+      if(scored.length)result.removePlaceId=scored[0].a.placeId;
+      else if(tokens.length&&!/^(?:qua|het|di|luon|bot|nay|do|cai do|chuyen nay|lich|lich trinh)$/.test(want)&&
+        /\b(?:thac|ho|chua|cho|dinh|nui|doi|vuon|bien|bai|dao|cau|pho|lang|bao tang|nha tho|khu|quang truong|cong vien|ga|tuong|thap|hang|dong|suoi|den|lang)\b/.test(want))
+        result.question=`Trong lịch hiện tại không có "${message.replace(/^\s*(?:bỏ|loại|xóa|xoá|không đi|không ghé)\s+/i,'').replace(/\s+(?:ra|đi|nữa|khỏi lịch(?: trình)?|giúp|nhé|nha)\s*$/i,'').trim()}" nên mình giữ nguyên. Bạn xem lại tên điểm trong lịch, hoặc nhắn kiểu "bỏ điểm số 2" nhé.`;
+    }
+  }
   if(/\b(?:doi|chuyen|thay)\s+(?:phuong tien\s+)?(?:sang|bang|thanh)\s+o to\b/.test(s))patch.transportation='car';
   if(/\b(?:doi|chuyen|thay)\s+(?:phuong tien\s+)?(?:sang|bang|thanh)\s+xe may\b/.test(s))patch.transportation='motorbike';
   if(/\b(?:so thich|uu tien|thich)\b/.test(s)&&

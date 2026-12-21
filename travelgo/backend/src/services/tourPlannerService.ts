@@ -1,9 +1,14 @@
-import {TIME_AWARE_V2,pacePolicy,schedulePlannerDay,catalogFingerprint,validCoordinate,routeDistance,type PlannerScheduling,type TravelPace} from '../utils/plannerScheduling.js';
+import {TIME_AWARE_V2,pacePolicy,schedulePlannerDay,visitMinutes,timeMinute,catalogFingerprint,validCoordinate,routeDistance,type PlannerScheduling,type TravelPace} from '../utils/plannerScheduling.js';
 import {prepareTripSnapshot} from '../utils/tripSnapshot.js';
 import { PlaceData } from './placeService.js';
+import { reviewSignals, cachedReviewSignals, reviewQuality, topicShare, praiseText, starsText } from './reviewSignals.js';
 import { RecommendationRepository } from '../repositories/recommendationRepository.js';
 import { RecommendationService } from './recommendationService.js';
 import { GeoService } from './geoService.js';
+import { loadRoadTimes } from './roadNetworkService.js';
+import { regroupDaysByRoad } from '../utils/roadDayGroups.js';
+import { ticketGuess, visitTraits } from '../utils/placeTraits.js';
+import { roomsFor } from './tripCostService.js';
 import type { TravelPreference } from '../utils/travelPreferences.js';
 import { HttpError } from '../utils/httpError.js';
 import { calculatePlannerDays, validatePlannerInput } from '../utils/plannerValidation.js';
@@ -39,7 +44,7 @@ export interface ItineraryActivity {
   latitude: number | null;
   longitude: number | null;
   startMinute?:number;endMinute?:number;expectedStart?:string;expectedEnd?:string;
-  schedulingSource?:string;transitBeforeMinutes?:number;transitBasis?:string;bufferBeforeMinutes?:number;openingHoursStatus?:string;
+  schedulingSource?:string;transitBeforeMinutes?:number;transitBeforeMeters?:number;transitBasis?:string;bufferBeforeMinutes?:number;openingHoursStatus?:string;
   imageUrl?: string;
   recommendationReason?: string;
   aerialDistanceToNextKm?: number;
@@ -114,6 +119,28 @@ function isPubliclyEligible(place: PlaceData): boolean {
   return candidate.business?.status === 'ACTIVE';
 }
 
+const coordinateBasis = (place: any) => place?.catalogMetadata?.coordinateBasis;
+function withKnownPosition(place: PlaceData): PlaceData {
+  return coordinateBasis(place) === 'UNVERIFIED' ? { ...place, latitude: null, longitude: null } as any : place;
+}
+/** Danh mục có nhiều dòng cho cùng một nơi (cùng đối tượng trên bản đồ): lịch chỉ ghé một lần. Nơi chưa rõ vị trí chỉ dùng khi khách chọn. */
+function uniqueSights(places: PlaceData[], chosen: Set<string>): PlaceData[] {
+  const located = places.filter(p => chosen.has(p.id) || coordinateBasis(p) !== 'UNVERIFIED');
+  const seen = new Set<string>();
+  return [...(located.length ? located : places)].sort((a, b) => Number(chosen.has(b.id)) - Number(chosen.has(a.id))).filter(p => {
+    const ref = coordinateBasis(p) === 'OSM_PLACE' ? (p as any).catalogMetadata.mapRef : undefined;
+    if (!ref || chosen.has(p.id)) { if (ref) seen.add(ref); return true; }
+    return !seen.has(ref) && Boolean(seen.add(ref));
+  });
+}
+/** Quán chỉ bán đồ ngọt, đồ uống: hợp ăn vặt, không hợp bữa trưa hay bữa tối. */
+function isSnackOnly(name: string): boolean {
+  const plain = name.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase();
+  return /\b(sua chua|ca phe|cafe|coffee|tra sua|tra dao|kem|che|sinh to|banh ngot|bakery|tiem banh|bar|pub|dessert)\b/.test(plain)
+    && !/\b(nha hang|com|pho|bun|mi|lau|nuong|hai san|bep|banh mi|banh xeo|banh canh|banh khot|banh cuon|oc|ga|bo)\b/.test(plain);
+}
+/** Món chính theo tên quán, để hai bữa liền nhau không trùng món. */
+const dishOf = (name: string) => name.toLowerCase().split(/\s+/).slice(0, 2).join(' ');
 function matchesDestination(place: PlaceData, destinationCity: string): boolean {
   if(resolveLocation(destinationCity))return matchesLocation(place,destinationCity);
   const destination = normalizedText(destinationCity);
@@ -123,9 +150,16 @@ function matchesDestination(place: PlaceData, destinationCity: string): boolean 
   });
 }
 
+/** Tên ngày theo các điểm chính; ngày không có điểm nào thì dùng tên chung. */
+function dayTheme(dayNumber: number, activities: ItineraryActivity[], places: PlaceData[], city: string): string {
+  const names = activities.filter(a => a.category === 'sightseeing').map(a => places.find(p => p.id === a.placeId)?.name).filter(Boolean);
+  const theme = names.slice(0, 3).join(' – ') + (names.length > 3 ? ` và ${names.length - 3} điểm khác` : '');
+  return `Ngày ${dayNumber}: ${theme || `Khám phá văn hóa & danh thắng ${city}`}`.slice(0, 250);
+}
+
 export class TourPlannerService {
   /** Internal, read-only edit of one server-held plan. Other days remain byte-identical. */
-  public static async replanItinerary(rawInput:PlannerInput,baseline:GeneratedItinerary,edit:{dayNumber:number;pace?:TravelPace;removePlaceId?:string;removeActivityId?:string;replacementRestaurantId?:string;departureTime?:string},options:{catalog:PlaceData[]}):Promise<GeneratedItinerary>{
+  public static async replanItinerary(rawInput:PlannerInput,baseline:GeneratedItinerary,edit:{dayNumber:number;pace?:TravelPace;removePlaceId?:string;removeActivityId?:string;replacementRestaurantId?:string;orderedIds?:string[];departureTime?:string},options:{catalog:PlaceData[]}):Promise<GeneratedItinerary>{
     const input=validatePlannerInput(rawInput),rows=options.catalog;
     if(input.planningVersion!==TIME_AWARE_V2||baseline.planningVersion!==TIME_AWARE_V2||!baseline.planning||baseline.costBasis!=='GROUP_VND_V1')throw new HttpError(409,'Cần bản lập lịch có giờ còn hiệu lực.','PLANNER_BASELINE_UNSUPPORTED');
     const sameLocation=(a:string,b:string)=>(resolveLocation(a)?.id||normalizedText(a))===(resolveLocation(b)?.id||normalizedText(b));
@@ -146,12 +180,31 @@ export class TourPlannerService {
     const retainTarget=!!(edit.removePlaceId||edit.replacementRestaurantId||edit.departureTime||edit.pace==='relaxed'||edit.removeActivityId);
     const targetSights=oldDay.activities.filter(a=>a.category==='sightseeing'&&a.placeId!==edit.removePlaceId).map(a=>a.placeId!);
     const targetCatalog=retainTarget?rows.filter(p=>!['attraction','tour'].includes(p.category)||targetSights.includes(p.id)):rows;
-    const updated=await this.generatePersonalizedItinerary({...input,startDate:oldDay.date,endDate:oldDay.date,pacing:edit.pace||input.pacing,mandatoryPlaceIds:[...new Set(pinned)],excludedPlaceIds:excluded,arrivalTime:edit.dayNumber===1?input.arrivalTime:undefined,departureTime:edit.departureTime||(edit.dayNumber===baseline.daysCount?input.departureTime:undefined)},{catalog:targetCatalog,allowEmptySightseeing:true,omittedSlots:removedActivity?.category==='food'?[removedActivity.timeSlot]:undefined});
+    // A drag only changes the order of visits. Keep all meal and lodging choices.
+    let updated: GeneratedItinerary;
+    if (edit.orderedIds) {
+      const ids = edit.orderedIds;
+      const visits = oldDay.activities.filter(a => a.category === 'sightseeing');
+      const indexed = new Map(visits.map(a => [a.id, a]));
+      if (ids.length !== visits.length || new Set(ids).size !== ids.length || ids.some(id => !indexed.has(id))) {
+        throw new HttpError(400, 'Thứ tự điểm tham quan không hợp lệ.', 'INVALID_VISIT_ORDER');
+      }
+      const fixed = oldDay.activities.filter(a => a.category !== 'sightseeing' && a.category !== 'leisure');
+      const roads = await loadRoadTimes([baseline.hotelSuggestion, ...[...visits, ...fixed].map(a => rows.find(p => p.id === a.placeId))], input.transportation);
+      const scheduled = schedulePlannerDay([...ids.map(id => indexed.get(id)!), ...fixed], rows, input,
+        edit.dayNumber - 1, baseline.daysCount, new Set(mandatory), baseline.hotelSuggestion, true, roads);
+      if (scheduled.omitted.length || scheduled.warnings.includes('MEAL_OPENING_CONFLICT') ||
+          scheduled.activities.filter(a => a.category === 'sightseeing').length !== ids.length) {
+        throw new HttpError(422, 'Thứ tự này không đủ thời gian hoặc vướng giờ mở cửa. Hãy thử đổi hai điểm khác.', 'REPLAN_SELECTION_CONFLICT');
+      }
+      updated = { ...baseline, days: [{ ...oldDay, activities: scheduled.activities }],
+        planning: { ...baseline.planning, warnings: scheduled.warnings, route: scheduled.route } };
+    } else updated=await this.generatePersonalizedItinerary({...input,startDate:oldDay.date,endDate:oldDay.date,pacing:edit.pace||input.pacing,mandatoryPlaceIds:[...new Set(pinned)],excludedPlaceIds:excluded,arrivalTime:edit.dayNumber===1?input.arrivalTime:undefined,departureTime:edit.departureTime||(edit.dayNumber===baseline.daysCount?input.departureTime:undefined)},{catalog:targetCatalog,allowEmptySightseeing:true,omittedSlots:removedActivity?.category==='food'?[removedActivity.timeSlot]:undefined});
     const day=structuredClone(updated.days[0]);if(!oldDay.activities.some(a=>a.category==='hotel'))day.activities=day.activities.filter(a=>a.category!=='hotel');day.dayNumber=oldDay.dayNumber;day.date=oldDay.date;day.themeTitle=oldDay.themeTitle;
     for(const activity of day.activities)activity.id=activity.id.replace(/^act-1-/,`act-${edit.dayNumber}-`);
     day.lodgingNights=oldDay.lodgingNights;day.lodgingEstimatedCostVND=oldDay.lodgingEstimatedCostVND;day.lodgingCostSource=oldDay.lodgingCostSource;day.dayEstimatedCostVND=day.activities.reduce((n,a)=>n+a.estimatedCostVND,0)+day.lodgingEstimatedCostVND;
     const result=structuredClone(baseline);result.days[edit.dayNumber-1]=day;result.totalEstimatedCostVND=result.days.reduce((n,d)=>n+d.dayEstimatedCostVND,0);Object.assign(result,assessPlannerBudget(result.totalBudgetUserVND,result.totalEstimatedCostVND));
-    result.selectedPlaceIds=[...new Set(result.days.flatMap(d=>d.activities.map(a=>a.placeId).filter((id):id is string=>!!id)))];
+    result.selectedPlaceIds=[...new Set(result.days.flatMap(d=>d.activities.filter(a=>a.category!=='leisure').map(a=>a.placeId).filter((id):id is string=>!!id)))];
     if(mandatory.some(id=>!result.selectedPlaceIds.includes(id)))throw new HttpError(422,'Chưa giữ đủ địa điểm bắt buộc.','MANDATORY_PLACE_SCHEDULING_FAILED');
     const retainedCoordinatesKnown=result.days.filter(d=>d.dayNumber!==edit.dayNumber).flatMap(d=>d.activities.filter(a=>a.category==='sightseeing')).every(validCoordinate);
     const retainedDistance=result.days.filter(d=>d.dayNumber!==edit.dayNumber).reduce((n,d)=>n+routeDistance(d.activities.filter(a=>a.category==='sightseeing').map(a=>rows.find(p=>p.id===a.placeId)),rows.find(p=>p.id===result.hotelSuggestion?.id)),0);
@@ -170,7 +223,7 @@ export class TourPlannerService {
   public static async generateSmartItinerary(
     input: PlannerInput
   ): Promise<GeneratedItinerary> {
-    return this.generatePersonalizedItinerary(input);
+    return this.generatePersonalizedItinerary(input, { roadBudgetMs: 5000 }); // trang web chờ được lâu hơn công cụ của AI
   }
 
   /**
@@ -178,7 +231,7 @@ export class TourPlannerService {
    */
   public static async generatePersonalizedItinerary(
     rawInput: PlannerInput,
-    options?: { catalog: PlaceData[];allowEmptySightseeing?:boolean;omittedSlots?:ItineraryActivity['timeSlot'][];hybridCandidateIds?:string[] }
+    options?: { catalog?: PlaceData[];allowEmptySightseeing?:boolean;roadBudgetMs?:number;/** Tiền phòng tối đa cả chuyến, để tổng vừa ngân sách. */lodgingBudgetVnd?:number;/** Ưu tiên điểm miễn phí hoặc vé rẻ, quán bình dân. */thrifty?:boolean;omittedSlots?:ItineraryActivity['timeSlot'][];hybridCandidateIds?:string[] }
   ): Promise<GeneratedItinerary> {
     const input = validatePlannerInput(rawInput);
     const timeAware=input.planningVersion===TIME_AWARE_V2,policy=pacePolicy(input.pacing),dayCapacity=timeAware?policy.maxSightseeing:5;
@@ -211,7 +264,10 @@ export class TourPlannerService {
     // 1. Lấy tất cả dữ liệu địa điểm, nhà hàng và khách sạn
     // Internal service seam for request-scoped catalog constraints. HTTP never supplies catalog rows.
     const catalog = options?.catalog ?? await RecommendationRepository.getApprovedPlaces();
-    const allPlaces = catalog.filter(isPubliclyEligible).filter(p=>!timeAware||!input.excludedPlaceIds?.includes(p.id));
+    // Tín hiệu đánh giá thật của khách (nạp sẵn, 10 phút một lần); môi trường test không có cơ sở dữ liệu.
+    const signals = process.env.NODE_ENV === 'test' ? (cachedReviewSignals() ?? new Map()) : await reviewSignals();
+    // Chưa rõ vị trí thì không có tọa độ: không vẽ, không tính đường, không đoán.
+    const allPlaces = catalog.filter(isPubliclyEligible).filter(p=>!timeAware||!input.excludedPlaceIds?.includes(p.id)).map(withKnownPosition);
     const rawMandatoryIds = input.mandatoryPlaceIds ?? [];
     if (!Array.isArray(rawMandatoryIds)) {
       throw new HttpError(400, 'mandatoryPlaceIds phải là một danh sách Place ID.', 'INVALID_MANDATORY_PLACE_IDS');
@@ -251,9 +307,9 @@ export class TourPlannerService {
 
     // Tách riêng danh mục
     const destinationPlaces = allPlaces.filter((place) => matchesDestination(place, input.destinationCity));
-    const attractionCandidates = destinationPlaces.filter(
+    const attractionCandidates = uniqueSights(destinationPlaces.filter(
       (p) => p.category === 'tour' || p.category === 'attraction'
-    );
+    ), new Set(mandatoryIds));
     if (!attractionCandidates.length&&!options?.allowEmptySightseeing) {
       throw new HttpError(422,
         `Chưa đủ dữ liệu để tạo lịch trình tham quan tại ${input.destinationCity}: không có điểm tham quan hợp lệ. Hãy sửa yêu cầu hoặc chọn điểm đến khác rồi tạo lại.`,
@@ -282,7 +338,15 @@ export class TourPlannerService {
         dailyBudgetPerPerson: dailyBudgetPerPerson * 0.8,
       }
     );
-    const selectedHotel = mandatoryHotels[0] || recommendedHotels.find((result) => !mandatorySet.has(result.place.id))?.place;
+    const rooms = timeAware ? roomsFor(input) : 1;
+    const hotelChoices = recommendedHotels.map((result) => result.place).filter((place) => !mandatorySet.has(place.id));
+    const pickHotel = () => {
+      if (options?.lodgingBudgetVnd === undefined || !nightsCount) return hotelChoices[0];
+      const cap = options.lodgingBudgetVnd / nightsCount / rooms, priced = hotelChoices.filter((p) => p.catalogPriceAvailable !== false && Number(p.priceFrom) > 0);
+      // Vừa tiền thì lấy chỗ được gợi ý cao nhất; không chỗ nào vừa thì lấy chỗ rẻ nhất.
+      return priced.find((p) => Number(p.priceFrom) <= cap) ?? [...priced].sort((a, b) => Number(a.priceFrom) - Number(b.priceFrom))[0] ?? hotelChoices[0];
+    };
+    const selectedHotel = mandatoryHotels[0] || pickHotel();
 
     // 4. Phân cụm các điểm tham quan theo hướng/cụm địa lý (Angular Corridor + 2-opt TSP)
     let ranked=prioritizePlannerCandidates(recommendedAttractions.map(r=>r.place),options?.hybridCandidateIds);
@@ -291,11 +355,42 @@ export class TourPlannerService {
       const supports=(p:PlaceData)=>input.preferences.some(pref=>pref==='thien-nhien'?(p.highlights||[]).some(h=>/thiên nhiên|nature/i.test(h)):pref==='van-hoa'?(p.highlights||[]).some(h=>/văn hóa|lịch sử|culture|history/i.test(h)):false);
       ranked=[...ranked.filter(supports),...ranked.filter(p=>!supports(p))];
     }
+    const knownPrice = (place: PlaceData) => place.catalogPriceAvailable !== false && Number(place.priceFrom) > 0 ? Number(place.priceFrom) : undefined;
+    if (options?.thrifty) {
+      const cheap = (p: PlaceData) => (knownPrice(p) ?? ticketGuess(p.name) ?? 300_000) <= 80_000;
+      ranked = [...ranked.filter(cheap), ...ranked.filter((p) => !cheap(p))];
+    }
     const spotsToSchedule = [
       ...mandatoryAttractions,
       ...ranked.filter((place) => !mandatorySet.has(place.id)),
     ].slice(0, daysCount * dayCapacity);
-    const dailyClusters = GeoService.clusterPlacesIntoDays(spotsToSchedule, daysCount, selectedHotel);
+    let dailyClusters = GeoService.clusterPlacesIntoDays(spotsToSchedule, daysCount, selectedHotel);
+    // Cả chuyến chờ máy chủ tìm đường tối đa 2 giây (công cụ của AI chỉ có 4 giây); quá hạn thì dùng ước lượng.
+    const roadBudgetMs = options?.roadBudgetMs ?? 2000;
+    const roadDeadline = Date.now() + roadBudgetMs;
+    if (timeAware && daysCount > 1 && spotsToSchedule.length <= 24) {
+      const tripRoads = await loadRoadTimes([selectedHotel, ...spotsToSchedule], input.transportation, roadBudgetMs * 0.6, 25);
+      // Quỹ giờ từng ngày: trừ bữa ăn và nghỉ; ngày đến muộn hoặc về sớm ngắn hơn.
+      const available = dailyClusters.map((_, i) => {
+        const from = i === 0 && input.arrivalTime ? Math.max(policy.start, timeMinute(input.arrivalTime)) : policy.start;
+        const to = Math.min(1065, i === daysCount - 1 && input.departureTime ? timeMinute(input.departureTime) : policy.end); // trời tối: chỉ còn hợp với điểm buổi tối
+        const meals = [720, 1110].reduce((n, meal) => n + Math.max(0, Math.min(to, meal + 75) - Math.max(from, meal)), 0);
+        return Math.max(60, to - from - meals - policy.rest - 45); // 45 phút hao hụt vì lịch bị bữa trưa cắt đôi
+      });
+      const legs = { leg: (from: any, to: any) => tripRoads?.leg(from, to) ?? (validCoordinate(from) && validCoordinate(to)
+        ? { meters: 0, seconds: 60 * GeoService.estimateTravelTimeMinutes(GeoService.calculateHaversineDistance(from, to), input.transportation) } : undefined) };
+      if (tripRoads || new Set(available).size > 1) dailyClusters = regroupDaysByRoad(dailyClusters, legs, selectedHotel,
+        { minutes: place => visitMinutes(place, input.startDate), available, maxPerDay: dayCapacity, evening: place => visitTraits(place, input.startDate).night,
+          eveningMinutes: dailyClusters.map((_, i) => Math.max(0, (i === daysCount - 1 && input.departureTime ? Math.min(policy.end, timeMinute(input.departureTime)) : policy.end) - 1185)) });
+      // Điểm có hoạt động cuối tuần (như phun lửa) thì đổi trọn ngày đó với một ngày cuối tuần cùng quỹ giờ.
+      const isWeekend = (i: number) => [0, 6].includes(new Date(Date.parse(input.startDate + 'T00:00:00Z') + i * 86_400_000).getUTCDay());
+      const wantsWeekend = (day: PlaceData[]) => day.some(place => visitTraits(place, input.startDate).weekend);
+      dailyClusters.forEach((day, i) => {
+        if (isWeekend(i) || !wantsWeekend(day)) return;
+        const other = dailyClusters.findIndex((candidate, j) => isWeekend(j) && available[j] === available[i] && !wantsWeekend(candidate));
+        if (other >= 0) [dailyClusters[i], dailyClusters[other]] = [dailyClusters[other], dailyClusters[i]];
+      });
+    }
 
     // 5. Gợi ý nhà hàng "ăn ngon + tiện đường" cho từng bữa ăn
     const recommendedRestaurants = RecommendationService.recommendPlaces(
@@ -306,14 +401,19 @@ export class TourPlannerService {
         dailyBudgetPerPerson: dailyBudgetPerPerson * 0.35,
       }
     ).map((result) => result.place);
+    const mealPlaces = recommendedRestaurants.filter((place) => !mandatorySet.has(place.id) && !(options?.thrifty && (knownPrice(place) ?? 0) > 120_000));
+    const properMeals = timeAware ? mealPlaces.filter((place) => !isSnackOnly(place.name) && coordinateBasis(place) !== 'UNVERIFIED') : [];
     const restaurantsToSchedule = [
       ...mandatoryRestaurants,
-      ...recommendedRestaurants.filter((place) => !mandatorySet.has(place.id)),
+      ...(properMeals.length >= Math.min(6, daysCount * 2) ? properMeals : mealPlaces),
     ];
 
     // Gán trước các nhà hàng bắt buộc vào ngày có cụm tham quan gần nhất
     const mandatoryLunchByDay = new Map<number, PlaceData>();
     const usedRestaurantIds = new Set<string>();
+    let lastRestaurantId: string | undefined;
+    let lastDish = '';
+    const restaurantMeals = new Map<string, number>();
     const dayCentroids = dailyClusters.map((cluster) => {
       const valid = cluster.filter((p) => validCoordinate(p));
       if (valid.length > 0) return GeoService.calculateCentroid(valid);
@@ -349,7 +449,13 @@ export class TourPlannerService {
     ): { place: PlaceData | null; distanceKm: number | null } => {
       if (!restaurantsToSchedule.length) return { place: null, distanceKm: null };
       const unused = restaurantsToSchedule.filter((r) => !usedRestaurantIds.has(r.id));
-      const pool = unused.length ? unused : restaurantsToSchedule;
+      const nearest = (rows: PlaceData[]) => Math.min(Infinity, ...rows.filter((r) => validCoordinate(r)).map((r) => GeoService.calculateHaversineDistance(anchor!, r)));
+      // Quán mới mà phải chạy xa hơn hẳn thì thà ăn lại quán gần đã chọn bữa trước.
+      const farOnly = timeAware && !!anchor && unused.length > 0 && nearest(unused) > 10 && nearest(restaurantsToSchedule) + 8 < nearest(unused);
+      // Không ăn hai bữa liền hoặc quá hai bữa cả chuyến ở một quán; hết quán thì để khách tự chọn gần điểm đang đứng.
+      const others = restaurantsToSchedule.filter((r) => r.id !== lastRestaurantId && (restaurantMeals.get(r.id) || 0) < 2);
+      const pool = unused.length && !farOnly ? unused : timeAware ? others : restaurantsToSchedule;
+      if (!pool.length) return { place: null, distanceKm: null };
 
       if (!anchor) {
         const chosen = pool[fallbackIndex % pool.length];
@@ -375,8 +481,10 @@ export class TourPlannerService {
         else proximityScore = 0.3 / (1 + (dist - 10) / 5);
 
         // Điểm "ăn ngon": kết hợp rating, độ phổ biến, thứ hạng recommendation và độ phù hợp bữa chính
-        const ratingNorm = Math.min(1, Math.max(0, ((candidate.rating ?? 4.2) - 3.0) / 2.0));
-        const reviewBoost = Math.min(1, Math.log10((candidate.reviewCount ?? 20) + 1) / 3);
+        const signal = signals.get(candidate.id);
+        // Có đánh giá thật: dùng điểm sao thật, tỷ lệ chê và lời khen món ngon/giá hợp lý.
+        const ratingNorm = signal ? reviewQuality(signal, candidate.rating, candidate.reviewCount) : Math.min(1, Math.max(0, ((candidate.rating ?? 4.2) - 3.0) / 2.0));
+        const reviewBoost = signal ? Math.min(1, Math.log10(signal.count + 1) / 2 * 0.6 + (topicShare(signal, 'tasty') + topicShare(signal, 'value')) * 0.4) : Math.min(1, Math.log10((candidate.reviewCount ?? 20) + 1) / 3);
         const rankIdx = rankLookup.get(candidate.id) ?? pool.length;
         const rankNorm = 1 - rankIdx / Math.max(restaurantsToSchedule.length, 1);
         const nameLower = normalizedText(candidate.name);
@@ -385,7 +493,8 @@ export class TourPlannerService {
         const mealFitPenalty = isCafeOnly ? -0.35 : 0;
         const qualityScore = 0.5 * ratingNorm + 0.2 * reviewBoost + 0.3 * rankNorm;
 
-        const score = 0.62 * proximityScore + 0.38 * qualityScore + mealFitPenalty;
+        const repeatPenalty = timeAware && lastDish && dishOf(candidate.name) === lastDish ? -0.25 : 0;
+        const score = 0.62 * proximityScore + 0.38 * qualityScore + mealFitPenalty + repeatPenalty;
         if (score > bestScore) {
           bestScore = score;
           best = candidate;
@@ -394,7 +503,41 @@ export class TourPlannerService {
       }
 
       usedRestaurantIds.add(best.id);
+      lastRestaurantId = best.id;
+      lastDish = dishOf(best.name);
       return { place: best, distanceKm: bestDist };
+    };
+
+    /** Lý do chọn quán từ đánh giá thật: sao, số đánh giá, điều khách khen. */
+    const mealReason = (r: PlaceData) => {
+      const sig = signals.get(r.id), praise = praiseText(sig);
+      return sig ? `Quán được khách chấm ${starsText(sig)}${praise ? `, hay khen ${praise}` : ''}.` : `Quán ngon được đánh giá cao${r.rating ? ` (${Number(r.rating).toFixed(1)}★)` : ''}.`;
+    };
+    /**
+     * Sau khi xếp giờ: bữa ăn nào bắt đi vòng (quán lệch khỏi đường giữa điểm trước và điểm sau trên 1,5 km)
+     * thì tìm quán chưa dùng, chất lượng không kém hơn nhiều, nằm thuận đường hơn hẳn.
+     */
+    const mealDetourSwaps = (rows: ItineraryActivity[]) => {
+      const swaps = new Map<string, PlaceData>(), d = (x: any, y: any) => GeoService.calculateHaversineDistance(x, y);
+      const hotelPoint = validCoordinate(selectedHotel) ? selectedHotel : undefined, taken = new Set(rows.filter(a => a.category === 'food').map(a => a.placeId));
+      const quality = (p: PlaceData) => reviewQuality(signals.get(p.id), p.rating, p.reviewCount);
+      rows.forEach((a, i) => {
+        if (a.category !== 'food' || !a.placeId || mandatorySet.has(a.placeId) || !validCoordinate(a)) return;
+        const prev = [...rows.slice(0, i)].reverse().find(x => x.category !== 'hotel' && validCoordinate(x)) ?? hotelPoint;
+        const next = rows.slice(i + 1).find(x => x.category !== 'hotel' && validCoordinate(x)) ?? hotelPoint;
+        if (!prev || !next) return;
+        const detour = (p: any) => d(prev, p) + d(p, next) - d(prev, next), now = detour(a);
+        if (now < 1) return;
+        const current = allPlaces.find(p => p.id === a.placeId);
+        const floor = current ? quality(current) - 0.15 : 0;
+        const best = restaurantsToSchedule
+          .filter(r => validCoordinate(r) && !taken.has(r.id) && !usedRestaurantIds.has(r.id) && ![...swaps.values()].includes(r) && !isSnackOnly(r.name) && coordinateBasis(r) !== 'UNVERIFIED' && !(options?.thrifty && (knownPrice(r) ?? 0) > 120_000))
+          .map(r => ({ r, det: detour(r), q: quality(r) }))
+          .filter(x => x.det <= Math.max(0.6, now * 0.55) && x.q >= floor)
+          .sort((x, y) => (y.q - y.det * 0.08) - (x.q - x.det * 0.08))[0];
+        if (best) swaps.set(a.placeId, best.r);
+      });
+      return swaps;
     };
 
     // 5. Xây dựng chi tiết từng ngày (Morning, Lunch, Afternoon, Dinner)
@@ -423,7 +566,7 @@ export class TourPlannerService {
           id: `act-${dayNumber}-morning`,
           placeId: morningSpot.id,
           timeSlot: 'morning',
-          title: `Khám phá ${morningSpot.name}`,
+          title: timeAware ? morningSpot.name : `Khám phá ${morningSpot.name}`,
           description: morningSpot.summary || 'Tham quan và trải nghiệm văn hóa cảnh quan đặc sắc.',
           category: 'sightseeing',
           durationMinutes: 90,
@@ -448,7 +591,7 @@ export class TourPlannerService {
           id: `act-${dayNumber}-morning2`,
           placeId: lateMorningSpot.id,
           timeSlot: 'morning',
-          title: `Tham quan ${lateMorningSpot.name}`,
+          title: timeAware ? lateMorningSpot.name : `Tham quan ${lateMorningSpot.name}`,
           description: lateMorningSpot.summary || 'Khám phá thêm điểm nhấn nổi bật vào buổi sáng.',
           category: 'sightseeing',
           durationMinutes: 90,
@@ -476,7 +619,8 @@ export class TourPlannerService {
                 : null,
           }
         : pickSmartRestaurant(lunchAnchor, dayIdx * 2);
-      const lunchRestaurant = lunchPick.place;
+      let lunchRestaurant = lunchPick.place;
+      if (pinnedLunch) lastRestaurantId = pinnedLunch.id;
       const lunchEstimate = priceEstimate(lunchRestaurant, 150000, 'người lớn quy đổi/bữa trưa');
       const lunchCost = groupCost(lunchEstimate.amount);
       activities.push({
@@ -495,7 +639,7 @@ export class TourPlannerService {
         recommendationReason: lunchRestaurant && mandatorySet.has(lunchRestaurant.id)
           ? 'Nhà hàng bắt buộc do bạn chọn từ trang chi tiết.'
           : lunchRestaurant && lunchPick.distanceKm !== null
-            ? `Quán ngon được đánh giá cao${lunchRestaurant.rating ? ` (${Number(lunchRestaurant.rating).toFixed(1)}★)` : ''}, thuận đường chỉ cách cụm tham quan ~${lunchPick.distanceKm.toFixed(1)} km.`
+            ? `${mealReason(lunchRestaurant)} Thuận đường, cách cụm tham quan ~${lunchPick.distanceKm.toFixed(1)} km.`
             : 'Địa điểm ăn uống nổi tiếng có thật tại điểm đến.',
       });
       dayCost += lunchCost;
@@ -509,7 +653,7 @@ export class TourPlannerService {
           id: `act-${dayNumber}-afternoon`,
           placeId: afternoonSpot.id,
           timeSlot: 'afternoon',
-          title: `Check-in ${afternoonSpot.name}`,
+          title: timeAware ? afternoonSpot.name : `Check-in ${afternoonSpot.name}`,
           description: afternoonSpot.summary || 'Trải nghiệm buổi chiều thư giãn, chụp ảnh lưu niệm.',
           category: 'sightseeing',
           durationMinutes: 90,
@@ -534,7 +678,7 @@ export class TourPlannerService {
           id: `act-${dayNumber}-afternoon2`,
           placeId: lateAfternoonSpot.id,
           timeSlot: 'afternoon',
-          title: `Thư giãn & ngắm cảnh ${lateAfternoonSpot.name}`,
+          title: timeAware ? lateAfternoonSpot.name : `Thư giãn & ngắm cảnh ${lateAfternoonSpot.name}`,
           description: lateAfternoonSpot.summary || 'Đón hoàng hôn dịu mát và tận hưởng không khí buổi chiều.',
           category: 'sightseeing',
           durationMinutes: 90,
@@ -553,7 +697,7 @@ export class TourPlannerService {
       // Buổi tối: Ăn tối tại nhà hàng / quán ăn ngon thuận đường gần điểm chiều/tối hoặc khách sạn (18:30 – 19:45)
       const dinnerAnchor = computeAnchor([lateAfternoonSpot || afternoonSpot || morningSpot, daySpots[4], selectedHotel]);
       const dinnerPick = pickSmartRestaurant(dinnerAnchor, dayIdx * 2 + 1);
-      const dinnerRestaurant = dinnerPick.place;
+      let dinnerRestaurant = dinnerPick.place;
       const dinnerEstimate = priceEstimate(dinnerRestaurant, 200000, 'người lớn quy đổi/bữa tối');
       const dinnerCost = groupCost(dinnerEstimate.amount);
       activities.push({
@@ -584,7 +728,7 @@ export class TourPlannerService {
           id: `act-${dayNumber}-evening`,
           placeId: eveningSpot.id,
           timeSlot: 'evening',
-          title: `Khám phá ${eveningSpot.name}`,
+          title: timeAware ? eveningSpot.name : `Khám phá ${eveningSpot.name}`,
           description: eveningSpot.summary || 'Trải nghiệm không gian đặc sắc và check-in lưu niệm tại điểm đến.',
           category: 'sightseeing',
           durationMinutes: 90,
@@ -641,9 +785,32 @@ export class TourPlannerService {
 
       if(timeAware){
         activities=activities.filter(a=>!options?.omittedSlots?.includes(a.timeSlot));
-        const scheduled=schedulePlannerDay(activities,allPlaces,input,dayIdx,daysCount,mandatorySet,selectedHotel);activities=scheduled.activities;for(const activity of activities)if(activity.imageUrl==null)delete activity.imageUrl;travelWindow=scheduled.window;scheduleWarnings.push(...scheduled.warnings);route.beforeKm=route.beforeKm===null||scheduled.route.beforeKm===null?null:route.beforeKm+scheduled.route.beforeKm;route.afterKm=route.afterKm===null||scheduled.route.afterKm===null?null:route.afterKm+scheduled.route.afterKm;
+        const roads=await loadRoadTimes([selectedHotel,...activities.map(a=>allPlaces.find(p=>p.id===a.placeId))],input.transportation,Math.min(1200,roadDeadline-Date.now()));
+        let scheduled=schedulePlannerDay(activities,allPlaces,input,dayIdx,daysCount,mandatorySet,selectedHotel,false,roads);
+        // Quán ăn được chọn theo thứ tự điểm ban đầu; bộ xếp giờ có thể đảo thứ tự nên quán bị lệch tuyến (đi rồi quay lại).
+        // Đổi sang quán ngon tương đương nằm thuận đường giữa hai điểm liền kề, rồi xếp giờ lại; chỉ giữ khi đường ngắn hơn.
+        const swaps=mealDetourSwaps(scheduled.activities);
+        if(swaps.size){
+          const retry=activities.map(a=>{const r=a.placeId&&swaps.get(a.placeId);if(!r)return a;const kind=a.title.split(' – ')[0];return{...a,placeId:r.id,title:`${kind} – ${r.name}`,description:r.summary||a.description,latitude:r.latitude,longitude:r.longitude,imageUrl:r.heroImage,recommendationReason:mealReason(r)};});
+          const roads2=await loadRoadTimes([selectedHotel,...retry.map(a=>allPlaces.find(p=>p.id===a.placeId))],input.transportation,Math.max(0,Math.min(800,roadDeadline-Date.now())));
+          try{
+            const second=schedulePlannerDay(retry,allPlaces,input,dayIdx,daysCount,mandatorySet,selectedHotel,false,roads2??roads);
+            const len=(rows:ItineraryActivity[])=>routeDistance([...rows.filter(validCoordinate),...(validCoordinate(selectedHotel)?[selectedHotel]:[])],selectedHotel);
+            const lost=(day:typeof scheduled)=>day.activities.filter(a=>a.category==='sightseeing').length;
+            if(lost(second)>=lost(scheduled)&&len(second.activities)+0.3<len(scheduled.activities)){
+              scheduled=second;
+              for(const [oldId,r] of swaps){if(!mandatorySet.has(oldId))usedRestaurantIds.delete(oldId);usedRestaurantIds.add(r.id);if(lunchRestaurant?.id===oldId)lunchRestaurant=r;if(dinnerRestaurant?.id===oldId)dinnerRestaurant=r;}
+            }
+          }catch(error){if(!(error instanceof HttpError))throw error;}
+        }
+        activities=scheduled.activities;
+        // Ghi nhận quán thực sự được xếp: quán bị bỏ vì xa vẫn còn dùng được cho ngày khác.
+        const eaten=activities.filter(a=>a.category==='food').map(a=>a.placeId);
+        for(const pick of [lunchRestaurant,dinnerRestaurant])if(pick){if(eaten.includes(pick.id))restaurantMeals.set(pick.id,(restaurantMeals.get(pick.id)||0)+1);else if(!restaurantMeals.has(pick.id)&&!mandatorySet.has(pick.id))usedRestaurantIds.delete(pick.id);}
+        lastRestaurantId=eaten[eaten.length-1];
+        for(const activity of activities)if(activity.imageUrl==null)delete activity.imageUrl;travelWindow=scheduled.window;scheduleWarnings.push(...scheduled.warnings);route.beforeKm=route.beforeKm===null||scheduled.route.beforeKm===null?null:route.beforeKm+scheduled.route.beforeKm;route.afterKm=route.afterKm===null||scheduled.route.afterKm===null?null:route.afterKm+scheduled.route.afterKm;
         for(const a of activities)if(a.category==='sightseeing'||a.category==='food'){
-          const place=allPlaces.find(p=>p.id===a.placeId),fallback=a.category==='sightseeing'?300000:a.timeSlot==='dinner'?200000:150000;
+          const place=allPlaces.find(p=>p.id===a.placeId),fallback=a.category==='sightseeing'?ticketGuess(place?.name)??300000:options?.thrifty?(a.timeSlot==='dinner'?120000:90000):a.timeSlot==='dinner'?200000:150000;
           const estimate=priceEstimate(place,fallback,a.category==='sightseeing'?'người lớn quy đổi/lượt tham quan':'người lớn quy đổi/bữa ăn');a.estimatedCostVND=groupCost(estimate.amount);a.costSource=estimate.source;
         }
         dayCost=activities.reduce((sum,a)=>sum+a.estimatedCostVND,0);
@@ -651,9 +818,9 @@ export class TourPlannerService {
       // One estimated room for the group; only the first N-1 days have a night.
       // priceFrom has no reliable room/night unit yet; disclose the assumption.
       const lodgingNights = dayIdx < nightsCount ? 1 : 0;
-      const lodgingEstimate = priceEstimate(selectedHotel, 400000, 'nhóm/đêm (1 phòng giả định)');
+      const lodgingEstimate = priceEstimate(selectedHotel, 400000, `phòng/đêm, ${rooms} phòng giả định`);
       const lodgingEstimatedCostVND = lodgingNights
-        ? Math.round(lodgingEstimate.amount)
+        ? Math.round(lodgingEstimate.amount * rooms)
         : 0;
       if (!Number.isSafeInteger(lodgingEstimatedCostVND)) {
         throw new HttpError(400, 'Chi phí lưu trú vượt giới hạn tính toán an toàn.', 'PLANNER_COST_LIMIT_EXCEEDED');
@@ -676,7 +843,7 @@ export class TourPlannerService {
       days.push({
         dayNumber,
         date: dateStr,
-        themeTitle: `Ngày ${dayNumber}: Khám phá văn hóa & danh thắng ${timeAware?(resolveLocation(input.destinationCity)?.catalogName||input.destinationCity):input.destinationCity}`,
+        themeTitle: dayTheme(dayNumber, activities, timeAware ? allPlaces : [], timeAware?(resolveLocation(input.destinationCity)?.catalogName||input.destinationCity):input.destinationCity),
         activities,
         dayEstimatedCostVND: dayCost,
         lodgingNights,
@@ -705,7 +872,7 @@ export class TourPlannerService {
     }
 
     const selectedPlaceIds = [...new Set(days.flatMap((day) =>
-      day.activities.map((activity) => activity.placeId).filter((id): id is string => Boolean(id))
+      day.activities.filter((activity) => activity.category !== 'leisure').map((activity) => activity.placeId).filter((id): id is string => Boolean(id))
     ))];
     const missingMandatory = mandatoryIds.filter((id) => !selectedPlaceIds.includes(id));
     if (missingMandatory.length) {
@@ -729,7 +896,7 @@ export class TourPlannerService {
       costAssumptions: [
         'Mọi khoản activity, tổng ngày và tổng chuyến là VND cho cả nhóm, làm tròn từng khoản đến 1 VND; ngân sách cũng cho cả nhóm.',
         'Ước tính hoạt động/ăn uống quy đổi mỗi người lớn = 1, trẻ em = 0,7; đây là giả định lập kế hoạch, không phải chính sách giá của nhà cung cấp.',
-        'priceFrom chưa có đơn vị và sức chứa đáng tin cậy. Tạm ước tính một phòng cho cả nhóm mỗi đêm; không bảo đảm đủ chỗ hoặc đúng giá phòng/đêm.',
+        `priceFrom chưa có đơn vị và sức chứa đáng tin cậy. Tạm ước tính ${rooms === 1 ? 'một phòng' : `${rooms} phòng (hai người lớn một phòng)`} cho cả nhóm mỗi đêm; không bảo đảm đủ chỗ hoặc đúng giá phòng/đêm.`,
         'Lưu trú dùng priceFrom khách sạn, thiếu giá dùng 400.000đ/nhóm/đêm; chỉ tính N−1 đêm. Phí này tách khỏi activity khách sạn có giá 0đ.',
         'Tham quan dùng priceFrom, thiếu giá tạm tính 300.000đ/người lớn quy đổi/lượt. Bữa trưa dùng priceFrom nhà hàng, thiếu giá tạm tính 150.000đ; bữa tối tạm tính 200.000đ/người lớn quy đổi. Nguồn giả định: định mức planner T11-B trong source, chưa khảo sát giá thị trường; xem nhãn từng khoản. Giá 0 được giữ nguyên; không cắt giá theo ngân sách.',
         'Chưa bao gồm vé máy bay/tàu, chi phí chặng khởi hành hoặc giá vận chuyển thực tế; tổng này không phải giá trọn gói hay bảo đảm đủ ngân sách.',
@@ -743,7 +910,7 @@ export class TourPlannerService {
       ...assessPlannerBudget(input.totalBudget, totalTripEstimatedCost),
       budgetAdvice,
       days,
-      summary: timeAware?`Nhịp ${input.pacing==='relaxed'?'nghỉ dưỡng':input.pacing==='packed'?'khám phá nhiều':'cân bằng'}; thời gian và di chuyển chỉ là ước tính. Chưa xác minh đường bộ, thời tiết, còn chỗ hoặc chi phí liên tỉnh.`:`Hành trình ${daysCount} ngày theo tiêu chí đã chọn. Nhịp cân bằng: tối đa 2 điểm tham quan/ngày, không tính bữa ăn. ETA giữa các điểm bằng ${input.transportation === 'motorbike' ? 'xe máy' : 'ô tô'} là ước lượng từ khoảng cách Haversine, không phải tuyến đường bộ hoặc thời gian thực; chưa tính chặng và chi phí liên tỉnh.`,
+      summary: timeAware?`Nhịp ${input.pacing==='relaxed'?'nghỉ dưỡng':input.pacing==='packed'?'khám phá nhiều':'cân bằng'}; ${days.some(d=>d.activities.some(a=>a.transitBasis==='ROAD_NETWORK_ETA'))?'thứ tự và giờ di chuyển tính theo đường bộ, chưa tính kẹt xe. Chưa xác minh':'thời gian và di chuyển chỉ là ước tính. Chưa xác minh đường bộ,'} thời tiết, còn chỗ hoặc chi phí liên tỉnh.`:`Hành trình ${daysCount} ngày theo tiêu chí đã chọn. Nhịp cân bằng: tối đa 2 điểm tham quan/ngày, không tính bữa ăn. ETA giữa các điểm bằng ${input.transportation === 'motorbike' ? 'xe máy' : 'ô tô'} là ước lượng từ khoảng cách Haversine, không phải tuyến đường bộ hoặc thời gian thực; chưa tính chặng và chi phí liên tỉnh.`,
       hotelSuggestion: selectedHotel,
       selectedPlaceIds,
       createdAt: new Date().toISOString(),

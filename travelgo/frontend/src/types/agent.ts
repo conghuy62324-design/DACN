@@ -11,6 +11,14 @@ export interface AgentError { status: number; code?: string; canceled?: boolean;
 export interface AgentPlace {
   id: string; name: string; category?: string; city?: string; province?: string;
   priceFrom: number | null; catalogPriceAvailable: boolean;
+  latitude?: number | null; longitude?: number | null; heroImage?: string;
+}
+/** Chi phí trọn chuyến cho cả nhóm, tính ở backend. */
+export interface TripCost {
+  total: number; low: number; high: number; perPerson: number; budget: number | null; overBudget: number;
+  lines: { key: string; label: string; vnd: number; note: string }[];
+  alternatives: { label: string; vnd: number; hours: number; chosen: boolean }[];
+  tips: string[]; assumptions: string[];
 }
 export type AgentItinerary = Omit<GeneratedItinerary, 'hotelSuggestion'> & { hotelSuggestion?: AgentPlace };
 export type AgentResult = {
@@ -19,6 +27,7 @@ export type AgentResult = {
   type: 'itinerary'; source: 'TourPlannerService'; itinerary: AgentItinerary; warnings: string[];
   cost: { currency: 'VND'; basis: 'GROUP_VND_V1'; estimated: number; budget: number;
     budgetStatus: 'within_budget' | 'over_budget'; overBudget: number };
+  tripCost?: TripCost;
 };
 interface AgentBase {
   reply: string; history: AgentMessage[]; historyTruncated: boolean;

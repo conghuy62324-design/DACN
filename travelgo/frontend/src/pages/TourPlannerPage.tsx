@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { LocationCombobox } from '../components/common/LocationCombobox';
 import { ItineraryExportModal } from '../components/common/ItineraryExportModal';
-import { GodyPlannerSplitView, recalculateDaySchedule } from '../components/planner/GodyPlannerSplitView';
+import { GodyPlannerSplitView } from '../components/planner/GodyPlannerSplitView';
 import { TourService } from '../services/tourService';
 import { TripService } from '../services/tripService';
 import { PlaceService } from '../services/placeService';
@@ -172,11 +172,7 @@ export const TourPlannerPage: React.FC = () => {
       };
 
       const result = await TourService.planItinerary(input);
-      const recalculated: GeneratedItinerary = {
-        ...result,
-        days: (result.days || []).map((d) => recalculateDaySchedule(d)),
-      };
-      setItinerary(recalculated);
+      setItinerary({ ...result, transportation: result.transportation ?? modeSelection.transportation });
     } catch (err: any) {
       console.error('Failed to generate smart itinerary:', err);
       setGenerationError(
@@ -586,6 +582,7 @@ export const TourPlannerPage: React.FC = () => {
         ) : (
           /* STEP 2: INTERACTIVE GODY SPLIT-VIEW (DRAG-AND-DROP + AUTO TIME RECALC + ADD PLACE + MAP) */
           <GodyPlannerSplitView
+            key={itinerary.id}
             itinerary={itinerary}
             catalogPlaces={catalogPlaces}
             onChangeItinerary={(next) => setItinerary(next)}

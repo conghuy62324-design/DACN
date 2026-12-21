@@ -31,6 +31,10 @@ const COLOR_THEMES = [
   { name: 'Tím Mộng Mơ', hex: '#8b5cf6', hover: '#a78bfa' },
 ];
 
+/** Vị trí các đảo chính, quy từ kinh vĩ độ sang hệ tọa độ của hình bản đồ. */
+const HOANG_SA = [[540.8, 369.6], [504.1, 385.1], [483.6, 424.1], [560.5, 378.3], [499.2, 389.6], [537.4, 362], [508.7, 389.6]];
+const TRUONG_SA = [[519.8, 787.8], [641, 647], [642.8, 710.3], [648.5, 700.7], [641, 725.2], [507.2, 786.5], [570.1, 825.7], [609.3, 771.4], [623.4, 779.9], [642.8, 700.4]];
+
 const LOCAL_KEY = 'hugo_my_travel_map_v1';
 
 interface LogicalProvince {
@@ -409,92 +413,52 @@ export const MyTravelMapPage: React.FC = () => {
                 role="img"
                 aria-label={`Bản đồ Việt Nam ${totalCount} tỉnh thành`}
               >
-                {/* All 63 province polygons (grouped seamlessly when mode === '34') */}
-                <g>
-                  {VIETNAM_PROVINCES.map((prov) => {
-                    const logicalKey = mode === '34' ? prov.province34Id : prov.id;
-                    const lp = provinceByKey.get(logicalKey)!;
-                    const visited = isLogicalVisited(lp);
-                    const wishlist = isLogicalWishlist(lp);
-                    const isHovered = hoveredKey === logicalKey;
-                    const isSelected = selectedProvince?.key === logicalKey;
+                {/* Mỗi tỉnh là một nhóm hình: viền ngoài vẽ trước, phần tô vẽ sau nên ranh giới tỉnh cũ bên trong không hiện ra */}
+                {logicalProvinces.map((lp) => {
+                  const visited = isLogicalVisited(lp);
+                  const isHovered = hoveredKey === lp.key;
+                  const isSelected = selectedProvince?.key === lp.key;
+                  const fill = visited ? mapColor : isLogicalWishlist(lp) ? '#fcd34d' : isHovered ? activeTheme.hover : '#a3a8b0';
+                  const shapes = VIETNAM_PROVINCES.filter((prov) => lp.memberIds.includes(prov.id));
+                  return (
+                    <g
+                      key={lp.key}
+                      data-province={lp.key}
+                      className="cursor-pointer"
+                      strokeLinejoin="round"
+                      onMouseEnter={() => setHoveredKey(lp.key)}
+                      onMouseLeave={() => setHoveredKey((cur) => (cur === lp.key ? null : cur))}
+                      onClick={() => toggleProvinceVisited(lp, true)}
+                    >
+                      <title>{lp.name}</title>
+                      {shapes.map((prov) => (
+                        <path key={prov.id} d={prov.d} fill="none" stroke={isSelected ? '#0f172a' : '#ffffff'} strokeWidth={isSelected ? 3.4 : 2.2} />
+                      ))}
+                      {shapes.map((prov) => (
+                        <path key={prov.id} d={prov.d} fill={fill} stroke={fill} strokeWidth={0.7} opacity={isHovered && visited ? 0.88 : 1} className="transition-colors duration-150" />
+                      ))}
+                    </g>
+                  );
+                })}
 
-                    const fill = visited
-                      ? mapColor
-                      : wishlist
-                        ? '#fcd34d'
-                        : isHovered
-                          ? activeTheme.hover
-                          : '#a3a8b0';
-
-                    return (
-                      <path
-                        key={prov.id}
-                        d={prov.d}
-                        fill={fill}
-                        fillOpacity={isHovered && visited ? 0.88 : 1}
-                        stroke={isSelected ? '#0f172a' : '#ffffff'}
-                        strokeWidth={isSelected ? 1.8 : 0.85}
-                        strokeLinejoin="round"
-                        className="cursor-pointer transition-colors duration-150"
-                        onMouseEnter={() => setHoveredKey(logicalKey)}
-                        onMouseLeave={() => setHoveredKey((cur) => (cur === logicalKey ? null : cur))}
-                        onClick={() => toggleProvinceVisited(lp, true)}
-                      >
-                        <title>{lp.name}</title>
-                      </path>
-                    );
-                  })}
-                </g>
-
-                {/* Quần đảo Hoàng Sa (Việt Nam) */}
+                {/* Quần đảo Hoàng Sa, thuộc thành phố Đà Nẵng */}
                 <g className="pointer-events-none">
-                  <circle cx="468" cy="378" r="3" fill="#94a3b8" />
-                  <circle cx="480" cy="370" r="2.5" fill="#94a3b8" />
-                  <circle cx="492" cy="382" r="2" fill="#94a3b8" />
-                  <circle cx="475" cy="390" r="2.2" fill="#94a3b8" />
-                  <circle cx="498" cy="373" r="1.8" fill="#94a3b8" />
-                  <circle cx="462" cy="386" r="1.8" fill="#94a3b8" />
-                  <text
-                    x="480"
-                    y="409"
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontWeight="700"
-                    fill="#334155"
-                    letterSpacing="0.3"
-                  >
+                  {HOANG_SA.map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r="2" fill="#64748b" />)}
+                  <text x="523.8" y="446" textAnchor="middle" fontSize="10" fontWeight="700" fill="#334155" letterSpacing="0.3">
                     QUẦN ĐẢO HOÀNG SA
                   </text>
-                  <text x="480" y="422" textAnchor="middle" fontSize="9" fontWeight="600" fill="#64748b">
+                  <text x="523.8" y="458" textAnchor="middle" fontSize="9" fontWeight="600" fill="#64748b">
                     (VIỆT NAM)
                   </text>
                 </g>
 
-                {/* Quần đảo Trường Sa (Việt Nam) */}
+                {/* Quần đảo Trường Sa, thuộc tỉnh Khánh Hòa */}
                 <g className="pointer-events-none">
-                  <circle cx="515" cy="610" r="2.6" fill="#94a3b8" />
-                  <circle cx="534" cy="602" r="2.4" fill="#94a3b8" />
-                  <circle cx="552" cy="615" r="2.2" fill="#94a3b8" />
-                  <circle cx="526" cy="628" r="2.5" fill="#94a3b8" />
-                  <circle cx="545" cy="638" r="2.1" fill="#94a3b8" />
-                  <circle cx="566" cy="628" r="2" fill="#94a3b8" />
-                  <circle cx="510" cy="645" r="1.9" fill="#94a3b8" />
-                  <circle cx="536" cy="656" r="2.2" fill="#94a3b8" />
-                  <circle cx="558" cy="652" r="1.8" fill="#94a3b8" />
-                  <circle cx="576" cy="644" r="1.8" fill="#94a3b8" />
-                  <text
-                    x="542"
-                    y="678"
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontWeight="700"
-                    fill="#334155"
-                    letterSpacing="0.3"
-                  >
+                  {TRUONG_SA.map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r="2" fill="#64748b" />)}
+                  <text x="585" y="848" textAnchor="middle" fontSize="10" fontWeight="700" fill="#334155" letterSpacing="0.3">
                     QUẦN ĐẢO TRƯỜNG SA
                   </text>
-                  <text x="542" y="691" textAnchor="middle" fontSize="9" fontWeight="600" fill="#64748b">
+                  <text x="585" y="860" textAnchor="middle" fontSize="9" fontWeight="600" fill="#64748b">
                     (VIỆT NAM)
                   </text>
                 </g>
@@ -779,7 +743,7 @@ export const MyTravelMapPage: React.FC = () => {
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700 cursor-pointer"
             >
               <Palette className="h-4 w-4" />
-              {mode === '34' ? 'Bản 63 tỉnh thành' : 'Bản 34 tỉnh thành'}
+              {mode === '34' ? 'Xem 63 tỉnh cũ (trước 7/2025)' : 'Về 34 tỉnh, thành hiện hành'}
             </button>
 
             <button

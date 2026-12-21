@@ -1,0 +1,17 @@
+// Ô tô ở Việt Nam: tốc độ trung bình thực tế thấp hơn mặc định của GraphHopper. Chưa tính kẹt xe.
+{
+  "distance_influence": 70,
+  "priority": [
+    { "if": "!car_access", "multiply_by": "0" },
+    { "if": "road_access == PRIVATE || road_access == DESTINATION", "multiply_by": "0.1" }
+  ],
+  "speed": [
+    { "if": "true", "limit_to": "car_average_speed" },
+    { "if": "road_class == MOTORWAY", "limit_to": "85" },
+    { "else_if": "road_class == TRUNK", "limit_to": "55" },
+    { "else_if": "road_class == PRIMARY", "limit_to": "42" },
+    { "else_if": "road_class == SECONDARY", "limit_to": "38" },
+    { "else_if": "road_class == TERTIARY", "limit_to": "33" },
+    { "else": "", "limit_to": "22" }
+  ]
+}

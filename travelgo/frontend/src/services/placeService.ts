@@ -10,6 +10,7 @@ export const PlaceService = {
     search?: string;
     minRating?: number;
     sortBy?: string;
+    limit?: number;
   }): Promise<Place[]> {
     const res: any = await api.get('/places', { params });
     return res.data || [];

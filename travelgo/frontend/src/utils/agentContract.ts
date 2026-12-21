@@ -92,6 +92,10 @@ export function parseAgentResponse(envelope: any): AgentResponse {
         !p.days.every((day: any) => typeof day.date === 'string' && typeof day.themeTitle === 'string' && money(day.dayEstimatedCostVND) &&
           Array.isArray(day.activities) && day.activities.every((a: any) => typeof a.title === 'string' && typeof a.description === 'string' && money(a.estimatedCostVND))) ||
         (p.hotelSuggestion && !place(p.hotelSuggestion))) return invalid();
+      const t = r.tripCost;
+      if (t !== undefined && (![t?.total, t?.low, t?.high, t?.perPerson, t?.overBudget].every(money) || !(t.budget === null || money(t.budget)) || !strings(t.tips) || !strings(t.assumptions) ||
+        !Array.isArray(t.lines) || !t.lines.every((l: any) => l && typeof l.label === 'string' && typeof l.note === 'string' && money(l.vnd)) ||
+        !Array.isArray(t.alternatives) || !t.alternatives.every((a: any) => a && typeof a.label === 'string' && money(a.vnd) && money(a.hours)))) return invalid();
     } else return invalid();
   }
   return { ...d, ...(conversation ? { conversation } : {}), history: d.history.map((m: any) => ({ role: m.role, content: m.content })) } as AgentResponse;

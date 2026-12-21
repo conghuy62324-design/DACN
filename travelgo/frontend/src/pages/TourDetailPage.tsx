@@ -35,6 +35,7 @@ export const TourDetailPage: React.FC = () => {
   const { user } = useAuth();
   const [tour, setTour] = useState<TourPackage | null>(null);
   const [suggestedPlaces, setSuggestedPlaces] = useState<Place[]>([]);
+  const [mapPlaces, setMapPlaces] = useState<Place[]>([]);
   const [placeTab, setPlaceTab] = useState<'all' | 'attraction' | 'restaurant' | 'hotel'>('all');
   const [selectedMapPlaceId, setSelectedMapPlaceId] = useState<string | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -67,6 +68,9 @@ export const TourDetailPage: React.FC = () => {
       ]);
       setReviews(revData);
       setSuggestedPlaces(placesData);
+      // Đủ điểm tham quan và quán ăn của thành phố để đối chiếu tên với vị trí thật.
+      Promise.all(['attraction', 'restaurant'].map((category) => PlaceService.getPlaces({ city: data.destinationCity, category, limit: 100 })))
+        .then((lists) => setMapPlaces(lists.flat())).catch(() => setMapPlaces(placesData));
     } catch (err: any) {
       console.error('Failed to load tour details:', err);
       // 404 trả câu "Không tìm thấy…" → hiển thị trạng thái không tìm thấy; lỗi khác → trạng thái lỗi kết nối.
@@ -198,7 +202,7 @@ export const TourDetailPage: React.FC = () => {
           <GodyItinerarySplitView
             days={tour.itineraryDays as any}
             destinationCity={tour.destinationCity}
-            suggestedPlaces={suggestedPlaces}
+            suggestedPlaces={mapPlaces}
             onAddPlaceClick={() => navigate('/tour-planner', { state: { templateTour: tour } })}
             addPlaceLabel="Tùy biến lịch trình này"
           />

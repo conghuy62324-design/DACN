@@ -118,7 +118,7 @@ export function prepareTripSnapshot(value: unknown): SnapshotFields {
     if (day.lodgingCostSource !== undefined) text(day.lodgingCostSource, 'lodgingCostSource', 1000);
     if (!Array.isArray(day.activities) || day.activities.length > MAX_TRIP_ACTIVITIES_PER_DAY) fail('activities phải là mảng từ 0 đến 20 hoạt động/ngày.');
     const activities = day.activities.map((rawActivity: unknown) => {
-      const activity = record(rawActivity, 'activity'); fields(activity,timed?[...activityFields,'startMinute','endMinute','expectedStart','expectedEnd','schedulingSource','transitBeforeMinutes','transitBasis','bufferBeforeMinutes','openingHoursStatus']:activityFields,'activity');
+      const activity = record(rawActivity, 'activity'); fields(activity,timed?[...activityFields,'startMinute','endMinute','expectedStart','expectedEnd','schedulingSource','transitBeforeMinutes','transitBeforeMeters','transitBasis','bufferBeforeMinutes','openingHoursStatus']:activityFields,'activity');
       const id = text(activity.id, 'activity.id', 120);
       if (!/^[A-Za-z0-9_-]+$/.test(id) || activityIds.has(id)) fail('activity.id phải duy nhất và chỉ chứa chữ/số/_/-.');
       activityIds.add(id);
@@ -136,7 +136,7 @@ export function prepareTripSnapshot(value: unknown): SnapshotFields {
       if(!(timed&&activity.latitude===null&&activity.longitude===null)){finite(activity.latitude,'latitude',-90,90);finite(activity.longitude,'longitude',-180,180);}
       if(timed){integer(activity.startMinute,'startMinute',day.travelWindow.start,day.travelWindow.end);integer(activity.endMinute,'endMinute',day.travelWindow.start,day.travelWindow.end);
         if(activity.endMinute-activity.startMinute!==activity.durationMinutes||activity.durationMinutes<=0||timeMinute(activity.expectedStart)!==activity.startMinute||timeMinute(activity.expectedEnd)!==activity.endMinute)fail('Activity timing invalid.');
-        text(activity.schedulingSource,'schedulingSource',100);for(const k of ['transitBeforeMinutes','bufferBeforeMinutes'])if(activity[k]!==undefined)integer(activity[k],k,0,1440);for(const k of ['transitBasis','openingHoursStatus'])if(activity[k]!==undefined)text(activity[k],k,100);
+        text(activity.schedulingSource,'schedulingSource',100);for(const k of ['transitBeforeMinutes','bufferBeforeMinutes'])if(activity[k]!==undefined)integer(activity[k],k,0,1440);if(activity.transitBeforeMeters!==undefined)integer(activity.transitBeforeMeters,'transitBeforeMeters',0,5_000_000);for(const k of ['transitBasis','openingHoursStatus'])if(activity[k]!==undefined)text(activity[k],k,100);
       }
       if (activity.imageUrl !== undefined) text(activity.imageUrl, 'imageUrl', 2048, true);
       if (activity.recommendationReason !== undefined) text(activity.recommendationReason, 'recommendationReason', 1000, true);

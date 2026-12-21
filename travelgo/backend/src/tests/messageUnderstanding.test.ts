@@ -1,0 +1,9 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {understandMessage} from '../agent/messageUnderstanding.js';
+const fold=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLowerCase();
+const is=(typed:string,meaning:string)=>assert.equal(fold(understandMessage(typed).message),fold(meaning),typed);
+test('hiểu viết tắt và teencode',()=>{is('kiếm ksan đn dưới 1 củ','kiếm khách sạn Đà Nẵng dưới 1 củ');is('ks vt ko quá 1tr5','khách sạn Vũng Tàu không quá 1tr5');is('chi phí đi đl 3n2đ cho 2ng hết bn','chi phí đi Đà Lạt 3 ngày 2 đêm cho 2 người hết bao nhiêu');is('lên sapa 3 bữa','lên Sa Pa 3 ngày');is('khách sạn có 2 bữa ăn','khách sạn có 2 bữa ăn');is('hổng thích đông người','không thích đông người');is('ks 5* hn','khách sạn 5 sao Hà Nội');is('khác sạn 5 xao ở hà lội','khách sạn 5 sao ở Hà Nội');is('ks 4* ở pq','khách sạn 4 sao ở Phú Quốc');});
+test('sửa lỗi gõ và lỗi chính tả theo âm',()=>{is('tìm khách sạng ở đà nẵgn','tìm khách sạn ở Đà Nẵng');is('tìm địa đỉm tham quan ở nha chang','tìm địa điểm tham quan ở Nha Trang');is('chi phí đi đà lạc hết bao nhiu','chi phí đi Đà Lạt hết bao nhiêu');is('tìm nhà hàg ở hội ang','tìm nhà hàng ở Hội An');});
+test('địa danh ngoài 12 điểm chính',()=>{is('quán ăn ở sài gòng','quán ăn ở Sài Gòn');is('tìm hôm stay ở xa pa','tìm homestay ở Sa Pa');is('khách sạn ở mủi né','khách sạn ở Mũi Né');});
+test('quên bật bộ gõ Telex',()=>is('tifm khachs sanj owr ddaf nawngx duwowis 1 trieeju','tìm khách sạn ở Đà Nẵng dưới 1 triệu'));
+test('câu viết đúng, tên riêng, số và email giữ nguyên',()=>{for(const s of ['Cho em hỏi anh đường đi Tam Đảo','Đặt phòng rộng ở TP HCM ngày 10/01/2027','Cá kho làng Vũ Đại, cách biển 3 km','Dinh III ở Đà Lạt','Đường vào Tam giáo','Gửi tới ks.dn@example.com','Khách sạn Sala Danang 2.500.000đ/đêm'])assert.deepEqual(understandMessage(s),{message:s,changed:false},s);});

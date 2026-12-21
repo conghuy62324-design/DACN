@@ -234,7 +234,7 @@ export interface ItineraryActivity {
   costSource?: string;
   latitude: number|null;
   longitude: number|null;
-  startMinute?:number;endMinute?:number;expectedStart?:string;expectedEnd?:string;schedulingSource?:string;transitBeforeMinutes?:number;transitBasis?:string;bufferBeforeMinutes?:number;openingHoursStatus?:string;
+  startMinute?:number;endMinute?:number;expectedStart?:string;expectedEnd?:string;schedulingSource?:string;transitBeforeMinutes?:number;transitBeforeMeters?:number;transitBasis?:string;bufferBeforeMinutes?:number;openingHoursStatus?:string;
   imageUrl?: string;
   recommendationReason?: string;
   aerialDistanceToNextKm?: number;

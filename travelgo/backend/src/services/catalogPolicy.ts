@@ -6,7 +6,8 @@ export type CatalogMetadata = {
   source?: 'DEMO' | 'REAL_PARTNER' | 'REFERENCE'; cohort?: string;
   accommodationType?: string; cuisines?: string[]; priceSegment?: string;
   priceBasis?: 'ASSUMED_DEMO_VND' | 'UNKNOWN'; sourceUrls?: string[];
-  coordinateBasis?: 'SYNTHETIC_SCENARIO' | 'VERIFIED'; imageLicense?: string;
+  /** OSM_PLACE: đúng địa điểm; OSM_HOUSE/OSM_STREET: suy từ số nhà/tên đường; UNVERIFIED: chưa rõ, không được vẽ lên bản đồ. */
+  coordinateBasis?: 'SYNTHETIC_SCENARIO' | 'VERIFIED' | 'OSM_PLACE' | 'OSM_HOUSE' | 'OSM_STREET' | 'UNVERIFIED'; mapRef?: string; imageLicense?: string;
 };
 export const ACCOMMODATION_TYPES=['hotel','resort','homestay','villa','apartment','guesthouse'] as const;
 export const CUISINES=['vietnamese','seafood','local','vegetarian','bbq_hotpot','buffet','international','family'] as const;

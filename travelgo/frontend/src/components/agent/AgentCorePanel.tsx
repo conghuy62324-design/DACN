@@ -13,9 +13,11 @@ import {LanguageTurnActions} from './LanguageTurnActions';
 import {ReviewInsightsPanel} from '../common/ReviewInsightsPanel';
 import {api} from '../../services/api';
 import { AgentResultCard } from './AgentResultCard';
+import { ItineraryMapPanel, type ItineraryMapView } from './ItineraryMapPanel';
 import { BoundedToolCards } from './BoundedToolCards';
 import { KG_EVIDENCE_LABELS } from '../../utils/boundedToolCards';
 import { useBooking } from '../../context/BookingContext';
+import { loadChat, saveChat } from '../../utils/assistantChatStore';
 const AMENITY_VI: Record<string, string> = { WIFI: 'Wi-Fi', PARKING: 'Bãi đỗ xe', POOL: 'Hồ bơi', TV: 'TV', AIR_CONDITIONING: 'Điều hòa', REFRIGERATOR: 'Tủ lạnh', SHOWER: 'Vòi sen', HAIR_DRYER: 'Máy sấy tóc', BALCONY: 'Ban công', SAFE: 'Két an toàn', TOWELS: 'Khăn tắm', KITCHEN: 'Bếp', BATHTUB: 'Bồn tắm' };
 const money = (v: any) => v === null ? 'Chưa có giá' : new Intl.NumberFormat('vi-VN').format(v) + ' ₫';
 const fmtViDate = (iso: any) => typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('/') : String(iso || '');
@@ -57,6 +59,10 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
         return action && <button disabled={busy || expired || blocked || !agreed} onClick={() => void send(action.message)} className="rounded border px-3 py-2">Xác nhận tác vụ: {action.label}</button>;
     };
     const { openBooking } = useBooking();
+    const [mapView, setMapView] = useState<ItineraryMapView>();
+    const closeMap = useRef(() => setMapView(undefined)).current;
+    // Đang mở bản đồ mà có lịch trình mới thì bản đồ chuyển sang lịch mới.
+    const followNewPlan = (result: any) => { if (result?.type === 'itinerary') setMapView(v => v && { result, day: result.itinerary.days.length > 1 ? 'all' : result.itinerary.days[0].dayNumber }); };
     const [memoryBusy,setMemoryBusy]=useState(false),[savingPrefKey,setSavingPrefKey]=useState(''),[savedPrefs,setSavedPrefs]=useState<Record<string,boolean>>({}),[memoryMessage,setMemoryMessage]=useState(''),[showMemoryDrawer,setShowMemoryDrawer]=useState(false),[pendingConsentCandidate,setPendingConsentCandidate]=useState<any>(null);
     useEffect(()=>{
         let live=true;
@@ -117,9 +123,12 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
     useEffect(()=>{const panel=chatPanel.current;if(customer&&panel&&nearBottom.current){const latest=panel.querySelector<HTMLElement>('[data-turn-latest="true"]');if(!busy&&latest)panel.scrollTop+=latest.getBoundingClientRect().top-panel.getBoundingClientRect().top-12;else panel.scrollTop=panel.scrollHeight;}},[turns,busy,customer]);
     useEffect(() => { active.current = true; const c = new AbortController(); client.privacy(c.signal).then(v => { if (current())
         { setNotice(v); if(customer&&v.provider==='gemini')setAgreed(true); } }).catch(() => { if (current())
-        if(!c.signal.aborted)setError(customer?'Chưa tải được thông tin quyền riêng tư. Bạn thử tải lại trang nhé.':'Chưa lấy được thông báo Core.'); }); const timer = setInterval(() => setClock(Date.now()), 1000); return () => { active.current = false; c.abort(); abort.current?.abort(); clearInterval(timer); if (metadata.current)
+        if(!c.signal.aborted)setError(customer?'Chưa tải được thông tin quyền riêng tư. Bạn thử tải lại trang nhé.':'Chưa lấy được thông báo Core.'); }); const timer = setInterval(() => setClock(Date.now()), 1000); return () => { active.current = false; c.abort(); abort.current?.abort(); clearInterval(timer);
+        // Khách: giữ phiên khi rời trang hoặc tải lại để quay lại vẫn hỏi tiếp được (phiên tự hết sau 15 phút;
+        // đăng xuất, đổi tài khoản hay bấm "Cuộc trò chuyện mới" vẫn xóa phiên).
+        if (metadata.current && !customer)
         void client.revoke().catch(() => { }); }; }, [client]);
-    const end = async (reason?:'expired') => { abort.current?.abort(); setBlocked(true); setTurns([]); setIncomingListing(undefined); setTicket(undefined); setDraft('');setCity('');setCap('');setAmenities('');setPreferences('');setTripId('');setUseTrip(false);setUseBookingHistory(false);setShowPersonalDrawer(false);setError('');setConfirmChecked(false);setSessionNotice(reason==='expired'?'Phiên trước đã hết sau 15 phút không gửi tin nhắn. Bắt đầu cuộc trò chuyện mới.':''); metadata.current = undefined; setMeta(undefined); setAgreed(customer&&notice?.provider==='gemini'); try {
+    const end = async (reason?:'expired') => { abort.current?.abort(); setBlocked(true); setMapView(undefined); setTurns([]); setIncomingListing(undefined); setTicket(undefined); setDraft('');setCity('');setCap('');setAmenities('');setPreferences('');setTripId('');setUseTrip(false);setUseBookingHistory(false);setShowPersonalDrawer(false);setError('');setConfirmChecked(false);setSessionNotice(reason==='expired'?'Phiên trước đã hết sau 15 phút không gửi tin nhắn. Bắt đầu cuộc trò chuyện mới.':''); metadata.current = undefined; setMeta(undefined); setAgreed(customer&&notice?.provider==='gemini'); try {
         await client.revoke();
         if (current()) {
             setBlocked(false);
@@ -131,10 +140,16 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
     catch {
         if (current()) { setBlocked(false); setError('Chưa xác nhận xóa phiên trên máy chủ; phiên cũ tự hết hạn theo giới hạn máy chủ.'); }
     } };
-    useEffect(()=>{if(customer&&expired)void end('expired');},[customer,expired]);
+    // Khách: phiên hết sau 15 phút thì chỉ bỏ phiên trên máy chủ, vẫn giữ lịch trình đã lên để xem lại; tin nhắn mới mở phiên mới.
+    const softExpire=()=>{metadata.current=undefined;setMeta(undefined);setTicket(undefined);setConfirmChecked(false);setSessionNotice('Phiên trò chuyện đã nghỉ sau 15 phút. Nội dung ở trên vẫn xem được; tin nhắn mới sẽ bắt đầu phiên mới.');void client.revoke().catch(()=>{});};
+    useEffect(()=>{if(customer&&expired)softExpire();},[customer,expired]);
+    // Giữ cuộc trò chuyện khi tải lại trang (chỉ trong tab này, xóa khi đăng xuất hoặc bấm "Cuộc trò chuyện mới").
+    const restored=useRef(false);
+    useEffect(()=>{if(!customer||restored.current)return;restored.current=true;const saved=loadChat<any,CoreMetadata>(token);if(!saved?.turns.length)return;setTurns(saved.turns.slice(-15));if(saved.meta&&Date.parse(saved.meta.expiresAt)>Date.now())apply(saved.meta);else setSessionNotice('Đã mở lại cuộc trò chuyện trước. Tin nhắn mới sẽ bắt đầu phiên mới.');},[customer,token]);
+    useEffect(()=>{if(customer&&restored.current)saveChat(token,{turns:turns.slice(-15),meta:metadata.current});},[customer,token,turns,meta]);
     const send = async (message = draft, extra: any = {}) => {
-        if (metadata.current && Date.now() >= Date.parse(metadata.current.expiresAt)) { void end('expired'); return; }
-        if (pending.current || !current() || !message.trim() || !agreed || blocked || expired)
+        if (metadata.current && Date.now() >= Date.parse(metadata.current.expiresAt)) { if (customer) softExpire(); else { void end('expired'); return; } }
+        if (pending.current || !current() || !message.trim() || !agreed || blocked || (expired && !customer))
             return;
         pending.current = true;
         nearBottom.current = true;
@@ -157,6 +172,7 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
             setTurns(v => [...v.slice(-15), { message, data: d }]);
             if(d.editingTrip)setEditingTrip(d.editingTrip);
             if(d.result?.type==='itinerary')setSavedId('');
+            followNewPlan(d.result);
             setDraft('');
             if (d.confirmation) {
                 setTicket(d.confirmation);
@@ -183,6 +199,7 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
                     setTurns(v => [...v.slice(-15), { message, data: retryData }]);
                     if (retryData.editingTrip) setEditingTrip(retryData.editingTrip);
                     if (retryData.result?.type === 'itinerary') setSavedId('');
+                    followNewPlan(retryData.result);
                     setDraft('');
                     if (retryData.confirmation) {
                         setTicket(retryData.confirmation);
@@ -259,7 +276,7 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
     const result = (r: any, advisory?:any) => { if (!r)
         return null; if (r.type === 'bounded_tool_cards') return <BoundedToolCards result={r} busy={busy} ids={ids} onToggleId={toggle} onSend={(m, extra) => void send(m, extra)} onChoose={choose} onOpenBooking={openBooking} />; if(r.type==='knowledge_options')return <nav aria-label="Nguồn điểm tham quan" className="flex flex-col gap-2 text-sm">{r.items.map((p:any)=><div key={p.id}><Link to={p.href} className="break-words underline">Xem nguồn TravelGo: {p.name}</Link><button disabled={busy} onClick={()=>choose(p)} className="ml-3 rounded border p-2">Đưa {p.name} vào lịch trình</button></div>)}</nav>; if(customer&&advisory?.goal==='PRICE'&&r.type==='listing_details')
         return <Link className="inline-block text-sm underline" to={r.listing.href||'/places/'+r.listing.id}>Xem nguồn giá và thông tin {r.listing.name}</Link>; if (r.type === 'itinerary')
-        return <AgentResultCard result={r} customer={customer}/>; if (r.type === 'registered_options')
+        return <AgentResultCard result={r} customer={customer} mapView={mapView} onShowMap={setMapView}/>; if (r.type === 'registered_options')
         return <>{cards(r.items)}{r.warnings?.map((x: string, i: number) => <p key={i} className="text-xs text-slate-600">{x}</p>)}</>; if (r.type === 'comparison')
         return <div role="region" aria-label="Bảng so sánh dịch vụ" tabIndex={0} className="overflow-x-auto"><table className="min-w-[680px] w-full text-left text-sm [&_th]:px-3 [&_th]:py-2 [&_td]:px-3 [&_td]:py-2"><thead><tr><th>Dịch vụ</th><th>Giá từ</th><th>Tiện ích</th><th>Đánh giá</th></tr></thead><tbody>{r.items.map((p: any) => <tr key={p.id}><td>{p.name}</td><td className="whitespace-nowrap">{money(p.priceFrom)}</td><td>{p.amenities.join(', ')}</td><td>{p.reviewCount > 0 ? `${p.rating}/5 (${p.reviewCount})` : 'Chưa có'}</td></tr>)}</tbody></table><p>{customer?"So sánh giá tham khảo trong TravelGo; đơn vị giá chưa xác minh và chưa xác nhận còn phòng/bàn.":r.warning}</p></div>; if (r.type === 'listing_details')
         return cards([r.listing]); if (r.type === 'trip')
@@ -275,7 +292,7 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
       </div>
     </section>;
     const simpleGemini=customer&&notice?.provider==='gemini';
-    return <section className="mx-auto flex max-w-5xl flex-col gap-3 px-3 pb-5 pt-24 sm:px-6">
+    return <section className={`mx-auto flex flex-col gap-3 px-3 pb-5 pt-24 sm:px-6 ${mapView ? 'max-w-[1600px]' : 'max-w-5xl'}`}>
   {!simpleGemini&&<header className="flex items-center justify-between gap-3"><div className="min-w-0"><h1 className="truncate text-xl font-bold text-slate-900">{customer?'Trợ lý du lịch TravelGo':'Trợ lý AI · Catalog và Trip'}</h1><p className="text-xs text-slate-500">{notice?.provider==='gemini'?(notice.modelConfigured?'Gemini được cấu hình · chưa kiểm tra kết nối':'Gemini chưa được cấu hình'):notice?.provider==='siwc'&&chatgpt?.connected?'ChatGPT đã kết nối':notice?.modelConfigured?'AI local được cấu hình':'Agent Core · model OFF'}</p></div>{customer?<button onClick={()=>void end()} className="shrink-0 rounded-xl border bg-white px-3 py-2 text-sm font-semibold">+ Cuộc trò chuyện mới</button>:<button onClick={onBack} className="underline">Trở về hội thoại G1/G2</button>}</header>}
   {!simpleGemini&&<>
   <div className="space-y-2 rounded-xl border bg-white px-3 py-2">{customer&&notice?.provider==='gemini'&&<p className="text-xs text-slate-700">{notice.text}</p>}<div className="flex flex-wrap items-center justify-between gap-2"><label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={agreed} onChange={e=>{setAgreed(e.target.checked);if(!e.target.checked&&meta)void end();}}/>{customer?'Tôi đồng ý dùng dữ liệu chuyến đi trong phiên 15 phút và gửi câu hỏi, dữ liệu cần thiết đến nhà cung cấp AI khi được bật':'Đồng ý giữ slots tạm tối đa 15 phút'}</label>{!customer&&<button onClick={()=>void end()} className="rounded border px-2 py-1 text-xs">Kết thúc phiên Core</button>}</div></div>
@@ -290,7 +307,8 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
  {error && <p role="alert" className="rounded-xl border bg-amber-50 p-4 text-amber-950">{error}</p>}{(blocked || expired) && <p role="status">Phiên chưa tiếp tục được; kết thúc và đồng ý lại để tạo phiên mới.</p>}{savedId && <p role="status">Đã lưu Trip. <Link to={'/my-trips/' + encodeURIComponent(savedId)} className="underline">Mở Trip đã lưu</Link></p>}
   {customer&&<details className="rounded-xl border bg-white p-3"><summary className="cursor-pointer font-semibold">Quản lý sở thích AI ghi nhớ</summary><CustomerMemoryPanel token={token}/></details>}{memoryMessage&&<p role="status" className="text-sm">{memoryMessage}</p>}</div></details>
   </>}
-  <div className="flex min-h-[calc(100dvh-12rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+  <div className={mapView ? 'grid gap-4 lg:grid-cols-2 lg:items-start' : ''}>
+  <div className="flex min-h-[calc(100dvh-12rem)] min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
   {simpleGemini&&<div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-white via-orange-50/30 to-white px-5 py-3.5"><div className="flex items-center gap-2.5"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-white shadow-xs"><Sparkles className="h-4 w-4"/></span><div><h1 className="text-base font-extrabold text-slate-900 leading-tight">Trợ lý du lịch HuGo AI</h1><p className="text-xs text-slate-500">Tư vấn khách sạn, quán ăn, điểm đến &amp; lập lịch trình thông minh</p></div></div><div className="flex flex-wrap items-center gap-2"><button type="button" onClick={()=>setShowPersonalDrawer(v=>!v)} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 transition-colors">{showPersonalDrawer?'Đóng cá nhân hóa':'Cá nhân hóa'}</button><button type="button" onClick={()=>setShowMemoryDrawer(v=>!v)} className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-100 transition-colors">{showMemoryDrawer?'Đóng sở thích AI':'Sở thích AI'}</button><button type="button" onClick={()=>void end()} className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors">+ Cuộc trò chuyện mới</button></div></div>}
   {simpleGemini&&showPersonalDrawer&&<div className="space-y-3 border-b border-slate-200 bg-white p-4 text-sm">
     <label className="block">Chuyến đi đã lưu<select className="mt-1 w-full rounded border p-2" value={tripId} onChange={e=>{setTripId(e.target.value);setUseTrip(false);}}><option value="">Chọn chuyến đi của bạn</option>{ownedTrips.map(t=><option key={t.id} value={t.id}>{t.title} · {t.startDate}</option>)}</select></label>
@@ -398,5 +416,5 @@ export function AgentCorePanel({ token, onBack, customer = false, authenticatedN
  )}
  {savedId&&<div role="status" className="mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900 sm:mx-4"><span className="inline-flex items-center gap-2 font-semibold"><CheckCircle2 className="h-4 w-4 text-emerald-600"/>Đã lưu chuyến đi vào Chuyến đi của tôi!</span><div className="flex flex-wrap items-center gap-2"><Link to="/my-trips" className="rounded-lg border border-emerald-600 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 transition-colors">Danh sách Chuyến đi</Link><Link to={'/my-trips/' + encodeURIComponent(savedId)} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors">Mở chuyến đi đã lưu →</Link></div></div>}
  {customer&&!ticket&&!savedId&&turns.some(t=>t.data.result?.type==="itinerary")&&<div className="border-t border-slate-100 bg-orange-50/50 px-4 py-2.5 flex justify-end"><button disabled={busy||!agreed||blocked||expired} onClick={()=>void send("Lưu lịch trình")} className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-orange-700 disabled:opacity-50 transition-colors"><CheckCircle2 className="h-4 w-4"/>Xem trước &amp; lưu vào Chuyến đi của tôi</button></div>}<form onSubmit={e => { e.preventDefault(); void send(); }} className="border-t border-slate-200 bg-white p-3 sm:p-4"><label htmlFor="core-message" className="sr-only">{customer?'Tin nhắn của bạn':'Yêu cầu Core'}</label><div className="flex items-end gap-2"><textarea id="core-message" rows={2} maxLength={2000} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e=>{if(customer&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}} className="min-w-0 flex-1 resize-none rounded-xl border border-slate-300 p-3 text-base focus:border-orange-500 focus:outline-none" placeholder="Nhắn cho trợ lý…"/><button aria-describedby={customer&&!agreed?'chat-consent-help':undefined} disabled={busy || !agreed || !notice || !draft.trim() || blocked || expired} className="shrink-0 rounded-xl bg-orange-600 px-4 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Đang gửi…' : 'Gửi'}</button></div>{customer&&!agreed&&<p id="chat-consent-help" className="mt-2 text-xs text-slate-600">Chọn quyền nhớ phiên ở phía trên để gửi tin nhắn.</p>}{error&&<p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}</form>
- </div></section>;
+ </div>{mapView && <ItineraryMapPanel view={mapView} onChange={setMapView} onClose={closeMap}/>}</div></section>;
 }

@@ -1,13 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  Bike,
   Car,
-  Ship,
-  Plane,
   ChevronDown,
   ChevronUp,
   GripVertical,
   MapPin,
+  Navigation,
   Plus,
   Search,
   X,
@@ -17,103 +16,57 @@ import {
   Route,
 } from 'lucide-react';
 import { GeneratedItinerary, ItineraryActivity, ItineraryDay, Place } from '../../types';
-
-const DAY_COLORS = ['#e11d48', '#16a34a', '#2563eb', '#ea580c', '#9333ea', '#0d9488', '#a16207'];
-
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+import { DayRouteMap, dayLegs, stopNumbers } from '../maps/DayRouteMap';
+import { DirectionsScreen, type NamedPoint } from '../maps/DirectionsScreen';
+import { DAY_COLORS, hasValidCoords, hotelOf, itineraryStops, otherOrigins } from '../maps/itineraryStops';
+import { accessText, distanceText, fetchMinutes, fetchRoute, knownRoute, legMinutes, minutesText, routeKey, straightMeters, useRoadLegs, type TravelProfile } from '../../utils/roads';
 
 function formatClock(totalMinutes: number): string {
   const mins = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 }
 
-function escapeHtml(s: string): string {
-  return String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+/** Phút đi giữa hai hoạt động: đường thật nếu đã tải, chưa có thì ước lượng từ đường chim bay. */
+function travelTime(from: ItineraryActivity | Place, to: ItineraryActivity, profile: TravelProfile) {
+  if (!hasValidCoords(from) || !hasValidCoords(to)) return { minutes: 15, meters: undefined, basis: undefined };
+  const a = { lat: from.latitude!, lon: from.longitude! }, b = { lat: to.latitude!, lon: to.longitude! };
+  const straight = straightMeters(a, b);
+  if (straight <= 30) return { minutes: 0, meters: 0, basis: undefined };
+  const route = knownRoute(a, b, profile);
+  if (route) return { minutes: legMinutes(route), meters: route.meters, basis: 'ROAD_NETWORK_ETA' };
+  return { minutes: Math.max(5, Math.round((straight * 1.35) / 1000 / 28 * 60)), meters: undefined, basis: undefined };
 }
 
-function hasValidCoords(a: { latitude?: number | null; longitude?: number | null }): boolean {
-  return (
-    typeof a.latitude === 'number' &&
-    typeof a.longitude === 'number' &&
-    Number.isFinite(a.latitude) &&
-    Number.isFinite(a.longitude) &&
-    (a.latitude !== 0 || a.longitude !== 0)
-  );
-}
-
-/** Recalculate sequential start/end times and transit distances whenever user reorders, adds, or removes stops. */
-export function recalculateDaySchedule(day: ItineraryDay): ItineraryDay {
+/** Xếp lại giờ sau khi khách đổi thứ tự, thêm hoặc bớt điểm. Bữa trưa và tối vẫn rơi vào giờ ăn. */
+export function recalculateDaySchedule(day: ItineraryDay, options: { hotel?: Place; profile?: TravelProfile } = {}): ItineraryDay {
   const activities = day.activities || [];
   if (!activities.length) return { ...day, activities: [] };
-
-  const firstTitle = (activities[0].title || '').toLowerCase();
-  let cursor = /ăn sáng|bữa sáng|phở|bún|bánh mì|bánh căn/.test(firstTitle) ? 7 * 60 : 7 * 60 + 30;
+  const profile = options.profile ?? 'car';
+  const starts = activities.map((a) => a.startMinute).filter((m): m is number => typeof m === 'number');
+  let cursor = day.travelWindow?.start ?? (starts.length ? Math.max(360, Math.min(...starts)) : 450);
+  let previous: ItineraryActivity | Place | undefined = hasValidCoords(options.hotel) ? options.hotel : undefined;
 
   const updated: ItineraryActivity[] = activities.map((act, idx) => {
-    let transitMins = 0;
-    let distKm: number | undefined;
-    if (idx > 0) {
-      const prev = activities[idx - 1];
-      if (hasValidCoords(prev) && hasValidCoords(act)) {
-        const d = haversineKm(prev.latitude!, prev.longitude!, act.latitude!, act.longitude!);
-        distKm = Number(Math.max(0.4, d).toFixed(1));
-        transitMins = Math.max(5, Math.round((distKm / 28) * 60));
-      } else {
-        transitMins = 15;
-      }
-      cursor += transitMins;
+    const moves = hasValidCoords(act) && previous;
+    const trip = moves ? travelTime(previous!, act, profile) : { minutes: 0, meters: undefined, basis: undefined };
+    cursor += idx > 0 || (moves && starts.length === 0) ? trip.minutes : 0;
+    if (act.category === 'food' && idx > 0) {
+      if (act.timeSlot === 'lunch' || (act.timeSlot === 'dinner' && cursor < 14 * 60)) cursor = Math.max(cursor, 11 * 60);
+      else if (act.timeSlot === 'dinner') cursor = Math.max(cursor, 17 * 60 + 30);
     }
-
-    const duration = Math.max(30, Number(act.durationMinutes) || (act.category === 'food' ? 75 : 90));
-    const startMinute = cursor;
-    const endMinute = cursor + duration;
+    const durationMinutes = Math.max(15, Math.round(Number(act.durationMinutes)) || (act.category === 'food' ? 75 : 90));
+    const startMinute = cursor, endMinute = cursor + durationMinutes;
     cursor = endMinute;
-
-    const timeSlot: ItineraryActivity['timeSlot'] =
-      startMinute < 11 * 60
-        ? 'morning'
-        : startMinute < 13 * 60 + 30
-        ? 'lunch'
-        : startMinute < 17 * 60 + 30
-        ? 'afternoon'
-        : startMinute < 20 * 60
-        ? 'dinner'
-        : 'evening';
-
+    if (hasValidCoords(act)) previous = act;
+    const timeSlot: ItineraryActivity['timeSlot'] = startMinute < 660 ? 'morning' : startMinute < 810 ? 'lunch' : startMinute < 1050 ? 'afternoon' : startMinute < 1200 ? 'dinner' : 'evening';
+    const { transitBeforeMeters: _m, transitBasis: _b, transitBeforeMinutes: _t, ...rest } = act;
     return {
-      ...act,
-      timeSlot,
-      startMinute,
-      endMinute,
-      expectedStart: formatClock(startMinute),
-      expectedEnd: formatClock(endMinute),
-      transitBeforeMinutes: idx > 0 ? transitMins : 0,
-      aerialDistanceToNextKm: distKm,
-      estimatedTransitMinutes: transitMins,
+      ...rest, timeSlot, durationMinutes, startMinute, endMinute,
+      expectedStart: formatClock(startMinute), expectedEnd: formatClock(endMinute),
+      ...(moves ? { transitBeforeMinutes: trip.minutes } : {}),
+      ...(trip.basis ? { transitBeforeMeters: trip.meters, transitBasis: trip.basis } : {}),
     };
   });
-
-  // Backfill aerialDistanceToNextKm on previous item for compatibility
-  for (let i = 0; i < updated.length - 1; i++) {
-    updated[i].aerialDistanceToNextKm = updated[i + 1].aerialDistanceToNextKm;
-    updated[i].estimatedTransitMinutes = updated[i + 1].transitBeforeMinutes;
-  }
-  if (updated.length > 0) {
-    updated[updated.length - 1].aerialDistanceToNextKm = undefined;
-  }
-
   return { ...day, activities: updated };
 }
 
@@ -128,7 +81,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
   catalogPlaces,
   onChangeItinerary,
 }) => {
-  const [selectedDayTab, setSelectedDayTab] = useState<number | 'all'>('all');
+  const [selectedDayTab, setSelectedDayTab] = useState<number | 'all'>(1);
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
   const [selectedActId, setSelectedActId] = useState<string | null>(null);
 
@@ -146,37 +99,50 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
   const [customDuration, setCustomDuration] = useState(90);
   const [customCat, setCustomCat] = useState<'sightseeing' | 'food' | 'leisure'>('sightseeing');
 
-  // Map refs
-  const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef<Record<string, L.Marker>>({});
+  const [selectedLeg, setSelectedLeg] = useState<string | null>(null);
+  const [directions, setDirections] = useState<{ to: NamedPoint; origins: NamedPoint[] } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [optimizing, setOptimizing] = useState(false);
+  const latest = useRef(itinerary);
+  latest.current = itinerary;
 
-  // Ensure every day has clean start/end times calculated on first view
-  const normalizedDays = useMemo(
-    () => (itinerary.days || []).map((d) => recalculateDaySchedule(d)),
-    [itinerary.days]
-  );
+  const profile: TravelProfile = itinerary.transportation === 'motorbike' ? 'motorbike' : 'car';
+  const hotel = hotelOf(itinerary);
+  // Giữ nguyên giờ do trình lập lịch tính; chỉ ngày khách sửa mới xếp lại.
+  const normalizedDays = itinerary.days || [];
+  const mapDays = useMemo(() => normalizedDays.map((day) => ({
+    dayNumber: day.dayNumber,
+    color: DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length],
+    stops: itineraryStops(day, hotel),
+  })), [itinerary.days, hotel]);
 
   const visibleDays = useMemo(
     () => (selectedDayTab === 'all' ? normalizedDays : normalizedDays.filter((d) => d.dayNumber === selectedDayTab)),
     [normalizedDays, selectedDayTab]
   );
 
-  const commitDays = (nextDays: ItineraryDay[]) => {
-    const recalculated = nextDays.map((d) => recalculateDaySchedule(d));
-    const totalEstimatedCostVND = recalculated.reduce(
-      (sum, d) =>
-        sum +
-        (d.activities || []).reduce((s, a) => s + Number(a.estimatedCostVND || 0), 0) +
-        Number(d.lodgingEstimatedCostVND || 0),
-      0
-    );
-    onChangeItinerary({
-      ...itinerary,
-      days: recalculated,
-      totalEstimatedCostVND,
-    });
+  const legState = useRoadLegs(mapDays.filter((d) => selectedDayTab === 'all' || d.dayNumber === selectedDayTab).flatMap((d) => dayLegs(d.stops)), profile);
+
+  const commitDays = (nextDays: ItineraryDay[], changed: number[]) => {
+    const apply = (days: ItineraryDay[]) => {
+      const timed = days.map((d) => (changed.includes(d.dayNumber) ? recalculateDaySchedule(d, { hotel, profile }) : d));
+      const next: GeneratedItinerary = {
+        ...latest.current,
+        days: timed,
+        totalEstimatedCostVND: timed.reduce((sum, d) => sum + (d.activities || []).reduce((s, a) => s + Number(a.estimatedCostVND || 0), 0) + Number(d.lodgingEstimatedCostVND || 0), 0),
+      };
+      latest.current = next;
+      onChangeItinerary(next);
+      return next;
+    };
+    setSelectedLeg(null);
+    const first = apply(nextDays);
+    const late = first.days.find((d) => changed.includes(d.dayNumber) && (d.activities[d.activities.length - 1]?.endMinute ?? 0) > 1350);
+    setNotice(late ? `Ngày ${late.dayNumber} kết thúc sau 22:30. Bạn nên bớt một điểm hoặc chuyển sang ngày khác.` : null);
+    // Có đường thật rồi thì chỉnh giờ lần nữa, trừ khi khách đã sửa tiếp.
+    const legs = first.days.filter((d) => changed.includes(d.dayNumber)).flatMap((d) => dayLegs(itineraryStops(d, hotel)));
+    if (legs.every((leg) => knownRoute(leg.from, leg.to, profile))) return;
+    void Promise.allSettled(legs.map((leg) => fetchRoute(leg.from, leg.to, profile))).then(() => { if (latest.current === first) apply(first.days); });
   };
 
   const handleMoveWithinOrAcross = (
@@ -194,95 +160,42 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
     if (!moved) return;
     const clampedIdx = Math.max(0, Math.min(toIdx, dstDay.activities.length));
     dstDay.activities.splice(clampedIdx, 0, moved);
-    commitDays(nextDays);
+    commitDays(nextDays, [fromDay, toDay]);
   };
 
-  const handleOptimizeDayRoute = (dayNumber: number) => {
-    const nextDays = normalizedDays.map((d) => {
-      if (d.dayNumber !== dayNumber || d.activities.length < 3) return d;
-
-      const sights = d.activities.filter((a) => a.category === 'sightseeing');
-      const meals = d.activities.filter((a) => a.category === 'food');
-      const others = d.activities.filter((a) => a.category !== 'sightseeing' && a.category !== 'food');
-
-      const validSights = sights.filter(hasValidCoords);
-      const invalidSights = sights.filter((a) => !hasValidCoords(a));
-
-      const pathDist = (arr: ItineraryActivity[]) => {
-        let sum = 0;
-        for (let i = 0; i < arr.length - 1; i++) {
-          sum += haversineKm(arr[i].latitude!, arr[i].longitude!, arr[i + 1].latitude!, arr[i + 1].longitude!);
-        }
-        return sum;
+  /** Sắp lại điểm tham quan theo phút đi thật, bắt đầu từ khách sạn; điểm buổi tối và bữa ăn giữ đúng buổi. */
+  const handleOptimizeDayRoute = async (dayNumber: number) => {
+    const day = normalizedDays.find((d) => d.dayNumber === dayNumber);
+    if (!day || optimizing) return;
+    const evening = (a: ItineraryActivity) => (a.startMinute ?? 0) >= 1080;
+    const slots = day.activities.map((a, i) => ({ a, i })).filter(({ a }) => a.category === 'sightseeing' && hasValidCoords(a) && !evening(a)).slice(0, 7);
+    if (slots.length < 2) { setNotice('Ngày này chỉ có một điểm tham quan ban ngày nên không cần sắp lại.'); return; }
+    const anchor = hasValidCoords(hotel) ? hotel : undefined;
+    const points = [...(anchor ? [anchor] : []), ...slots.map(({ a }) => a)].map((p) => ({ lat: p.latitude!, lon: p.longitude! }));
+    setOptimizing(true);
+    try {
+      const table = await fetchMinutes(points, profile), shift = anchor ? 1 : 0, startedFrom = latest.current;
+      const cost = (order: number[]) => {
+        const path = [...(anchor ? [0] : []), ...order.map((i) => i + shift), ...(anchor ? [0] : [])];
+        return path.slice(1).reduce((sum, to, i) => sum + (table[path[i]][to] ?? 240), 0);
       };
-
-      let bestSights = [...validSights];
-      if (validSights.length >= 3) {
-        let bestDist = pathDist(bestSights);
-        for (let startIdx = 0; startIdx < validSights.length; startIdx++) {
-          const rem = [...validSights];
-          const ord: ItineraryActivity[] = [rem.splice(startIdx, 1)[0]];
-          while (rem.length) {
-            const last = ord[ord.length - 1];
-            let nearest = 0;
-            let minD = Infinity;
-            for (let i = 0; i < rem.length; i++) {
-              const dist = haversineKm(last.latitude!, last.longitude!, rem[i].latitude!, rem[i].longitude!);
-              if (dist < minD) {
-                minD = dist;
-                nearest = i;
-              }
-            }
-            ord.push(rem.splice(nearest, 1)[0]);
-          }
-          // 2-opt refinement
-          let improved = true;
-          let rounds = 0;
-          while (improved && rounds < 8) {
-            improved = false;
-            rounds++;
-            for (let i = 0; i < ord.length - 1; i++) {
-              for (let j = i + 1; j < ord.length; j++) {
-                const cand = [...ord.slice(0, i), ...ord.slice(i, j + 1).reverse(), ...ord.slice(j + 1)];
-                if (pathDist(cand) + 0.01 < pathDist(ord)) {
-                  ord.splice(0, ord.length, ...cand);
-                  improved = true;
-                }
-              }
-            }
-          }
-          const candDist = pathDist(ord);
-          if (candDist < bestDist) {
-            bestDist = candDist;
-            bestSights = ord;
-          }
-        }
-      }
-
-      const orderedSights = [...bestSights, ...invalidSights];
-      const lunch = meals.find((m) => m.timeSlot === 'lunch') || meals[0];
-      const dinner = meals.find((m) => m.id !== lunch?.id && m.timeSlot === 'dinner') || meals.find((m) => m.id !== lunch?.id);
-      const extraMeals = meals.filter((m) => m.id !== lunch?.id && m.id !== dinner?.id);
-      const hotelActs = others.filter((o) => o.category === 'hotel');
-      const restActs = others.filter((o) => o.category !== 'hotel');
-
-      // Xếp xen kẽ hợp lý: Sáng (1–2 điểm) -> Ăn trưa -> Nghỉ ngắn -> Chiều (1–2 điểm) -> Ăn tối -> Tối
-      const morningCount = Math.min(2, Math.ceil(orderedSights.length / 2));
-      const afternoonEnd = Math.min(orderedSights.length, morningCount + 2);
-      const rebuilt: ItineraryActivity[] = [
-        ...hotelActs,
-        ...orderedSights.slice(0, morningCount),
-        ...(lunch ? [lunch] : []),
-        ...restActs,
-        ...orderedSights.slice(morningCount, afternoonEnd),
-        ...(dinner ? [dinner] : []),
-        ...extraMeals,
-        ...orderedSights.slice(afternoonEnd),
-      ];
-
-      return { ...d, activities: rebuilt };
-    });
-    commitDays(nextDays);
+      const current = slots.map((_, i) => i);
+      let best = current, bestCost = cost(current);
+      const walk = (done: number[], left: number[]) => {
+        if (!left.length) { const value = cost(done); if (value < bestCost) { best = done; bestCost = value; } return; }
+        left.forEach((i) => walk([...done, i], left.filter((j) => j !== i)));
+      };
+      const before = cost(current);
+      walk([], current);
+      if (before - bestCost < 3) { setNotice('Thứ tự hiện tại đã thuận đường nhất.'); return; }
+      if (latest.current !== startedFrom) return;
+      const activities = [...day.activities];
+      slots.forEach(({ i }, k) => { activities[i] = slots[best[k]].a; });
+      commitDays(normalizedDays.map((d) => (d.dayNumber === dayNumber ? { ...d, activities } : d)), [dayNumber]);
+      setNotice(`Đã sắp lại Ngày ${dayNumber}, bớt khoảng ${minutesText(before - bestCost)} đi đường. Giờ đẹp của từng điểm có thể thay đổi, bạn kiểm tra lại giúp nhé.`);
+    } catch {
+      setNotice('Chưa tính được đường thật nên chưa sắp lại. Máy chủ tìm đường có thể chưa bật.');
+    } finally { setOptimizing(false); }
   };
 
   const handleDeleteActivity = (dayNumber: number, actId: string) => {
@@ -291,7 +204,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
         ? { ...d, activities: d.activities.filter((a) => a.id !== actId) }
         : d
     );
-    commitDays(nextDays);
+    commitDays(nextDays, [dayNumber]);
   };
 
   const handleAddCatalogPlace = (dayNumber: number, place: Place) => {
@@ -304,14 +217,14 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
       category: place.category === 'restaurant' ? 'food' : place.category === 'hotel' ? 'hotel' : 'sightseeing',
       durationMinutes: place.category === 'restaurant' ? 75 : 120,
       estimatedCostVND: Number(place.priceFrom || 0),
-      latitude: place.latitude,
-      longitude: place.longitude,
+      latitude: hasValidCoords(place) ? place.latitude : null,
+      longitude: hasValidCoords(place) ? place.longitude : null,
       imageUrl: place.heroImage,
     };
     const nextDays = normalizedDays.map((d) =>
       d.dayNumber === dayNumber ? { ...d, activities: [...d.activities, newAct] } : d
     );
-    commitDays(nextDays);
+    commitDays(nextDays, [dayNumber]);
     setSelectedActId(newAct.id);
     setAddModalDay(null);
   };
@@ -319,8 +232,6 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
   const handleAddCustomActivity = (e: React.FormEvent) => {
     e.preventDefault();
     if (!addModalDay || !customTitle.trim()) return;
-    const targetDay = normalizedDays.find((d) => d.dayNumber === addModalDay);
-    const lastWithCoord = [...(targetDay?.activities || [])].reverse().find(hasValidCoords);
     const newAct: ItineraryActivity = {
       id: `custom-${addModalDay}-${Date.now()}`,
       timeSlot: 'afternoon',
@@ -329,117 +240,24 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
       category: customCat,
       durationMinutes: customDuration,
       estimatedCostVND: 0,
-      latitude: lastWithCoord ? lastWithCoord.latitude! + 0.004 : catalogPlaces[0]?.latitude,
-      longitude: lastWithCoord ? lastWithCoord.longitude! + 0.004 : catalogPlaces[0]?.longitude,
+      // Nơi tự nhập chưa rõ vị trí nên không đặt ghim đoán.
+      latitude: null,
+      longitude: null,
     };
     const nextDays = normalizedDays.map((d) =>
       d.dayNumber === addModalDay ? { ...d, activities: [...d.activities, newAct] } : d
     );
-    commitDays(nextDays);
+    commitDays(nextDays, [addModalDay]);
     setSelectedActId(newAct.id);
     setCustomTitle('');
     setCustomDesc('');
     setAddModalDay(null);
   };
 
-  // Init Leaflet map once
-  useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return;
-    const map = L.map(mapContainerRef.current, {
-      center: [16.0544, 108.2022],
-      zoom: 12,
-      zoomControl: true,
-      scrollWheelZoom: false,
-    });
-    L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19,
-    }).addTo(map);
-    layerRef.current = L.layerGroup().addTo(map);
-    mapRef.current = map;
-
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      layerRef.current = null;
-      markersRef.current = {};
-    };
-  }, []);
-
-  // Re-render color-coded pins & polylines whenever itinerary changes (including drag & drop!)
-  useEffect(() => {
-    const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!map || !layer) return;
-
-    layer.clearLayers();
-    markersRef.current = {};
-    const bounds: [number, number][] = [];
-
-    visibleDays.forEach((day) => {
-      const dayColor = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
-      const dayPoints: { pos: [number, number]; far: boolean }[] = [];
-
-      day.activities.forEach((act, idx) => {
-        if (!hasValidCoords(act)) return;
-        const pos: [number, number] = [act.latitude!, act.longitude!];
-        const prev = dayPoints[dayPoints.length - 1];
-        const far = prev ? haversineKm(prev.pos[0], prev.pos[1], pos[0], pos[1]) > 14 : false;
-        dayPoints.push({ pos, far });
-        bounds.push(pos);
-
-        const code = `${day.dayNumber}.${idx + 1}`;
-        const isSelected = selectedActId === act.id;
-        const size = isSelected ? 36 : 30;
-        const icon = L.divIcon({
-          className: 'gody-planner-pin',
-          html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${dayColor};color:#fff;border:${isSelected ? '3px solid #0f172a' : '2.5px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isSelected ? '12px' : '11px'};">${code}</div>`,
-          iconSize: [size, size],
-          iconAnchor: [size / 2, size / 2],
-          popupAnchor: [0, -size / 2 - 4],
-        });
-
-        const marker = L.marker(pos, { icon }).addTo(layer);
-        marker.bindPopup(`
-          <div style="min-width:200px;max-width:240px;font-family:inherit;">
-            ${act.imageUrl ? `<img src="${escapeHtml(act.imageUrl)}" alt="" style="width:100%;height:92px;object-fit:cover;border-radius:8px;margin-bottom:8px;" />` : ''}
-            <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
-              <span style="background:${dayColor};color:#fff;font-size:11px;font-weight:800;padding:2px 7px;border-radius:999px;">${code}</span>
-              <span style="font-size:11px;color:#64748b;font-weight:600;">${escapeHtml(act.expectedStart || '')} - ${escapeHtml(act.expectedEnd || '')}</span>
-            </div>
-            <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:3px;">${escapeHtml(act.title)}</div>
-            <div style="font-size:12px;color:#475569;line-height:1.45;">${escapeHtml(act.description || '')}</div>
-          </div>
-        `);
-        marker.on('click', () => setSelectedActId(act.id));
-        markersRef.current[act.id] = marker;
-      });
-
-      for (let i = 1; i < dayPoints.length; i++) {
-        L.polyline([dayPoints[i - 1].pos, dayPoints[i].pos], {
-          color: dayColor,
-          weight: 3.5,
-          opacity: 0.85,
-          dashArray: dayPoints[i].far ? '7, 7' : undefined,
-        }).addTo(layer);
-      }
-    });
-
-    if (bounds.length === 1) {
-      map.setView(bounds[0], 14);
-    } else if (bounds.length > 1) {
-      map.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 14 });
-    }
-  }, [visibleDays, selectedActId]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !selectedActId) return;
-    const act = visibleDays.flatMap((d) => d.activities).find((a) => a.id === selectedActId);
-    if (!act || !hasValidCoords(act)) return;
-    map.flyTo([act.latitude!, act.longitude!], 14, { duration: 0.7 });
-    markersRef.current[act.id]?.openPopup();
-  }, [selectedActId, visibleDays]);
+  const openDirections = (dayNumber: number, stopId: string) => {
+    const stops = mapDays.find((d) => d.dayNumber === dayNumber)?.stops ?? [], at = stops.findIndex((s) => s.id === stopId);
+    if (at >= 0) setDirections({ to: { id: stops[at].id, name: stops[at].title, lat: stops[at].lat, lon: stops[at].lon }, origins: otherOrigins(stops, at) });
+  };
 
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
@@ -459,7 +277,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
             type="button"
             role="tab"
             aria-selected={selectedDayTab === 'all'}
-            onClick={() => setSelectedDayTab('all')}
+            onClick={() => { setSelectedDayTab('all'); setSelectedLeg(null); setSelectedActId(null); }}
             className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
               selectedDayTab === 'all'
                 ? 'bg-orange-500 text-white shadow-sm'
@@ -477,7 +295,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSelectedDayTab(day.dayNumber)}
+                onClick={() => { setSelectedDayTab(day.dayNumber); setSelectedLeg(null); setSelectedActId(null); }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer"
                 style={{
                   border: active ? `1.5px solid ${color}` : '1px solid #e2e8f0',
@@ -498,6 +316,13 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
         </span>
       </div>
 
+      {notice && (
+        <div role="status" className="px-5 py-2.5 bg-amber-50 border-b border-amber-100 text-xs text-amber-900 flex items-center justify-between gap-3">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="font-bold underline cursor-pointer">Đóng</button>
+        </div>
+      )}
+
       {/* Split-View: Left Scrollable Drag-and-Drop Timeline | Right Sticky Leaflet Map */}
       <div className="grid grid-cols-1 lg:grid-cols-2 items-stretch">
         {/* Left Timeline */}
@@ -505,17 +330,14 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
           {visibleDays.map((day) => {
             const color = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
             const isCollapsed = !!collapsed[day.dayNumber];
-            let totalKm = 0;
-            let totalMins = 0;
-            for (let i = 1; i < day.activities.length; i++) {
-              const a = day.activities[i - 1];
-              const b = day.activities[i];
-              if (hasValidCoords(a) && hasValidCoords(b)) {
-                const km = Number(Math.max(0.4, haversineKm(a.latitude!, a.longitude!, b.latitude!, b.longitude!)).toFixed(1));
-                totalKm += km;
-                totalMins += Math.max(5, Math.round((km / 28) * 60));
-              }
-            }
+            const stops = mapDays.find((d) => d.dayNumber === day.dayNumber)?.stops ?? [];
+            const numbers = stopNumbers(stops);
+            const legs = dayLegs(stops);
+            const loaded = legs.map((leg) => legState(leg.from, leg.to)).flatMap((s) => (s.status === 'ok' ? [s.route] : []));
+            const roadText = legs.length && loaded.length === legs.length
+              ? `${distanceText(loaded.reduce((sum, x) => sum + x.meters, 0))} đường bộ · ${minutesText(loaded.reduce((sum, x) => sum + legMinutes(x), 0))} di chuyển`
+              : null;
+            const ModeIcon = profile === 'motorbike' ? Bike : Car;
 
             return (
               <div
@@ -530,11 +352,11 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                 }}
               >
                 {/* Day Header */}
-                <div className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-100 mb-3">
+                <div className="w-full flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-100 mb-3">
                   <button
                     type="button"
                     onClick={() => setCollapsed((c) => ({ ...c, [day.dayNumber]: !c[day.dayNumber] }))}
-                    className="flex-1 flex items-center justify-between gap-2 text-left cursor-pointer"
+                    className="w-full sm:w-auto sm:flex-1 flex items-center justify-between gap-2 text-left cursor-pointer"
                   >
                     <div>
                       <div className="flex items-center gap-2">
@@ -544,7 +366,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5 pl-4">
-                        {day.activities.length} điểm · Tổng: xe ~{totalKm.toFixed(1)} km · {totalMins} phút di chuyển
+                        {new Set(numbers.values()).size} nơi ghé{roadText ? ` · ${roadText}` : ''}
                       </p>
                     </div>
                   </button>
@@ -552,7 +374,8 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                     {day.activities.length >= 3 && (
                       <button
                         type="button"
-                        onClick={() => handleOptimizeDayRoute(day.dayNumber)}
+                        disabled={optimizing}
+                        onClick={() => void handleOptimizeDayRoute(day.dayNumber)}
                         title="Tự động sắp xếp lại thứ tự các điểm trong ngày cho tiện đường nhất"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 text-[11px] font-bold transition-colors cursor-pointer"
                       >
@@ -579,25 +402,32 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                 {!isCollapsed && (
                   <div className="space-y-1.5">
                     {day.activities.map((act, idx) => {
-                      const prev = idx > 0 ? day.activities[idx - 1] : null;
-                      const segKm =
-                        prev && hasValidCoords(prev) && hasValidCoords(act)
-                          ? Number(Math.max(0.4, haversineKm(prev.latitude!, prev.longitude!, act.latitude!, act.longitude!)).toFixed(1))
-                          : null;
-                      const segMins = segKm !== null ? Math.max(5, Math.round((segKm / 28) * 60)) : null;
+                      const stopAt = stops.findIndex((s) => s.id === act.id);
+                      const leg = stopAt > 0 ? legs.find((l) => l.to.id === act.id) : undefined;
+                      const legInfo = leg && legState(leg.from, leg.to);
+                      const legKey = leg && routeKey(leg.from, leg.to, profile);
+                      const number = numbers.get(act.id);
                       const isSelected = selectedActId === act.id;
                       const isDragOver =
                         dragOverInfo?.dayNumber === day.dayNumber && dragOverInfo?.index === idx;
 
                       return (
                         <React.Fragment key={act.id}>
-                          {segKm !== null && segMins !== null && (
+                          {leg && legInfo && (
                             <div className="flex items-center gap-2 pl-6 py-0.5">
-                              <div className="w-0.5 h-5 rounded-full" style={{ background: `${color}44` }} />
-                              <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-full px-2.5 py-0.5">
-                                {segKm > 14 ? <Ship className="w-3 h-3" /> : <Car className="w-3 h-3" />}
-                                {segKm} km · {segMins} phút
-                              </span>
+                              <div className="w-0.5 h-6 rounded-full" style={{ background: `${color}66` }} />
+                              <button
+                                type="button"
+                                aria-pressed={selectedLeg === legKey}
+                                title="Xem chặng này trên bản đồ"
+                                onClick={() => { setSelectedDayTab(day.dayNumber); setSelectedActId(null); setSelectedLeg(selectedLeg === legKey ? null : legKey!); }}
+                                className={`inline-flex items-center gap-1.5 text-xs rounded-full px-3 py-1.5 border cursor-pointer ${selectedLeg === legKey ? 'bg-blue-600 border-blue-600 text-white font-bold' : 'text-slate-600 bg-slate-50 border-slate-200 hover:border-blue-400'}`}
+                              >
+                                <ModeIcon className="w-3.5 h-3.5" />
+                                {legInfo.status === 'ok'
+                                  ? <>{distanceText(legInfo.route.meters)} · {minutesText(legInfo.route.seconds / 60)}{[legInfo.route.before, legInfo.route.after].filter(Boolean).map((a) => ` + ${accessText(a!)}`).join('')}</>
+                                  : legInfo.status === 'loading' ? 'Đang tìm đường…' : 'Chưa có đường, bấm để xem hướng'}
+                              </button>
                             </div>
                           )}
 
@@ -620,7 +450,7 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                               setDragInfo(null);
                               setDragOverInfo(null);
                             }}
-                            onClick={() => setSelectedActId(act.id)}
+                            onClick={() => { setSelectedLeg(null); setSelectedActId(act.id); }}
                             className={`group flex items-start gap-3 p-2.5 rounded-xl border transition-all cursor-grab active:cursor-grabbing ${
                               isDragOver
                                 ? 'border-orange-500 bg-orange-50/70 ring-2 ring-orange-200'
@@ -654,18 +484,15 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                                 <span className="text-xs font-semibold text-slate-500 tabular-nums">
                                   {act.expectedStart || '08:30'} - {act.expectedEnd || '10:30'}
                                 </span>
-                                {hasValidCoords(act) ? (
-                                  <span
-                                    className="text-[10px] font-extrabold text-white px-1.5 py-0.5 rounded-full"
-                                    style={{ background: color }}
-                                  >
-                                    {day.dayNumber}.{idx + 1}
+                                {number !== undefined ? (
+                                  <span className="text-[11px] font-extrabold text-white min-w-5 h-5 px-1 rounded-full inline-flex items-center justify-center" style={{ background: color }}>
+                                    {number}
                                   </span>
-                                ) : (
+                                ) : !hasValidCoords(act) && act.category === 'sightseeing' ? (
                                   <span className="text-[10px] font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
                                     Chưa có vị trí trên bản đồ
                                   </span>
-                                )}
+                                ) : null}
                               </div>
                               <div className="text-sm font-bold text-slate-900 leading-snug">
                                 {act.title}
@@ -674,6 +501,15 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
                                 <p className="text-xs text-slate-500 mt-0.5 line-clamp-2 leading-relaxed">
                                   {act.description}
                                 </p>
+                              )}
+                              {stopAt >= 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); openDirections(day.dayNumber, act.id); }}
+                                  className="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer"
+                                >
+                                  <Navigation className="w-3.5 h-3.5" /> Chỉ đường
+                                </button>
                               )}
                             </div>
 
@@ -744,29 +580,21 @@ export const GodyPlannerSplitView: React.FC<Props> = ({
           })}
         </div>
 
-        {/* Right Sticky Interactive Map */}
-        <div className="relative min-h-[520px] lg:min-h-[680px] bg-slate-100">
-          <div ref={mapContainerRef} className="w-full h-full min-h-[520px] lg:min-h-[680px]" style={{ zIndex: 1 }} />
-
-          <div
-            className="absolute bottom-3.5 left-3.5 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-700 shadow-md"
-            style={{ zIndex: 400 }}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 h-0.5 bg-slate-700 inline-block" />
-              <Car className="w-3 h-3" /> Đường bộ
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 border-t-2 border-dashed border-blue-600 inline-block" />
-              <Ship className="w-3 h-3" /> Phà / tàu thủy
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 border-t-2 border-dotted border-slate-500 inline-block" />
-              <Plane className="w-3 h-3" /> Máy bay / tàu hỏa
-            </span>
-          </div>
-        </div>
+        {/* Bản đồ: mặc định xem từng ngày để đường không chồng lên nhau */}
+        <DayRouteMap
+          days={mapDays}
+          activeDay={selectedDayTab}
+          profile={profile}
+          legState={legState}
+          selectedStopId={selectedActId}
+          selectedLeg={selectedLeg}
+          onSelectStop={setSelectedActId}
+          onPickDay={setSelectedDayTab}
+          onDirections={(stop) => { const d = mapDays.find((x) => x.stops.some((s) => s.id === stop.id)); if (d) openDirections(d.dayNumber, stop.id); }}
+        />
       </div>
+
+      {directions && <DirectionsScreen destination={directions.to} origins={directions.origins} profile={profile} onClose={() => setDirections(null)} />}
 
       {/* Add Place Modal */}
       {addModalDay !== null && (

@@ -14,6 +14,7 @@ import { roomViews, vnd, amenityLabels, hotelTypes, ratingText } from '../compon
 import { HotelGallery } from '../components/hotels/HotelGallery';
 import { HotelDialog } from '../components/hotels/HotelDialog';
 import { HotelPriceBreakdown } from '../components/hotels/HotelPriceBreakdown';
+import { HotelLocationPanel } from '../components/hotels/HotelLocationPanel';
 import '../styles/hg-hotel-card.css';
 import '../styles/hg-detail.css';
 
@@ -397,7 +398,9 @@ export function HotelPublicDetail() {
             <dd>{value || 'Chưa có thông tin'}</dd>
           </div>)}
         </dl>
-        <p className="hg-section__note">Chưa có khoảng cách hoặc chỉ đường được xác minh. Không dùng tọa độ minh họa để dẫn đường.</p>
+        {data.address?.coordinateStatus === 'VERIFIED' && Number.isFinite(data.address?.latitude) && Number.isFinite(data.address?.longitude) && !data.isDemo
+          ? <HotelLocationPanel hotel={{ id: data.identity.id, name: data.identity.name, lat: data.address.latitude, lon: data.address.longitude }} locationId={data.address.tourismDestinationId || undefined} />
+          : <p className="hg-section__note">Chưa có vị trí được xác minh để chỉ đường. Không dùng tọa độ minh họa để dẫn đường.</p>}
       </section>
 
       <section id="hd-policies" className="hg-section">

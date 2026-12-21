@@ -7,6 +7,7 @@ import { AccountShell } from '../components/account/AccountShell';
 import { AccountLoadError, AccountState } from '../components/account/AccountState';
 import { friendlyError } from '../components/account/accountErrors';
 import '../styles/hg-account.css';
+import { tripPhase } from '../utils/tripPhase';
 
 type TripFilter = 'all' | 'active' | 'upcoming' | 'completed';
 
@@ -35,7 +36,8 @@ function TripCard({ trip, onDelete }: { trip: TripSession; onDelete: (id: string
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const status = statusConfig[trip.status] || { tone: 'info' as const, label: trip.status };
+  // Nhãn theo ngày đi: chuyến đã qua ngày kết thúc không còn ghi "Sắp tới".
+  const status = statusConfig[tripPhase(trip)] || { tone: 'info' as const, label: trip.status };
   const percent = Math.max(0, Math.min(100, Number(trip.progressPercent) || 0));
   const checked = trip.progress?.checkedActivityIds.length ?? 0;
   const eligible = trip.progress?.eligibleActivityIds.length ?? 0;
@@ -167,7 +169,7 @@ export const MyTripsPage: React.FC = () => {
 
   const filteredTrips = trips.filter((t) => {
     if (filterStatus === 'all') return true;
-    return t.status === filterStatus;
+    return tripPhase(t) === filterStatus;
   });
 
   let content: React.ReactNode;
