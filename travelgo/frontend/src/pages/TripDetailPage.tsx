@@ -2,7 +2,8 @@ import { PlannerBudgetNotice } from '../components/common/PlannerBudgetNotice';
 import { TripItineraryEditor } from '../components/common/TripItineraryEditor';
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import L from 'leaflet';
+import { addPin, createMap, fitTo, type Map as MapLibreMap, type Marker as MapLibreMarker } from '../components/maps/baseMap';
+import { drawRoutes, type RoutePath } from '../components/itinerary/drawRoutes';
 import { GoogleMap } from '../components/maps/GoogleMap';
 import { googleMapsSelected } from '../utils/googleMapsLoader';
 import {
@@ -56,8 +57,9 @@ export const TripDetailPage: React.FC = () => {
 
   // Map References
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const mapInstanceRef = useRef<MapLibreMap | null>(null);
+  const markersRef = useRef<MapLibreMarker[]>([]);
+  const routeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (id) {
@@ -206,66 +208,86 @@ export const TripDetailPage: React.FC = () => {
     }
   };
 
-  // Map effect
+  // Cleanup MapLibre instance on unmount
+  useEffect(() => {
+    return () => {
+      routeCleanupRef.current?.();
+      routeCleanupRef.current = null;
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
+      mapInstanceRef.current?.remove();
+      mapInstanceRef.current = null;
+    };
+  }, []);
+
+  // Map effect (MapLibre offline Vietnam vector map + real road routing)
   useEffect(() => {
     if (googleMapsSelected() || !trip || !mapContainerRef.current) return;
 
     if (!mapInstanceRef.current) {
-      const map = L.map(mapContainerRef.current, {
-        center: [16.0544, 108.2022],
-        zoom: 12,
-        scrollWheelZoom: true,
-      });
-
-      L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Tiles: <a href="https://openstreetmap.de/">OpenStreetMap Deutschland</a>',
-        maxZoom: 19,
-      }).addTo(map);
-
-      markersLayerRef.current = L.layerGroup().addTo(map);
-      mapInstanceRef.current = map;
+      mapInstanceRef.current = createMap(mapContainerRef.current, { lat: 16.0544, lon: 108.2022 }, 12);
     }
 
     const map = mapInstanceRef.current;
-    const markersGroup = markersLayerRef.current;
-    if (!map || !markersGroup) return;
+    if (!map) return;
 
-    markersGroup.clearLayers();
+    routeCleanupRef.current?.();
+    routeCleanupRef.current = null;
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
     const allCoords: [number, number][] = [];
+    const routePaths: RoutePath[] = [];
 
     trip.days.forEach((day) => {
+      const dayCoords: [number, number][] = [];
       day.activities.forEach((act) => {
         if (!act.latitude || !act.longitude) return;
 
         const pos: [number, number] = [act.latitude, act.longitude];
         allCoords.push(pos);
+        dayCoords.push(pos);
 
         const isChecked = trip.progress?.checkedActivityIds.includes(act.id) ?? false;
 
-        const customIcon = L.divIcon({
-          className: 'custom-checkin-marker',
-          html: roundMapMarker(isChecked ? '✓' : `N${day.dayNumber}`, isChecked ? '#10b981' : '#0284c7', 30),
-          iconSize: [30, 30],
-          iconAnchor: [15, 15],
-        });
+        const pinWrap = document.createElement('div');
+        pinWrap.className = 'custom-checkin-marker';
+        pinWrap.style.cursor = 'pointer';
+        pinWrap.append(roundMapMarker(isChecked ? '✓' : `N${day.dayNumber}`, isChecked ? '#10b981' : '#0284c7', 30));
 
-        const marker = L.marker(pos, { icon: customIcon });
-        marker.bindPopup(tripPopup(act, isChecked));
-
-        markersGroup.addLayer(marker);
+        const marker = addPin(map, pos[0], pos[1], pinWrap, { popup: tripPopup(act, isChecked) });
+        markersRef.current.push(marker);
       });
+
+      if (dayCoords.length >= 2) {
+        routePaths.push({
+          id: `trip-day-route-${day.dayNumber}`,
+          color: '#0284c7',
+          coords: dayCoords,
+          width: 4,
+        });
+      }
     });
 
-    if (allCoords.length > 0) {
-      const bounds = L.latLngBounds(allCoords);
-      map.fitBounds(bounds, { padding: [40, 40] });
+    if (routePaths.length > 0) {
+      routeCleanupRef.current = drawRoutes(map, routePaths);
     }
+
+    if (allCoords.length === 1) {
+      map.jumpTo({ center: [allCoords[0][1], allCoords[0][0]], zoom: 13 });
+    } else if (allCoords.length > 1) {
+      fitTo(map, allCoords, 40, 14);
+    }
+
+    return () => {
+      routeCleanupRef.current?.();
+      routeCleanupRef.current = null;
+    };
   }, [trip]);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 pt-28 pb-16 flex items-center justify-center">
+      <div className="min-h-screen bg-slate-50 pt-12 pb-16 flex items-center justify-center">
         <div className="text-center">
           <div className="w-12 h-12 border-4 border-sky-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
           <p className="text-slate-600 font-medium">Đang tải chi tiết hành trình HuGo...</p>
@@ -276,7 +298,7 @@ export const TripDetailPage: React.FC = () => {
 
   if (!trip) {
     return (
-      <div className="min-h-screen bg-slate-50 pt-28 pb-16 text-center">
+      <div className="min-h-screen bg-slate-50 pt-12 pb-16 text-center">
         <div className="max-w-md mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
           <h2 className="text-xl font-bold text-slate-800 mb-2">Không tìm thấy chuyến đi</h2>
           <Link to="/my-trips" className="bg-sky-600 text-white font-semibold px-5 py-2.5 rounded-xl text-sm inline-block">
@@ -291,7 +313,7 @@ export const TripDetailPage: React.FC = () => {
   const eligibleIds = trip.progress?.eligibleActivityIds || [];
   const checkedIds = trip.progress?.checkedActivityIds || [];
   return (
-    <div className="min-h-screen bg-slate-50 pt-20 pb-20">
+    <div className="min-h-screen bg-slate-50 pb-20">
       {/* Breadcrumb */}
       <div className="bg-white border-b border-slate-200 py-3">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

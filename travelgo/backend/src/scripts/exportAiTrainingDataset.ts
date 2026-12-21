@@ -48,6 +48,12 @@ async function run() {
     'destination:ho-chi-minh': 'TP. Hồ Chí Minh',
     'destination:sa-pa': 'Sa Pa',
     'destination:vung-tau': 'Vũng Tàu',
+    '01': 'Hà Nội', '04': 'Cao Bằng', '08': 'Tuyên Quang', '11': 'Điện Biên', '12': 'Lai Châu',
+    '14': 'Sơn La', '19': 'Thái Nguyên', '20': 'Lạng Sơn', '22': 'Hạ Long', '24': 'Bắc Ninh',
+    '25': 'Phú Thọ', '31': 'Hải Phòng', '33': 'Hưng Yên', '37': 'Ninh Bình', '38': 'Thanh Hóa',
+    '40': 'Nghệ An', '42': 'Hà Tĩnh', '44': 'Quảng Trị', '46': 'Huế', '48': 'Đà Nẵng',
+    '51': 'Quảng Ngãi', '66': 'Đắk Lắk', '75': 'Đồng Nai', '79': 'TP. Hồ Chí Minh',
+    '80': 'Tây Ninh', '82': 'Đồng Tháp', '86': 'Vĩnh Long', '92': 'Cần Thơ', '96': 'Cà Mau',
   };
   const topicPrompts: Record<string, string[]> = {
     overview: ['Giới thiệu tổng quan du lịch {city} giúp mình với.', '{city} có gì nổi bật để đi du lịch không?'],
@@ -80,7 +86,10 @@ async function run() {
     FROM places p
     JOIN hotel_profiles hp ON hp.place_id = p.id
     WHERE p.category = 'hotel' AND p.status = 'APPROVED'
-    ORDER BY p.city, p.rating DESC, p.name
+    ORDER BY p.city,
+             COALESCE((p.catalog_metadata->>'isCuratedReal')::boolean, false) DESC,
+             (COALESCE((p.catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC,
+             p.bayesian_rating DESC, p.name
   `);
   const hotelsByCity = new Map<string, any[]>();
   for (const h of hotelsRes.rows) {
@@ -154,7 +163,13 @@ async function run() {
 
   // 3. From attractions (landmarks)
   const spotsRes = await client.query(`
-    SELECT name, city, address, rating, summary FROM places WHERE category = 'attraction' AND status = 'APPROVED' ORDER BY city, rating DESC, name
+    SELECT name, city, address, rating, summary
+    FROM places
+    WHERE category = 'attraction' AND status = 'APPROVED'
+    ORDER BY city,
+             COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC,
+             (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC,
+             bayesian_rating DESC, name
   `);
   const spotsByCity = new Map<string, any[]>();
   for (const s of spotsRes.rows) {
@@ -195,7 +210,13 @@ async function run() {
 
   // 4. From restaurants (famous real restaurants)
   const restRes = await client.query(`
-    SELECT name, city, address, rating, summary FROM places WHERE category = 'restaurant' AND status = 'APPROVED' ORDER BY city, rating DESC, name
+    SELECT name, city, address, rating, summary
+    FROM places
+    WHERE category = 'restaurant' AND status = 'APPROVED'
+    ORDER BY city,
+             COALESCE((catalog_metadata->>'isCuratedReal')::boolean, false) DESC,
+             (COALESCE((catalog_metadata->>'distanceFromCityCoreKm')::numeric, 0) <= 25) DESC,
+             bayesian_rating DESC, name
   `);
   const restByCity = new Map<string, any[]>();
   for (const r of restRes.rows) {

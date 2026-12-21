@@ -1,5 +1,6 @@
 import {LocationCombobox} from '../components/common/LocationCombobox';
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { TicketService } from '../services/ticketService';
 import { Ticket } from '../types';
 import { Plane, Bus, Train, Ticket as TicketIcon, Clock, Check, MapPin, ArrowRight, Info } from 'lucide-react';
@@ -16,12 +17,15 @@ const TICKET_TYPES = [
   { id: 'sightseeing', label: 'Cáp treo & điểm tham quan', icon: TicketIcon },
 ];
 
+const PAGE_SIZE = 20;
+
 export const TicketsPage: React.FC = () => {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [type, setType] = useState('all');
   const [fromCity, setFromCity] = useState('all');
   const [toCity, setToCity] = useState('all');
   const [maxPrice, setMaxPrice] = useState(5000000);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -41,6 +45,7 @@ export const TicketsPage: React.FC = () => {
           maxPrice: maxPrice,
         });
         setTickets(data);
+        setPage(1);
       } catch (e) {
         console.error('Failed to load tickets:', e);
         setTickets([]);
@@ -89,24 +94,50 @@ export const TicketsPage: React.FC = () => {
   } else if (tickets.length === 0) {
     list = <CatalogState role="status" icon={<TicketIcon size={32} aria-hidden="true" />} title="Không tìm thấy vé phù hợp" text="Không tìm thấy vé phù hợp với tiêu chí lọc. Thử đổi điểm đi, điểm đến hoặc tăng mức giá tối đa." />;
   } else {
+    const totalPages = Math.max(1, Math.ceil(tickets.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const visibleTickets = tickets.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
     list = (
+      <>
       <div className="hg-cat-rows">
-        {tickets.map((t) => (
+        {visibleTickets.map((t) => (
           <article key={t.id} data-testid={`ticket-${t.id}`} className="hg-cat-row">
-            <span className="hg-cat-row__icon">{typeIcon(t.type)}</span>
+            {t.imageUrl ? (
+              <Link to={`/tickets/${t.id}`} className="hg-cat-row__thumb">
+                <img
+                  src={t.imageUrl}
+                  alt={t.title}
+                  loading="lazy"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              </Link>
+            ) : (
+              <span className="hg-cat-row__icon">{typeIcon(t.type)}</span>
+            )}
 
             <div className="hg-cat-row__info">
               <div className="hg-cat-card__meta">
                 <span className="hg-cat-tag hg-cat-tag--muted">{t.operator}</span>
-                <span>Còn {t.availableSeats} chỗ (theo nhà cung cấp)</span>
               </div>
-              <h3 className="hg-cat-row__title">{t.title}</h3>
+              <h3 className="hg-cat-row__title">
+                <Link to={`/tickets/${t.id}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+                  {t.title}
+                </Link>
+              </h3>
               <div className="hg-cat-card__meta">
                 <span>
                   <MapPin size={14} aria-hidden="true" />
-                  {t.departureCity}
-                  <ArrowRight size={14} aria-label="đến" />
-                  {t.arrivalCity}
+                  {t.departureCity && t.arrivalCity && t.departureCity !== t.arrivalCity ? (
+                    <>
+                      {t.departureCity}
+                      <ArrowRight size={14} aria-label="đến" />
+                      {t.arrivalCity}
+                    </>
+                  ) : (
+                    t.arrivalCity || t.departureCity
+                  )}
                 </span>
                 {t.duration && (
                   <span>
@@ -134,17 +165,50 @@ export const TicketsPage: React.FC = () => {
                 <span className="hg-cat-price__note">/ vé</span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => handleBookTicket(t)}
-                className="hg-cat-btn hg-cat-btn--cta"
-              >
-                Đặt vé ngay
-              </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                <button
+                  type="button"
+                  onClick={() => handleBookTicket(t)}
+                  className="hg-cat-btn hg-cat-btn--cta"
+                >
+                  Đặt vé ngay
+                </button>
+                <Link
+                  to={`/tickets/${t.id}`}
+                  className="hg-cat-btn hg-cat-btn--outline"
+                  style={{ textAlign: 'center', justifyContent: 'center' }}
+                >
+                  Xem chi tiết
+                </Link>
+              </div>
             </div>
           </article>
         ))}
       </div>
+      {totalPages > 1 && (
+        <nav aria-label="Phân trang vé" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, marginTop: 24, paddingBottom: 16 }}>
+          <button
+            type="button"
+            className="hg-cat-btn hg-cat-btn--outline"
+            disabled={safePage <= 1}
+            onClick={() => { setPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 320, behavior: 'smooth' }); }}
+          >
+            Trang trước
+          </button>
+          <span style={{ fontSize: 14, fontWeight: 600, color: '#083B63' }}>
+            Trang {safePage} / {totalPages}
+          </span>
+          <button
+            type="button"
+            className="hg-cat-btn hg-cat-btn--cta"
+            disabled={safePage >= totalPages}
+            onClick={() => { setPage((p) => Math.min(totalPages, p + 1)); window.scrollTo({ top: 320, behavior: 'smooth' }); }}
+          >
+            Trang sau
+          </button>
+        </nav>
+      )}
+      </>
     );
   }
 
@@ -211,7 +275,7 @@ export const TicketsPage: React.FC = () => {
           {!loading && !error && tickets.length > 0 && (
             <p className="hg-cat-notice hg-cat-notice--info">
               <Info size={16} aria-hidden="true" />
-              <span>Số chỗ còn lại và giá do nhà cung cấp cập nhật, có thể thay đổi khi xác nhận đơn. Hệ thống chưa xử lý thanh toán.</span>
+              <span>Giá vé được cập nhật từ nhà cung cấp và hiển thị chi tiết khi xác nhận đơn.</span>
             </p>
           )}
           {list}

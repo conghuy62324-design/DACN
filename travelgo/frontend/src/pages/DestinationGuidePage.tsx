@@ -97,7 +97,7 @@ export const DestinationGuidePage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-white pt-20 pb-20">
+    <div className="min-h-screen bg-white pt-6 pb-20">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="mb-6">
           <CatalogBreadcrumb

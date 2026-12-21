@@ -215,11 +215,13 @@ export interface PlannerInput {
   adults: number;
   children: number;
   totalBudget: number;
-  transportation: 'car' | 'motorbike';
+  transportation: 'car' | 'motorbike' | 'flight';
   preferences: string[];
   pacing: 'relaxed'|'balanced'|'packed';
   planningVersion?:'TIME_AWARE_V2';arrivalTime?:string;departureTime?:string;excludedPlaceIds?:string[];
   mandatoryPlaceIds?: string[];
+  variationSeed?: number;
+  previousPlaceIds?: string[];
 }
 
 export interface ItineraryActivity {
@@ -239,6 +241,9 @@ export interface ItineraryActivity {
   recommendationReason?: string;
   aerialDistanceToNextKm?: number;
   estimatedTransitMinutes?: number;
+  transportKind?: 'car' | 'motorbike' | 'flight';
+  transitOrigin?: { name: string; latitude: number; longitude: number };
+  transitDestination?: { name: string; latitude: number; longitude: number };
 }
 
 export interface ItineraryDay {

@@ -1,0 +1,142 @@
+/* Không gian quản lý: giữ nguyên bảng, menu thu gọn và các ngưỡng chuyển sang thẻ. */
+.hgbo-app {
+  --hgbo-nav-bg:#113942;
+  --hgbo-nav-text:#daebeb;
+  --hgbo-nav-active:#d5f6ec;
+  --hgbo-nav-marker:transparent;
+  --hgbo-nav-hover:#ffffff14;
+  --hg-bg:#f3f7f7;
+  --hg-ink:#16363c;
+  --hg-amber:#efb456;
+  --desk:#113942;
+  --desk-end:#0e2f38;
+  --desk-chip:#e2f1f5;
+  --desk-icon:#216078;
+}
+.hgbo-app--partner {
+  --desk:#115048;
+  --desk-end:#103831;
+  --desk-chip:#e2f5eb;
+  --desk-icon:#076457;
+}
+.hgbo-app :is(.hgbo-sidebar,.hgbo-navdrawer) {
+  background:linear-gradient(165deg,var(--desk),var(--desk-end));
+  scrollbar-width:thin; scrollbar-color:#ffffff52 transparent;
+}
+.hgbo-app .hgbo-nav__item {border-radius:11px; margin-block:3px}
+.hgbo-app .hgbo-nav__item:is([aria-current=page],.is-active) {
+  background:var(--hgbo-nav-active); box-shadow:none; color:#0c453f; font-weight:650;
+}
+.hgbo-app .hgbo-nav__group-label {
+  color:#a9cccb; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.09em;
+}
+.hgbo-app .hgbo-topbar {border-bottom-color:#dfe9e7; box-shadow:0 2px 6px #11394204}
+.hgbo-app .hgbo-avatar {background:var(--desk-chip); color:var(--desk-icon)}
+.hgbo-app .hgbo-content .hgbo-ph {padding-bottom:16px; border-bottom:1px solid #dce7e5}
+.hgbo-app .hgbo-content .hgbo-ph__title {
+  font-size:clamp(23px,2.2vw,32px); letter-spacing:-.04em; color:#17373f; line-height:1.25;
+}
+.hgbo-app .hgbo-content .hgbo-ph__subtitle {font-size:14px; color:#546b71; margin-top:6px}
+.hgbo-app .hgbo-content :is(.hgbo-card,.hgbo-fs,.hgbo-dt,.hgbo-kpi,.hgbo-dt-card) {
+  border:1px solid #dde8e6; box-shadow:0 3px 12px #0b3e4207; border-radius:16px;
+}
+.hgbo-app .hgbo-content .hgbo-kpi {
+  gap:10px; padding:18px; min-height:126px; background:white;
+  transition:box-shadow .2s ease,border-color .2s ease,scale 120ms var(--coast-out);
+}
+.hgbo-app .hgbo-content .hgbo-kpi__top {align-items:center}
+.hgbo-app .hgbo-content .hgbo-kpi__label {font-size:14px; font-weight:600; color:#375259}
+.hgbo-app .hgbo-content .hgbo-kpi__value {font-size:30px; color:#142f36; letter-spacing:-.035em}
+.hgbo-app .hgbo-content .hgbo-kpi__icon:not([class*="icon--"]) {
+  width:36px; height:36px; background:var(--desk-chip); color:var(--desk-icon); border-radius:11px;
+}
+.hgbo-app .hgbo-content .hgbo-kpi:nth-child(3n+2) .hgbo-kpi__icon:not([class*="icon--"]) {background:#fff1d9; color:#895309}
+.hgbo-app .hgbo-content .hgbo-kpi:nth-child(3n) .hgbo-kpi__icon:not([class*="icon--"]) {background:#e1f6ec; color:#106347}
+.hgbo-app .hgbo-content .hgbo-dt__table th {background:#f1f7f6; color:#35565b; font-size:13px}
+.hgbo-app .hgbo-content .hgbo-dt__table td {border-color:#e6eeec}
+.hgbo-app .hgbo-content .hgbo-state {border-radius:16px; background:#fff}
+.hgbo-app :is(.hgbo-input,.hgbo-select,.hgbo-btn,.hgbo-tab) {border-radius:11px}
+.hgbo-app .hgbo-btn--primary {background:#007261; border-color:#007261; color:white}
+.hgbo-app .hgbo-btn--primary:disabled {opacity:.55}
+.hgbo-app .hgbo-content :is(.hgbo-dt,.hgbo-kpis) {animation:coast-fade .2s var(--coast-out)}
+@media (min-width:1280px) {
+  .hgbo-app {--hgbo-sidebar-w:264px; --hgbo-pad:30px}
+  .hgbo-app .hgbo-sidebar .hgbo-brand {position:relative; padding-left:66px}
+  .hgbo-app .hgbo-sidebar .hgbo-brand__mark {display:grid; position:absolute; left:20px}
+  .hgbo-app .hgbo-sidebar .hgbo-brand__name {font-size:18px; letter-spacing:-.03em}
+  .hgbo-app .hgbo-sidebar .hgbo-nav__item {height:auto; min-height:42px; padding-block:6px}
+  .hgbo-app .hgbo-sidebar .hgbo-nav__label {white-space:normal; line-height:1.35}
+}
+@media (max-width:767px) {
+  .hgbo-app .hgbo-content .hgbo-kpi {padding:13px; min-height:116px}
+  .hgbo-app .hgbo-content .hgbo-kpi__top {align-items:start; gap:5px; flex-wrap:wrap-reverse}
+  .hgbo-app .hgbo-content .hgbo-kpi__value {font-size:24px}
+}
+@media(hover:hover) and (pointer:fine) {
+  .hgbo-app .hgbo-content a.hgbo-kpi:hover {border-color:#68a89e; box-shadow:var(--hg-panel-shadow)}
+  .hgbo-app .hgbo-btn--primary:enabled:hover {background:#005c50}
+  .hgbo-app .hgbo-dt__row--click:hover td {background:#f0faf7}
+}
+
+/* Tài khoản, chuyến đi, lịch sử đơn đặt. */
+.hg-app .hg-auth {background:linear-gradient(140deg,#e6f4ef,#f8f9f6 60%,#fef1e5)}
+.hg-app .hg-auth .hg-auth__frame {border-radius:24px; border:1px solid #123c3812; box-shadow:0 18px 52px #1c454518}
+.hg-app .hg-auth .hg-auth__card h1 {letter-spacing:-.04em; color:var(--hg-text-heading)}
+.hg-app .hg-auth :is(.hg-acc-input,.hg-auth__submit) {border-radius:14px; min-height:48px}
+.hg-app .hg-p-account :is(.hg-acc-card,.hg-acc-order,.hg-acc-fav,.hg-acc-trip,.hg-acc-user,.hg-acc-nav) {
+  border-color:var(--hg-border); border-radius:18px; box-shadow:var(--hg-panel-shadow);
+}
+.hg-app .hg-p-account .hg-acc-nav a[aria-current=page] {background:#ddf4eb; color:#005f52}
+.hg-app .hg-p-account .hg-acc-head h1 {letter-spacing:-.04em; color:var(--hg-text-heading)}
+.hg-app .hg-p-account :is(.hg-acc-btn,.hg-acc-input,.hg-acc-filter) {border-radius:12px}
+.hg-app .hg-p-trip :is(.hg-p-trip__day,.hg-p-trip__map) {border-radius:20px; border-color:var(--hg-border)}
+
+/* An toàn: không trì hoãn nút gọi hay thông tin cấp cứu. */
+.hg-app .hg-sf {background:#f5f8f9; --hgd-head:#162d39; --hgd-line:#dbe4e7}
+.hg-app .hg-sf .hg-sf__inner {width:min(1060px,100% - 2 * var(--hg-gutter,24px)); gap:22px}
+.hg-app .hg-sf.hg-sf--narrow .hg-sf__inner {max-width:700px}
+.hg-app .hg-sf .hg-sf-head h1 {font-weight:700; letter-spacing:-.04em}
+.hg-app .hg-sf .hg-sf-net {display:inline-flex; gap:6px; padding:4px 0; font-weight:600}
+.hg-app .hg-sf .hg-sf-numbers .hg-sf-call {
+  min-height:98px; border-radius:17px; padding:12px; border-color:#efc3c5; background:white;
+  color:#a91d2c; box-shadow:0 3px 8px #79131a06;
+}
+.hg-app .hg-sf .hg-sf-numbers .hg-sf-call--main {
+  background:#bb202e; color:white; border-color:#bb202e; box-shadow:0 5px 12px #b51f301c;
+}
+.hg-app .hg-sf .hg-sf-numbers .hg-sf-call:active {background:#861729; color:white}
+.hg-app .hg-sf .hg-sf-loc {background:white; border:1px solid #cfe2df; box-shadow:0 4px 16px #19484908}
+.hg-app .hg-sf .hg-sf-locate {color:white; background:#006e61; border-color:#006e61}
+.hg-app .hg-sf .hg-sf-list h2 {margin-top:6px; letter-spacing:-.025em}
+.hg-app .hg-sf .hg-sf-item {
+  justify-content:space-between; gap:10px; font-size:16px; line-height:1.45; font-weight:600;
+  min-height:64px; height:100%; padding:12px 16px; border:1px solid #dce5e7; border-radius:14px;
+}
+.hg-app .hg-sf .hg-sf-item.is-severe {background:#fff1f1; border-color:#f5d3d4; color:#912031}
+.hg-app .hg-sf .hg-sf-item::after {
+  content:''; width:8px; height:8px; flex:none; transform:rotate(45deg);
+  border-right:2px solid currentColor; border-top:2px solid currentColor;
+}
+.hg-app .hg-sf :is(.hg-sf-card,.hg-sf-panel,.hg-sf-save) {border-radius:16px; box-shadow:var(--hg-panel-shadow)}
+@media (hover:hover) and (pointer:fine) {
+  .hg-app .hg-sf .hg-sf-item:hover {border-color:currentColor}
+  .hg-app .hg-sf .hg-sf-locate:hover {background:#005549}
+}
+@media (max-width:767px) {
+  .hg-app .hg-sf .hg-sf__inner {gap:16px}
+  .hg-app .hg-sf .hg-sf-numbers:not(.hg-sf-numbers--2) {grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px}
+  .hg-app .hg-sf .hg-sf-numbers .hg-sf-call {min-height:88px; padding:8px 4px; border-radius:14px; min-width:0; overflow-wrap:anywhere}
+  .hg-app .hg-sf .hg-sf-call:not(.hg-sf-call--main) .hg-sf-call__num {font-size:21px; gap:4px}
+  .hg-app .hg-sf .hg-sf-call:not(.hg-sf-call--main) .hg-sf-call__label {font-size:13px}
+  .hg-app .hg-sf .hg-sf-list ul {grid-template-columns:minmax(0,1fr)}
+  .hg-app .hg-sf .hg-sf-item {min-height:54px}
+}
+/* Sự việc và yêu cầu khẩn cấp ở hai khu vận hành. */
+.hgbo-content .hg-p-admin:has(a[href="/admin/emergency/sms-gia-lap"]),
+.hgbo-content .hgp-emg {max-width:1120px; margin-inline:auto; padding:0}
+.hgbo-content .hg-p-admin:has(a[href="/admin/emergency/sms-gia-lap"]) > h1,
+.hgbo-content .hgp-emg header h1 {font-size:clamp(22px,2.3vw,32px); letter-spacing:-.035em; color:#16363c}
+.hgbo-content .hg-p-admin nav:has(a[href="/admin/emergency/sms-gia-lap"]),
+.hgbo-content .hgp-emg > header {background:#fff; padding:14px; border:1px solid #dce8e6; border-radius:16px}
+.hgbo-content .hg-p-admin nav:has(a[href="/admin/emergency/sms-gia-lap"]) a {border-radius:12px}
+.hgbo-content .hgp-emg .hgp-emg-card {box-shadow:var(--hg-panel-shadow)}

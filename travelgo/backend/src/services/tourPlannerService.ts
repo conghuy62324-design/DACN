@@ -1,4 +1,4 @@
-import {TIME_AWARE_V2,pacePolicy,schedulePlannerDay,catalogFingerprint,validCoordinate,routeDistance,type PlannerScheduling,type TravelPace} from '../utils/plannerScheduling.js';
+import {TIME_AWARE_V2,minuteText,pacePolicy,schedulePlannerDay,catalogFingerprint,validCoordinate,routeDistance,type PlannerScheduling,type TravelPace} from '../utils/plannerScheduling.js';
 import {prepareTripSnapshot} from '../utils/tripSnapshot.js';
 import { PlaceData } from './placeService.js';
 import { RecommendationRepository } from '../repositories/recommendationRepository.js';
@@ -18,12 +18,14 @@ export interface PlannerInput {
   adults: number;
   children: number;
   totalBudget: number; // VNĐ
-  transportation: 'car' | 'motorbike';
+  transportation: 'car' | 'motorbike' | 'flight';
   preferences: TravelPreference[];
   pacing: TravelPace;
   planningVersion?:typeof TIME_AWARE_V2;
   arrivalTime?:string;departureTime?:string;excludedPlaceIds?:string[];
   mandatoryPlaceIds?: string[];
+  variationSeed?: number;
+  previousPlaceIds?: string[];
 }
 
 export interface ItineraryActivity {
@@ -44,6 +46,9 @@ export interface ItineraryActivity {
   recommendationReason?: string;
   aerialDistanceToNextKm?: number;
   estimatedTransitMinutes?: number;
+  transportKind?: 'car' | 'motorbike' | 'flight';
+  transitOrigin?: { name: string; latitude: number; longitude: number };
+  transitDestination?: { name: string; latitude: number; longitude: number };
 }
 
 export interface ItineraryDay {
@@ -282,7 +287,7 @@ export class TourPlannerService {
         dailyBudgetPerPerson: dailyBudgetPerPerson * 0.8,
       }
     );
-    const selectedHotel = mandatoryHotels[0] || recommendedHotels.find((result) => !mandatorySet.has(result.place.id))?.place;
+    const initialHotel = mandatoryHotels[0] || recommendedHotels.find((result) => !mandatorySet.has(result.place.id))?.place;
 
     // 4. Phân cụm các điểm tham quan theo hướng/cụm địa lý (Angular Corridor + 2-opt TSP)
     let ranked=prioritizePlannerCandidates(recommendedAttractions.map(r=>r.place),options?.hybridCandidateIds);
@@ -291,10 +296,189 @@ export class TourPlannerService {
       const supports=(p:PlaceData)=>input.preferences.some(pref=>pref==='thien-nhien'?(p.highlights||[]).some(h=>/thiên nhiên|nature/i.test(h)):pref==='van-hoa'?(p.highlights||[]).some(h=>/văn hóa|lịch sử|culture|history/i.test(h)):false);
       ranked=[...ranked.filter(supports),...ranked.filter(p=>!supports(p))];
     }
+
+    // Loại bỏ các địa điểm trùng tên/cùng danh thắng (giữ bản đánh giá cao hơn),
+    // ưu tiên địa danh thật nổi tiếng (isCuratedReal) trong cụm trung tâm điểm đến (<= 22 km),
+    // hạn chế nhảy xa > 45 km sang tỉnh/khu vực cũ sáp nhập trừ khi người dùng chọn bắt buộc.
+    const cityNorm = normalizedText(input.destinationCity);
+    const landmarkKey = (name: string): string => {
+      let s = normalizedText(name)
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[–—-]/g, ' ')
+        .replace(/po\s+nagar/g, 'ponagar')
+        .replace(new RegExp(cityNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), ' ')
+        .replace(/\b(?:khu du lịch|khu bảo tồn biển|tượng phật trắng|cát trắng hoang sơ|tắm bùn trên đảo|con đường giữa biển|đảo|bãi biển|biển trung tâm|vịnh|thành phố|gần|khánh hòa|đà nẵng|quảng nam|lâm đồng|kiên giang|an giang|quảng ninh|lào cai|bình định|gia lai|thừa thiên huế|di sản unesco|di tích lịch sử|kiến trúc cổ|cổ kính)\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const tokens = s.split(' ').filter((w) => w.length > 1);
+      return tokens.slice(0, 3).join(' ') || normalizedText(name);
+    };
+
+    const isCuratedRealPlace = (p: PlaceData): boolean => {
+      const meta = (p as any)?.catalogMetadata;
+      return Boolean(meta && meta.isCuratedReal === true);
+    };
+
+    const validCityCoords = ranked.filter((p) => validCoordinate(p));
+    const canonicalCityCoord = GeoService.getCityCoordinates(input.destinationCity);
+    const hubCenter = canonicalCityCoord && validCityCoords.some((p) => GeoService.calculateHaversineDistance(canonicalCityCoord, p) <= 55)
+      ? canonicalCityCoord
+      : validCoordinate(initialHotel)
+        ? { latitude: initialHotel!.latitude, longitude: initialHotel!.longitude }
+        : validCityCoords.length
+          ? GeoService.calculateCentroid(validCityCoords)
+          : null;
+
+    // Seeded variation helper khi người dùng tạo lại lịch trình (giữ nguyên xác định trong unit test khi không có variationSeed)
+    const variationSeed = typeof rawInput?.variationSeed === 'number' && Number.isFinite(rawInput.variationSeed)
+      ? rawInput.variationSeed
+      : undefined;
+    const previousPlaceSet = new Set<string>(
+      Array.isArray(rawInput?.previousPlaceIds) ? rawInput.previousPlaceIds.map(String) : []
+    );
+    const hasVariation = variationSeed !== undefined || previousPlaceSet.size > 0;
+    const seededHash01 = (id: string, salt = 0): number => {
+      if (!hasVariation) return 0;
+      const seed = ((variationSeed ?? 1337) ^ salt) >>> 0;
+      let h = (2166136261 ^ seed) >>> 0;
+      for (let i = 0; i < id.length; i++) {
+        h ^= id.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      return (h >>> 0) / 4294967296;
+    };
+
+    // Chỉ áp dụng ưu tiên curated khi catalog thực tế có gắn nhãn isCuratedReal (không ảnh hưởng mock unit tests)
+    const hasCuratedMetadata = ranked.some((p) => isCuratedRealPlace(p));
+    if (hasCuratedMetadata && !options?.hybridCandidateIds?.length) {
+      const tierOf = (p: PlaceData): number => {
+        const real = isCuratedRealPlace(p);
+        const dist = hubCenter && validCoordinate(p)
+          ? GeoService.calculateHaversineDistance(hubCenter, p)
+          : 0;
+        if (real && dist <= 25) return 0; // Địa danh thật ngay nội đô / cụm gần trung tâm
+        if (real && dist <= 95) return 1; // Danh thắng thật nổi tiếng trong tỉnh (Thác Bản Giốc, Pác Bó, Na Hang, Tân Trào...)
+        if (real) return 2; // Địa danh thật xa hơn trong tỉnh (chỉ lấy trước điểm sinh tự động)
+        if (!real && dist <= 18) return 3; // Điểm bổ sung nội đô (chỉ dùng khi đã dùng hết điểm thật)
+        return 4;
+      };
+      ranked = [...ranked].sort((a, b) => {
+        const ta = tierOf(a);
+        const tb = tierOf(b);
+        if (ta !== tb) return ta - tb;
+        if (hasVariation) {
+          // Trong cùng bậc địa điểm thật: ưu tiên các điểm chưa xuất hiện ở lịch trình trước + xáo trộn có kiểm soát
+          const prevA = previousPlaceSet.has(a.id) ? 1 : 0;
+          const prevB = previousPlaceSet.has(b.id) ? 1 : 0;
+          if (prevA !== prevB) return prevA - prevB;
+          return seededHash01(b.id, 11) - seededHash01(a.id, 11);
+        }
+        return 0;
+      });
+    } else if (hasVariation && !options?.hybridCandidateIds?.length) {
+      ranked = [...ranked].sort((a, b) => {
+        const prevA = previousPlaceSet.has(a.id) ? 1 : 0;
+        const prevB = previousPlaceSet.has(b.id) ? 1 : 0;
+        if (prevA !== prevB) return prevA - prevB;
+        return seededHash01(b.id, 17) - seededHash01(a.id, 17);
+      });
+    }
+
+    const seenLandmarkKeys = new Set<string>(mandatoryAttractions.map((p) => landmarkKey(p.name)));
+    const acceptedCoords: Array<{ latitude: number; longitude: number; key: string }> = mandatoryAttractions
+      .filter((p) => validCoordinate(p))
+      .map((p) => ({ latitude: p.latitude, longitude: p.longitude, key: landmarkKey(p.name) }));
+
+    const dedupedRanked: PlaceData[] = [];
+    for (const place of ranked) {
+      if (mandatorySet.has(place.id)) continue;
+      const key = landmarkKey(place.name);
+      if (seenLandmarkKeys.has(key)) continue;
+      if (validCoordinate(place)) {
+        const keyWords = new Set(key.split(' ').filter((w) => w.length >= 2));
+        const tooCloseDup = acceptedCoords.some((prev) => {
+          const d = GeoService.calculateHaversineDistance(prev, place);
+          if (d >= 0.15) return false;
+          const prevWords = prev.key.split(' ').filter((w) => w.length >= 2);
+          return prevWords.some((w) => keyWords.has(w));
+        });
+        if (tooCloseDup) continue;
+        acceptedCoords.push({ latitude: place.latitude, longitude: place.longitude, key });
+      }
+      seenLandmarkKeys.add(key);
+      dedupedRanked.push(place);
+    }
+
+    const neededSpots = daysCount * dayCapacity;
+    const prioritizedPool = hasCuratedMetadata && !options?.hybridCandidateIds?.length
+      ? dedupedRanked
+      : (() => {
+          const nearbyDeduped = hubCenter
+            ? dedupedRanked.filter((p) => !validCoordinate(p) || GeoService.calculateHaversineDistance(hubCenter, p) <= 45)
+            : dedupedRanked;
+          const farDeduped = hubCenter
+            ? dedupedRanked.filter((p) => validCoordinate(p) && GeoService.calculateHaversineDistance(hubCenter, p) > 45)
+            : [];
+          return nearbyDeduped.length + mandatoryAttractions.length >= neededSpots
+            ? [...nearbyDeduped, ...farDeduped]
+            : dedupedRanked;
+        })();
+
     const spotsToSchedule = [
       ...mandatoryAttractions,
-      ...ranked.filter((place) => !mandatorySet.has(place.id)),
-    ].slice(0, daysCount * dayCapacity);
+      ...prioritizedPool,
+    ].slice(0, neededSpots);
+
+    // 4b. AI chọn khách sạn thuận tiện nhất theo trọng tâm tuyến tham quan thực tế của lịch trình!
+    const validScheduledSpots = spotsToSchedule.filter((p) => validCoordinate(p));
+    let selectedHotel: PlaceData | undefined = initialHotel;
+    let selectedHotelAvgDistKm: number | null = null;
+    if (!mandatoryHotels[0] && validScheduledSpots.length > 0 && recommendedHotels.length > 0) {
+      const routeCentroid = GeoService.calculateCentroid(validScheduledSpots);
+      const hotelPool = recommendedHotels
+        .map((r) => r.place)
+        .filter((h) => !mandatorySet.has(h.id) && validCoordinate(h));
+
+      if (hotelPool.length > 0) {
+        let bestHotel = hotelPool[0];
+        let bestScore = -Infinity;
+        let bestAvgDist = 0;
+
+        for (let idx = 0; idx < hotelPool.length; idx++) {
+          const h = hotelPool[idx];
+          const avgDist =
+            validScheduledSpots.reduce((sum, s) => sum + GeoService.calculateHaversineDistance(h, s), 0) /
+            validScheduledSpots.length;
+          const centroidDist = GeoService.calculateHaversineDistance(h, routeCentroid);
+          const effectiveDist = 0.65 * avgDist + 0.35 * centroidDist;
+
+          // Điểm thuận tiện đường đi: ưu tiên khách sạn gần cụm điểm chơi (<= 3 km đạt điểm cao nhất)
+          const proximityScore = 1 / (1 + Math.max(0, effectiveDist - 1.2) / 3.2);
+          const ratingNorm = Math.min(1, Math.max(0, ((h.rating ?? 4.2) - 3.2) / 1.8));
+          const reviewBoost = Math.min(1, Math.log10((h.reviewCount ?? 15) + 1) / 3);
+          const rankNorm = 1 - idx / Math.max(hotelPool.length, 1);
+          const curatedHotelBonus = isCuratedRealPlace(h) ? 0.45 : 0;
+          const hotelPrevPenalty = hasVariation && previousPlaceSet.has(h.id) ? -0.18 : 0;
+          const hotelVarJitter = hasVariation ? (seededHash01(h.id, 31) - 0.5) * 0.14 : 0;
+          const qualityScore = 0.5 * ratingNorm + 0.2 * reviewBoost + 0.3 * rankNorm + curatedHotelBonus;
+
+          const score = 0.62 * proximityScore + 0.38 * qualityScore + hotelPrevPenalty + hotelVarJitter;
+          if (score > bestScore) {
+            bestScore = score;
+            bestHotel = h;
+            bestAvgDist = avgDist;
+          }
+        }
+        selectedHotel = bestHotel;
+        selectedHotelAvgDistKm = Number(bestAvgDist.toFixed(1));
+      }
+    } else if (selectedHotel && validCoordinate(selectedHotel) && validScheduledSpots.length > 0) {
+      const avgDist =
+        validScheduledSpots.reduce((sum, s) => sum + GeoService.calculateHaversineDistance(selectedHotel!, s), 0) /
+        validScheduledSpots.length;
+      selectedHotelAvgDistKm = Number(avgDist.toFixed(1));
+    }
+
     const dailyClusters = GeoService.clusterPlacesIntoDays(spotsToSchedule, daysCount, selectedHotel);
 
     // 5. Gợi ý nhà hàng "ăn ngon + tiện đường" cho từng bữa ăn
@@ -343,58 +527,90 @@ export class TourPlannerService {
       return valid.length ? GeoService.calculateCentroid(valid) : null;
     };
 
+    const detectCuisineTag = (name: string): string => {
+      const n = normalizedText(name);
+      if (/hải sản|ốc|tôm|cua|ghẹ/.test(n)) return 'seafood';
+      if (/nem nướng/.test(n)) return 'nem_nuong';
+      if (/bún cá|bún sứa|bánh canh/.test(n)) return 'noodle_soup';
+      if (/cơm gà|cơm niêu|cơm/.test(n)) return 'rice';
+      if (/bánh xèo|bánh căn/.test(n)) return 'banh_xeo';
+      if (/bò nướng|nướng|lẩu|bbq/.test(n)) return 'grill';
+      if (/gỏi cá/.test(n)) return 'goi_ca';
+      if (/cà phê|ca phe|coffee|trà/.test(n)) return 'cafe';
+      return 'other';
+    };
+
     const pickSmartRestaurant = (
-      anchor: { latitude: number; longitude: number } | null,
-      fallbackIndex: number
-    ): { place: PlaceData | null; distanceKm: number | null } => {
-      if (!restaurantsToSchedule.length) return { place: null, distanceKm: null };
+      prevStop: PlaceData | null | undefined,
+      nextStop: PlaceData | null | undefined,
+      fallbackIndex: number,
+      avoidCuisineTags: Set<string> = new Set()
+    ): { place: PlaceData | null; distanceKm: number | null; detourKm: number | null } => {
+      if (!restaurantsToSchedule.length) return { place: null, distanceKm: null, detourKm: null };
       const unused = restaurantsToSchedule.filter((r) => !usedRestaurantIds.has(r.id));
       const pool = unused.length ? unused : restaurantsToSchedule;
+
+      const anchor = computeAnchor([prevStop, nextStop]);
+      const hasPrev = Boolean(prevStop && validCoordinate(prevStop));
+      const hasNext = Boolean(nextStop && validCoordinate(nextStop));
+      const directDist = hasPrev && hasNext ? GeoService.calculateHaversineDistance(prevStop!, nextStop!) : 0;
 
       if (!anchor) {
         const chosen = pool[fallbackIndex % pool.length];
         usedRestaurantIds.add(chosen.id);
-        return { place: chosen, distanceKm: null };
+        return { place: chosen, distanceKm: null, detourKm: null };
       }
 
       const rankLookup = new Map(restaurantsToSchedule.map((r, idx) => [r.id, idx]));
       let best = pool[0];
       let bestScore = -Infinity;
       let bestDist: number | null = null;
+      let bestDetour: number | null = null;
 
       for (const candidate of pool) {
-        const dist = validCoordinate(candidate)
-          ? GeoService.calculateHaversineDistance(anchor, candidate)
-          : 12;
+        const hasCand = validCoordinate(candidate);
+        const dist = hasCand ? GeoService.calculateHaversineDistance(anchor, candidate) : 12;
+        const detour = hasCand && hasPrev && hasNext
+          ? Math.max(0, GeoService.calculateHaversineDistance(prevStop!, candidate) + GeoService.calculateHaversineDistance(candidate, nextStop!) - directDist)
+          : dist;
+        const effectiveDist = hasPrev && hasNext ? 0.55 * detour + 0.45 * dist : dist;
 
-        // Điểm tiện đường: ưu tiên quán trong bán kính 0–5 km trên tuyến đi, phạt mạnh nếu đi ngược > 8 km
+        // Điểm tiện đường: ưu tiên quán nằm ngay trên tuyến đi (lệch <= 2 km), phạt mạnh nếu vòng xa > 7 km
         let proximityScore: number;
-        if (dist <= 2) proximityScore = 1.0;
-        else if (dist <= 5) proximityScore = 1.0 - ((dist - 2) / 3) * 0.26;
-        else if (dist <= 10) proximityScore = 0.74 - ((dist - 5) / 5) * 0.44;
-        else proximityScore = 0.3 / (1 + (dist - 10) / 5);
+        if (effectiveDist <= 1.8) proximityScore = 1.0;
+        else if (effectiveDist <= 4.5) proximityScore = 1.0 - ((effectiveDist - 1.8) / 2.7) * 0.28;
+        else if (effectiveDist <= 9) proximityScore = 0.72 - ((effectiveDist - 4.5) / 4.5) * 0.45;
+        else proximityScore = 0.27 / (1 + (effectiveDist - 9) / 5);
 
-        // Điểm "ăn ngon": kết hợp rating, độ phổ biến, thứ hạng recommendation và độ phù hợp bữa chính
-        const ratingNorm = Math.min(1, Math.max(0, ((candidate.rating ?? 4.2) - 3.0) / 2.0));
+        // Điểm "ăn ngon": kết hợp rating cao, độ phổ biến, thứ hạng recommendation và đa dạng món trong ngày
+        const ratingVal = candidate.rating ?? 4.2;
+        const ratingNorm = Math.min(1, Math.max(0, (ratingVal - 3.2) / 1.8));
+        const topRatedBoost = ratingVal >= 4.65 ? 0.12 : 0;
         const reviewBoost = Math.min(1, Math.log10((candidate.reviewCount ?? 20) + 1) / 3);
         const rankIdx = rankLookup.get(candidate.id) ?? pool.length;
         const rankNorm = 1 - rankIdx / Math.max(restaurantsToSchedule.length, 1);
         const nameLower = normalizedText(candidate.name);
-        const isCafeOnly = /(?:^|\s)(?:cà phê|ca phe|coffee|trà sữa|tra sua|bakery|tiệm bánh)(?:\s|$)/i.test(nameLower)
+        const isCafeOnly = /(?:^|\s)(?:cà phê|ca phe|cafe|coffee|trà sữa|tra sua|bakery|tiệm bánh)(?:\s|$)/i.test(nameLower)
           && !/(?:nhà hàng|nha hang|cơm|phở|bún|mì|lẩu|nướng|hải sản|quán ăn|bếp)/i.test(nameLower);
+        const cuisineTag = detectCuisineTag(candidate.name);
+        const varietyPenalty = cuisineTag !== 'other' && avoidCuisineTags.has(cuisineTag) ? -0.22 : 0;
         const mealFitPenalty = isCafeOnly ? -0.35 : 0;
-        const qualityScore = 0.5 * ratingNorm + 0.2 * reviewBoost + 0.3 * rankNorm;
+        const curatedRestBonus = isCuratedRealPlace(candidate) ? 0.45 : 0;
+        const restPrevPenalty = hasVariation && previousPlaceSet.has(candidate.id) ? -0.22 : 0;
+        const restVarJitter = hasVariation ? (seededHash01(candidate.id, 53) - 0.5) * 0.16 : 0;
+        const qualityScore = 0.52 * ratingNorm + 0.2 * reviewBoost + 0.28 * rankNorm + topRatedBoost + curatedRestBonus;
 
-        const score = 0.62 * proximityScore + 0.38 * qualityScore + mealFitPenalty;
+        const score = 0.58 * proximityScore + 0.42 * qualityScore + mealFitPenalty + varietyPenalty + restPrevPenalty + restVarJitter;
         if (score > bestScore) {
           bestScore = score;
           best = candidate;
-          bestDist = validCoordinate(candidate) ? dist : null;
+          bestDist = hasCand ? dist : null;
+          bestDetour = hasCand ? detour : null;
         }
       }
 
       usedRestaurantIds.add(best.id);
-      return { place: best, distanceKm: bestDist };
+      return { place: best, distanceKm: bestDist, detourKm: bestDetour };
     };
 
     // 5. Xây dựng chi tiết từng ngày (Morning, Lunch, Afternoon, Dinner)
@@ -465,6 +681,7 @@ export class TourPlannerService {
       }
 
       // Buổi trưa: Ăn trưa tại nhà hàng / quán ăn ngon thuận đường giữa điểm sáng & chiều (12:00 – 13:15)
+      const dayCuisineTags = new Set<string>();
       const lunchAnchor = computeAnchor([lateMorningSpot || morningSpot, daySpots[2] || lateMorningSpot || morningSpot]);
       const pinnedLunch = mandatoryLunchByDay.get(dayIdx) || null;
       const lunchPick = pinnedLunch
@@ -474,9 +691,11 @@ export class TourPlannerService {
               lunchAnchor && validCoordinate(pinnedLunch)
                 ? GeoService.calculateHaversineDistance(lunchAnchor, pinnedLunch)
                 : null,
+            detourKm: null,
           }
-        : pickSmartRestaurant(lunchAnchor, dayIdx * 2);
+        : pickSmartRestaurant(lateMorningSpot || morningSpot, daySpots[2] || lateMorningSpot || morningSpot, dayIdx * 2, dayCuisineTags);
       const lunchRestaurant = lunchPick.place;
+      if (lunchRestaurant) dayCuisineTags.add(detectCuisineTag(lunchRestaurant.name));
       const lunchEstimate = priceEstimate(lunchRestaurant, 150000, 'người lớn quy đổi/bữa trưa');
       const lunchCost = groupCost(lunchEstimate.amount);
       activities.push({
@@ -551,8 +770,7 @@ export class TourPlannerService {
       }
 
       // Buổi tối: Ăn tối tại nhà hàng / quán ăn ngon thuận đường gần điểm chiều/tối hoặc khách sạn (18:30 – 19:45)
-      const dinnerAnchor = computeAnchor([lateAfternoonSpot || afternoonSpot || morningSpot, daySpots[4], selectedHotel]);
-      const dinnerPick = pickSmartRestaurant(dinnerAnchor, dayIdx * 2 + 1);
+      const dinnerPick = pickSmartRestaurant(lateAfternoonSpot || afternoonSpot || morningSpot, daySpots[4] || selectedHotel, dayIdx * 2 + 1, dayCuisineTags);
       const dinnerRestaurant = dinnerPick.place;
       const dinnerEstimate = priceEstimate(dinnerRestaurant, 200000, 'người lớn quy đổi/bữa tối');
       const dinnerCost = groupCost(dinnerEstimate.amount);
@@ -646,6 +864,486 @@ export class TourPlannerService {
           const place=allPlaces.find(p=>p.id===a.placeId),fallback=a.category==='sightseeing'?300000:a.timeSlot==='dinner'?200000:150000;
           const estimate=priceEstimate(place,fallback,a.category==='sightseeing'?'người lớn quy đổi/lượt tham quan':'người lớn quy đổi/bữa ăn');a.estimatedCostVND=groupCost(estimate.amount);a.costSource=estimate.source;
         }
+
+        // Bổ sung mốc Đi xe / Bay liên tỉnh theo QUÃNG ĐƯỜNG & THỜI GIAN THỰC TẾ, Nhận phòng (Check-in ngày 1), Nghỉ trưa khách sạn & Trả phòng (Check-out ngày cuối)
+        // Bảo toàn 100% hợp đồng TIME_AWARE_V2 (không chồng chéo giờ, nằm gọn trong travelWindow, không cộng trùng tiền phòng).
+        const isFlight = input.transportation === 'flight';
+        const xeLabel = isFlight ? 'máy bay' : input.transportation === 'motorbike' ? 'xe máy' : 'ô tô';
+        const depCityLabel = resolveLocation(input.departureCity)?.name || input.departureCity;
+        const destCityLabel = resolveLocation(input.destinationCity)?.name || input.destinationCity;
+        const interTravel = GeoService.estimateInterProvinceTravel(depCityLabel, destCityLabel, input.transportation);
+        const hasHotelCoords = Boolean(selectedHotel && validCoordinate(selectedHotel));
+        const hotelConvenienceNote = selectedHotel
+          ? selectedHotelAvgDistKm != null
+            ? `Khách sạn AI đề xuất thuận tiện tuyến đường — cách cụm điểm tham quan trung bình ~${selectedHotelAvgDistKm} km (~${GeoService.estimateTravelTimeMinutes(selectedHotelAvgDistKm, input.transportation)} phút đi xe).`
+            : 'Khách sạn AI đề xuất nằm gần trung tâm tuyến tham quan trong ngày.'
+          : '';
+        const firstAct = activities[0];
+        const lastAct = activities[activities.length - 1];
+
+        // 1) Ngày 1: Đi xe / Bay từ điểm xuất phát đến điểm đến với tên sân bay & chặng trung chuyển rõ ràng
+        const depAirport = isFlight && !interTravel.sameCity ? GeoService.getAirportForCity(depCityLabel) : null;
+        const destAirport = isFlight && !interTravel.sameCity ? GeoService.getAirportForCity(destCityLabel) : null;
+        const depCityCoord = GeoService.getCityCoordinates(depCityLabel);
+        const destCityCoord = GeoService.getCityCoordinates(destCityLabel);
+        const arrivalPoint = hasHotelCoords
+          ? { name: selectedHotel!.name, latitude: selectedHotel!.latitude!, longitude: selectedHotel!.longitude! }
+          : firstAct && validCoordinate(firstAct)
+            ? { name: destCityLabel, latitude: firstAct.latitude!, longitude: firstAct.longitude! }
+            : destCityCoord
+              ? { name: destCityLabel, latitude: destCityCoord.latitude, longitude: destCityCoord.longitude }
+              : null;
+        const useThreeLegFlight = Boolean(
+          isFlight &&
+            depAirport &&
+            destAirport &&
+            depAirport.code !== destAirport.code &&
+            depAirport.driveMinutes + destAirport.driveMinutes <= 420
+        );
+
+        if (dayIdx === 0 && travelWindow && firstAct && firstAct.startMinute != null && firstAct.startMinute >= 45) {
+          if (useThreeLegFlight && depAirport && destAirport) {
+            const flightKm = Math.max(
+              150,
+              Math.round(
+                GeoService.calculateHaversineDistance(
+                  { latitude: depAirport.latitude, longitude: depAirport.longitude },
+                  { latitude: destAirport.latitude, longitude: destAirport.longitude }
+                )
+              )
+            );
+            const flightMins = Math.max(50, Math.round((flightKm / 660) * 60 + 20));
+            const flightDurText = `${Math.floor(flightMins / 60)} giờ ${flightMins % 60 ? `${flightMins % 60} phút` : ''}`.trim();
+
+            const leg1Start = 300; // 05:00
+            const leg1End = leg1Start + depAirport.driveMinutes;
+            const leg2Start = leg1End + 90; // 90 phút làm thủ tục sân bay
+            const leg2End = leg2Start + flightMins;
+            const leg3Start = leg2End + 30; // 30 phút lấy hành lý & ra cửa đón xe
+            const leg3End = leg3Start + destAirport.driveMinutes;
+
+            // Sắp xếp lại phần sáng Ngày 1 sau khi từ sân bay về tới thành phố: giữ 1 điểm tham quan sáng gọn trước bữa trưa
+            // và đảm bảo TUYỆT ĐỐI không chồng chéo giờ, không tràn 23:45 (1425), giữ đúng durationMinutes = endMinute - startMinute.
+            const desiredFirstStart = leg3End + 20;
+            const lunchIdx = activities.findIndex((a) => a.timeSlot === 'lunch');
+            if (lunchIdx > 1) {
+              for (let k = lunchIdx - 1; k >= 1; k--) {
+                if (!activities[k].placeId || !mandatorySet.has(activities[k].placeId!)) {
+                  activities.splice(k, 1);
+                }
+              }
+            }
+            let prevEnd = desiredFirstStart;
+            const fittedActivities: ItineraryActivity[] = [];
+            for (let i = 0; i < activities.length; i++) {
+              const act = activities[i];
+              if (act.startMinute == null || act.endMinute == null) {
+                fittedActivities.push(act);
+                continue;
+              }
+              const dur = Math.max(20, act.durationMinutes || act.endMinute - act.startMinute);
+              const minStart = i === 0 ? desiredFirstStart : prevEnd + 15;
+              const nextStart = Math.max(act.startMinute, minStart);
+              const nextEnd = nextStart + dur;
+              if (nextEnd > 1425) {
+                if (act.placeId && mandatorySet.has(act.placeId) && nextStart <= 1405) {
+                  act.startMinute = nextStart;
+                  act.endMinute = 1425;
+                  act.durationMinutes = act.endMinute - act.startMinute;
+                  act.expectedStart = minuteText(act.startMinute);
+                  act.expectedEnd = minuteText(act.endMinute);
+                  fittedActivities.push(act);
+                  prevEnd = act.endMinute;
+                }
+                continue;
+              }
+              act.startMinute = nextStart;
+              act.endMinute = nextEnd;
+              act.durationMinutes = nextEnd - nextStart;
+              act.expectedStart = minuteText(nextStart);
+              act.expectedEnd = minuteText(nextEnd);
+              fittedActivities.push(act);
+              prevEnd = nextEnd;
+            }
+            activities = fittedActivities;
+            travelWindow = {
+              start: Math.min(travelWindow.start, leg1Start),
+              end: Math.max(travelWindow.end, leg3End, activities[activities.length - 1]?.endMinute ?? travelWindow.end),
+            };
+
+            const leg1: ItineraryActivity = {
+              id: `act-${dayNumber}-depart-to-airport`,
+              timeSlot: 'morning',
+              title: `Di chuyển ${depCityLabel} → ${depAirport.name} bằng ô tô`,
+              description: `Khoảng ${depAirport.roadKm} km, dự kiến ${depAirport.driveMinutes} phút. Ăn sáng trước khi khởi hành và có mặt tại ${depAirport.name} (${depAirport.code}) trước giờ bay ~90 phút để làm thủ tục.`,
+              category: 'leisure',
+              transportKind: 'car',
+              ...(depCityCoord ? { transitOrigin: { name: depCityLabel, latitude: depCityCoord.latitude, longitude: depCityCoord.longitude } } : {}),
+              transitDestination: { name: depAirport.name, latitude: depAirport.latitude, longitude: depAirport.longitude },
+              durationMinutes: depAirport.driveMinutes,
+              estimatedCostVND: 0,
+              costSource: 'Mốc trung chuyển ra sân bay 0đ (chi phí xe/taxi tính riêng).',
+              latitude: null,
+              longitude: null,
+              startMinute: leg1Start,
+              endMinute: leg1End,
+              expectedStart: minuteText(leg1Start),
+              expectedEnd: minuteText(leg1End),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: `Di chuyển từ trung tâm ${depCityLabel} ra ${depAirport.name} (${depAirport.code}) khoảng ${depAirport.roadKm} km.`,
+            };
+
+            const leg2: ItineraryActivity = {
+              id: `act-${dayNumber}-depart-flight`,
+              timeSlot: 'morning',
+              title: `Di chuyển ${depCityLabel} (${depAirport.code}) → ${destCityLabel} (${destAirport.code}) bằng máy bay`,
+              description: `Khoảng ${flightKm.toLocaleString('vi-VN')} km, dự kiến ${flightDurText}. Khởi hành từ ${depAirport.name} (${depAirport.code}), hạ cánh tại ${destAirport.name} (${destAirport.code}). Nên đặt vé sớm để có giá tốt.`,
+              category: 'leisure',
+              transportKind: 'flight',
+              transitOrigin: { name: `${depAirport.name} (${depAirport.code})`, latitude: depAirport.latitude, longitude: depAirport.longitude },
+              transitDestination: { name: `${destAirport.name} (${destAirport.code})`, latitude: destAirport.latitude, longitude: destAirport.longitude },
+              durationMinutes: flightMins,
+              estimatedCostVND: 0,
+              costSource: 'Mốc chuyến bay đi 0đ (giá vé máy bay thay đổi theo thời điểm đặt).',
+              latitude: null,
+              longitude: null,
+              startMinute: leg2Start,
+              endMinute: leg2End,
+              expectedStart: minuteText(leg2Start),
+              expectedEnd: minuteText(leg2End),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: `Chặng bay thẳng ${depAirport.code} → ${destAirport.code} (~${flightKm.toLocaleString('vi-VN')} km, ${flightDurText}).`,
+            };
+
+            const leg3: ItineraryActivity = {
+              id: `act-${dayNumber}-airport-to-dest`,
+              timeSlot: 'morning',
+              title: `Di chuyển ${destAirport.name} → ${destCityLabel} bằng ô tô`,
+              description: `Khoảng ${destAirport.roadKm} km, dự kiến ${destAirport.driveMinutes} phút di chuyển từ ${destAirport.name} (${destAirport.code}) về trung tâm ${destCityLabel}${selectedHotel ? ` / ${selectedHotel.name}` : ''}.`,
+              category: 'leisure',
+              transportKind: 'car',
+              transitOrigin: { name: destAirport.name, latitude: destAirport.latitude, longitude: destAirport.longitude },
+              ...(arrivalPoint ? { transitDestination: arrivalPoint } : {}),
+              durationMinutes: destAirport.driveMinutes,
+              estimatedCostVND: 0,
+              costSource: 'Mốc trung chuyển sân bay về thành phố 0đ (chi phí xe/taxi tính riêng).',
+              latitude: arrivalPoint ? arrivalPoint.latitude : null,
+              longitude: arrivalPoint ? arrivalPoint.longitude : null,
+              startMinute: leg3Start,
+              endMinute: leg3End,
+              expectedStart: minuteText(leg3Start),
+              expectedEnd: minuteText(leg3End),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: `Xe đón tại ${destAirport.name} (${destAirport.code}) về ${selectedHotel?.name || destCityLabel} (~${destAirport.roadKm} km).`,
+            };
+
+            activities.unshift(leg1, leg2, leg3);
+          } else {
+            const maxPreSlot = Math.max(30, firstAct.startMinute - 300); // sớm nhất 05:00 trên lịch ngày 1
+            const isOvernightRoad = !isFlight && interTravel.totalMinutes > 360;
+            const depDuration = isOvernightRoad
+              ? Math.min(120, maxPreSlot)
+              : Math.min(interTravel.totalMinutes, maxPreSlot);
+            const depEnd = firstAct.startMinute;
+            const depStart = depEnd - depDuration;
+            travelWindow = { start: Math.min(travelWindow.start, depStart), end: travelWindow.end };
+
+            const depTitle = interTravel.sameCity
+              ? `Khởi hành trong ${destCityLabel} (~${interTravel.displayDuration})`
+              : isOvernightRoad
+                ? `Di chuyển ${depCityLabel} → ${destCityLabel} bằng ${xeLabel} (~${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km · ~${interTravel.displayDuration}, tới sáng Ngày 1)`
+                : `Di chuyển ${depCityLabel} → ${destCityLabel} bằng ${xeLabel} (~${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km · ~${interTravel.displayDuration})`;
+
+            const depDesc = interTravel.sameCity
+              ? `Di chuyển trong nội thành ${destCityLabel} đến điểm dừng đầu tiên (~${interTravel.displayDuration}).`
+              : isOvernightRoad
+                ? `Khoảng ${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km bằng ${xeLabel} (tổng ~${interTravel.displayDuration}, xuất phát từ đêm hôm trước để tới ${destCityLabel} buổi sáng Ngày 1). ${interTravel.suggestFlightNote || ''}`.trim()
+                : `Khoảng ${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km, dự kiến ${interTravel.displayDuration} từ ${depCityLabel} đến trung tâm ${destCityLabel}. ${interTravel.suggestFlightNote || ''}`.trim();
+
+            activities.unshift({
+              id: `act-${dayNumber}-depart-transit`,
+              timeSlot: 'morning',
+              title: depTitle.slice(0, 250),
+              description: depDesc,
+              category: 'leisure',
+              transportKind: input.transportation,
+              ...(depCityCoord && !interTravel.sameCity ? { transitOrigin: { name: depCityLabel, latitude: depCityCoord.latitude, longitude: depCityCoord.longitude } } : {}),
+              ...(arrivalPoint ? { transitDestination: arrivalPoint } : {}),
+              durationMinutes: depDuration,
+              estimatedCostVND: 0,
+              costSource: 'Mốc di chuyển đầu chuyến 0đ (chi phí phương tiện tính riêng).',
+              latitude: hasHotelCoords ? selectedHotel!.latitude : firstAct.latitude,
+              longitude: hasHotelCoords ? selectedHotel!.longitude : firstAct.longitude,
+              startMinute: depStart,
+              endMinute: depEnd,
+              expectedStart: minuteText(depStart),
+              expectedEnd: minuteText(depEnd),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: interTravel.suggestFlightNote || `Chặng đi ${xeLabel} ~${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km (~${interTravel.displayDuration}).`,
+            });
+          }
+        }
+
+        // 2) Ngày 1 (chuyến >= 2 ngày): Nhận phòng khách sạn (Check-in); các ngày giữa: Nghỉ trưa tại khách sạn có tọa độ thực!
+        if (selectedHotel && nightsCount > 0) {
+          const restIdx = activities.findIndex((a) => a.id === `act-${dayNumber}-rest`);
+          if (dayIdx === 0 && restIdx >= 0) {
+            const rest = activities[restIdx];
+            activities[restIdx] = {
+              ...rest,
+              id: `act-${dayNumber}-hotel-checkin`,
+              placeId: selectedHotel.id,
+              title: `Tới khách sạn & Nhận phòng (Check-in) – ${selectedHotel.name}`,
+              description: `Làm thủ tục nhận phòng, cất hành lý & nghỉ ngơi tại ${selectedHotel.address || selectedHotel.name}. ${hotelConvenienceNote}`,
+              category: 'hotel',
+              latitude: hasHotelCoords ? selectedHotel.latitude : null,
+              longitude: hasHotelCoords ? selectedHotel.longitude : null,
+              ...(selectedHotel.heroImage ? { imageUrl: selectedHotel.heroImage } : {}),
+              estimatedCostVND: 0,
+              costSource: 'Mốc nhận phòng 0đ (chi phí lưu trú đã tính ở mục riêng của ngày).',
+              schedulingSource: 'PLANNER_HOTEL_CHECKIN',
+              recommendationReason: hotelConvenienceNote || 'Nhận phòng khách sạn đúng khung giờ chiều, nghỉ ngơi trước khi tiếp tục vui chơi.',
+            };
+          } else if (dayIdx > 0 && dayIdx < daysCount - 1 && restIdx >= 0 && hasHotelCoords) {
+            const rest = activities[restIdx];
+            activities[restIdx] = {
+              ...rest,
+              placeId: selectedHotel.id,
+              title: `Nghỉ trưa tại khách sạn – ${selectedHotel.name}`,
+              description: `Quay về khách sạn ${selectedHotel.name} (${selectedHotel.address || destCityLabel}) nghỉ ngơi tránh nắng trước khi khám phá buổi chiều.`,
+              category: 'hotel',
+              latitude: selectedHotel.latitude,
+              longitude: selectedHotel.longitude,
+              ...(selectedHotel.heroImage ? { imageUrl: selectedHotel.heroImage } : {}),
+              estimatedCostVND: 0,
+              costSource: 'Mốc nghỉ trưa tại khách sạn 0đ.',
+              schedulingSource: 'PLANNER_HOTEL_REST',
+              recommendationReason: hotelConvenienceNote,
+            };
+          }
+        }
+
+        // 3) Ngày cuối (chuyến >= 2 ngày): Trả phòng khách sạn (Check-out) vào khe trống trước bữa trưa (hoặc khe nghỉ)
+        if (dayIdx === daysCount - 1 && selectedHotel && nightsCount > 0) {
+          const lunchIdx = activities.findIndex((a) => a.timeSlot === 'lunch');
+          let placedCheckOut = false;
+          if (lunchIdx > 0) {
+            const prevEnd = activities[lunchIdx - 1].endMinute ?? 0;
+            const lunchStart = activities[lunchIdx].startMinute ?? 0;
+            if (lunchStart - prevEnd >= 20) {
+              const coDur = Math.min(30, lunchStart - prevEnd);
+              const coStart = lunchStart - coDur;
+              const coEnd = lunchStart;
+              activities.splice(lunchIdx, 0, {
+                id: `act-${dayNumber}-hotel-checkout`,
+                placeId: selectedHotel.id,
+                timeSlot: 'morning',
+                title: `Về khách sạn & Trả phòng (Check-out) – ${selectedHotel.name}`,
+                description: `Thu dọn hành lý và làm thủ tục trả phòng trước 12:00 tại ${selectedHotel.address || selectedHotel.name}.`,
+                category: 'hotel',
+                durationMinutes: coDur,
+                estimatedCostVND: 0,
+                costSource: 'Mốc trả phòng 0đ (không phát sinh chi phí phụ).',
+                latitude: hasHotelCoords ? selectedHotel.latitude : null,
+                longitude: hasHotelCoords ? selectedHotel.longitude : null,
+                ...(selectedHotel.heroImage ? { imageUrl: selectedHotel.heroImage } : {}),
+                startMinute: coStart,
+                endMinute: coEnd,
+                expectedStart: minuteText(coStart),
+                expectedEnd: minuteText(coEnd),
+                schedulingSource: 'PLANNER_HOTEL_CHECKOUT',
+                recommendationReason: 'Hoàn tất thủ tục trả phòng trước giờ quy định 12:00 trưa.',
+              });
+              placedCheckOut = true;
+            }
+          }
+          if (!placedCheckOut) {
+            const restIdx = activities.findIndex((a) => a.id === `act-${dayNumber}-rest`);
+            if (restIdx >= 0) {
+              const rest = activities[restIdx];
+              activities[restIdx] = {
+                ...rest,
+                id: `act-${dayNumber}-hotel-checkout`,
+                placeId: selectedHotel.id,
+                title: `Về khách sạn & Trả phòng (Check-out) – ${selectedHotel.name}`,
+                description: `Thu dọn hành lý và làm thủ tục trả phòng tại ${selectedHotel.address || selectedHotel.name}.`,
+                category: 'hotel',
+                latitude: hasHotelCoords ? selectedHotel.latitude : null,
+                longitude: hasHotelCoords ? selectedHotel.longitude : null,
+                ...(selectedHotel.heroImage ? { imageUrl: selectedHotel.heroImage } : {}),
+                estimatedCostVND: 0,
+                costSource: 'Mốc trả phòng 0đ (không phát sinh chi phí phụ).',
+                schedulingSource: 'PLANNER_HOTEL_CHECKOUT',
+                recommendationReason: 'Hoàn tất thủ tục trả phòng trước khi kết thúc hành trình.',
+              };
+            }
+          } else {
+            // Nếu đã đặt Check-out trước bữa trưa, gắn tọa độ khách sạn cho khe nghỉ chiều (nếu còn) để không bị "Chưa có vị trí"
+            const restIdx = activities.findIndex((a) => a.id === `act-${dayNumber}-rest`);
+            if (restIdx >= 0 && hasHotelCoords) {
+              activities[restIdx] = {
+                ...activities[restIdx],
+                placeId: selectedHotel.id,
+                title: `Thư giãn & gửi hành lý tại sảnh – ${selectedHotel.name}`,
+                description: `Nghỉ chân, thưởng trà và kiểm tra hành lý tại ${selectedHotel.name} trước chặng tham quan buổi chiều.`,
+                category: 'hotel',
+                latitude: selectedHotel.latitude,
+                longitude: selectedHotel.longitude,
+                ...(selectedHotel.heroImage ? { imageUrl: selectedHotel.heroImage } : {}),
+                estimatedCostVND: 0,
+                costSource: 'Mốc nghỉ chân tại khách sạn 0đ.',
+                schedulingSource: 'PLANNER_HOTEL_REST',
+                recommendationReason: hotelConvenienceNote,
+              };
+            }
+          }
+        }
+
+        // 4) Ngày cuối: Lên xe / Ra sân bay trở về điểm xuất phát với 3 chặng rõ ràng (Sân bay đi → Máy bay → Sân bay về)
+        if (dayIdx === daysCount - 1 && travelWindow) {
+          if (useThreeLegFlight && depAirport && destAirport) {
+            const flightKm = Math.max(
+              150,
+              Math.round(
+                GeoService.calculateHaversineDistance(
+                  { latitude: destAirport.latitude, longitude: destAirport.longitude },
+                  { latitude: depAirport.latitude, longitude: depAirport.longitude }
+                )
+              )
+            );
+            const flightMins = Math.max(50, Math.round((flightKm / 660) * 60 + 20));
+            const flightDurText = `${Math.floor(flightMins / 60)} giờ ${flightMins % 60 ? `${flightMins % 60} phút` : ''}`.trim();
+            const totalReturnSpan = destAirport.driveMinutes + 90 + flightMins + 30 + depAirport.driveMinutes;
+            // Đảm bảo giờ đáp & về tới nhà không quá 23:50 (1430) và không bao giờ chồng chéo giờ
+            const latestReturnStart = Math.max(780, 1420 - totalReturnSpan);
+            while (
+              activities.length > 2 &&
+              activities[activities.length - 1].schedulingSource !== 'PLANNER_HOTEL_CHECKOUT' &&
+              (!activities[activities.length - 1].placeId || !mandatorySet.has(activities[activities.length - 1].placeId!)) &&
+              (activities[activities.length - 1].endMinute ?? 0) + 15 > latestReturnStart
+            ) {
+              activities.pop();
+            }
+            const effectiveLast = activities[activities.length - 1];
+            const minStartAfterLast = (effectiveLast?.endMinute ?? 870) + 15;
+            const ret1Start = Math.max(minStartAfterLast, Math.min(latestReturnStart, 990));
+            const ret1End = ret1Start + destAirport.driveMinutes;
+            const ret2Start = ret1End + 90; // 90 phút làm thủ tục tại sân bay về
+            const ret2End = ret2Start + flightMins;
+            const ret3Start = ret2End + 30; // 30 phút lấy hành lý
+            const ret3End = ret3Start + depAirport.driveMinutes;
+            if (ret3End <= 1435 && ret1End > ret1Start && ret2End > ret2Start && ret3End > ret3Start) {
+            travelWindow = { start: travelWindow.start, end: Math.max(travelWindow.end, ret3End) };
+
+            const retLeg1: ItineraryActivity = {
+              id: `act-${dayNumber}-dest-to-airport`,
+              timeSlot: ret1Start < 1080 ? 'afternoon' : 'evening',
+              title: `Di chuyển ${destCityLabel} → ${destAirport.name} bằng ô tô`,
+              description: `Khoảng ${destAirport.roadKm} km, dự kiến ${destAirport.driveMinutes} phút từ trung tâm ${destCityLabel}${selectedHotel ? ` / ${selectedHotel.name}` : ''} ra ${destAirport.name} (${destAirport.code}).`,
+              category: 'leisure',
+              transportKind: 'car',
+              ...(arrivalPoint ? { transitOrigin: arrivalPoint } : {}),
+              transitDestination: { name: destAirport.name, latitude: destAirport.latitude, longitude: destAirport.longitude },
+              durationMinutes: destAirport.driveMinutes,
+              estimatedCostVND: 0,
+              costSource: 'Mốc trung chuyển ra sân bay về 0đ (chi phí xe/taxi tính riêng).',
+              latitude: destAirport.latitude,
+              longitude: destAirport.longitude,
+              startMinute: ret1Start,
+              endMinute: ret1End,
+              expectedStart: minuteText(ret1Start),
+              expectedEnd: minuteText(ret1End),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: `Di chuyển ra ${destAirport.name} (${destAirport.code}) trước giờ bay ~90 phút.`,
+            };
+
+            const retLeg2: ItineraryActivity = {
+              id: `act-${dayNumber}-return-flight`,
+              timeSlot: ret2Start < 1080 ? 'afternoon' : 'evening',
+              title: `Di chuyển ${destCityLabel} (${destAirport.code}) → ${depCityLabel} (${depAirport.code}) bằng máy bay`,
+              description: `Khoảng ${flightKm.toLocaleString('vi-VN')} km, dự kiến ${flightDurText}. Khởi hành từ ${destAirport.name} (${destAirport.code}), hạ cánh tại ${depAirport.name} (${depAirport.code}). Nên đặt vé sớm để có giá tốt.`,
+              category: 'leisure',
+              transportKind: 'flight',
+              transitOrigin: { name: `${destAirport.name} (${destAirport.code})`, latitude: destAirport.latitude, longitude: destAirport.longitude },
+              transitDestination: { name: `${depAirport.name} (${depAirport.code})`, latitude: depAirport.latitude, longitude: depAirport.longitude },
+              durationMinutes: flightMins,
+              estimatedCostVND: 0,
+              costSource: 'Mốc chuyến bay về 0đ (giá vé máy bay thay đổi theo thời điểm đặt).',
+              latitude: null,
+              longitude: null,
+              startMinute: ret2Start,
+              endMinute: ret2End,
+              expectedStart: minuteText(ret2Start),
+              expectedEnd: minuteText(ret2End),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: `Chặng bay về ${destAirport.code} → ${depAirport.code} (~${flightKm.toLocaleString('vi-VN')} km, ${flightDurText}).`,
+            };
+
+            const retLeg3: ItineraryActivity = {
+              id: `act-${dayNumber}-airport-to-home`,
+              timeSlot: 'evening',
+              title: `Di chuyển ${depAirport.name} → ${depCityLabel} bằng ô tô`,
+              description: `Khoảng ${depAirport.roadKm} km, dự kiến ${depAirport.driveMinutes} phút từ ${depAirport.name} (${depAirport.code}) về trung tâm ${depCityLabel}. Kết thúc hành trình!`,
+              category: 'leisure',
+              transportKind: 'car',
+              transitOrigin: { name: depAirport.name, latitude: depAirport.latitude, longitude: depAirport.longitude },
+              ...(depCityCoord ? { transitDestination: { name: depCityLabel, latitude: depCityCoord.latitude, longitude: depCityCoord.longitude } } : {}),
+              durationMinutes: ret3End - ret3Start,
+              estimatedCostVND: 0,
+              costSource: 'Mốc trung chuyển về nhà 0đ (chi phí xe/taxi tính riêng).',
+              latitude: null,
+              longitude: null,
+              startMinute: ret3Start,
+              endMinute: ret3End,
+              expectedStart: minuteText(ret3Start),
+              expectedEnd: minuteText(ret3End),
+              schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+              recommendationReason: `Xe đón tại ${depAirport.name} về lại trung tâm ${depCityLabel} (~${depAirport.roadKm} km).`,
+            };
+
+            activities.push(retLeg1, retLeg2, retLeg3);
+            }
+          } else if (lastAct && lastAct.endMinute != null && lastAct.endMinute <= 1390) {
+            const remainingUntilMidnight = 1435 - lastAct.endMinute;
+            const isOvernightRoad = !isFlight && interTravel.totalMinutes > 360;
+            const retDuration = isOvernightRoad
+              ? Math.min(90, remainingUntilMidnight)
+              : Math.min(interTravel.totalMinutes, remainingUntilMidnight);
+            if (retDuration >= 15) {
+              const retStart = lastAct.endMinute;
+              const retEnd = retStart + retDuration;
+              travelWindow = { start: travelWindow.start, end: Math.max(travelWindow.end, retEnd) };
+              const retTitle = interTravel.sameCity
+                ? `Di chuyển kết thúc hành trình tại ${destCityLabel} (~${interTravel.displayDuration})`
+                : `Di chuyển ${destCityLabel} → ${depCityLabel} bằng ${xeLabel} (~${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km · ~${interTravel.displayDuration})`;
+              const retDesc = interTravel.sameCity
+                ? `Thu dọn hành lý và di chuyển về điểm xuất phát tại ${destCityLabel}.`
+                : `Khoảng ${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km, dự kiến ${interTravel.displayDuration} từ ${destCityLabel} trở về ${depCityLabel}. ${interTravel.suggestFlightNote || ''}`.trim();
+              activities.push({
+                id: `act-${dayNumber}-return-transit`,
+                timeSlot: retStart < 1080 ? 'afternoon' : 'evening',
+                title: retTitle.slice(0, 250),
+                description: retDesc,
+                category: 'leisure',
+                transportKind: input.transportation,
+                ...(arrivalPoint ? { transitOrigin: arrivalPoint } : {}),
+                ...(depCityCoord && !interTravel.sameCity ? { transitDestination: { name: depCityLabel, latitude: depCityCoord.latitude, longitude: depCityCoord.longitude } } : {}),
+                durationMinutes: retDuration,
+                estimatedCostVND: 0,
+                costSource: 'Mốc di chuyển kết thúc chuyến 0đ (chi phí phương tiện tính riêng).',
+                latitude: hasHotelCoords ? selectedHotel!.latitude : lastAct.latitude,
+                longitude: hasHotelCoords ? selectedHotel!.longitude : lastAct.longitude,
+                startMinute: retStart,
+                endMinute: retEnd,
+                expectedStart: minuteText(retStart),
+                expectedEnd: minuteText(retEnd),
+                schedulingSource: 'PLANNER_TRANSIT_MILESTONE',
+                recommendationReason: `Chặng đi ${xeLabel} ~${interTravel.roadDistanceKm.toLocaleString('vi-VN')} km (~${interTravel.displayDuration}) trở về ${depCityLabel}.`,
+              });
+            }
+          }
+        }
+
         dayCost=activities.reduce((sum,a)=>sum+a.estimatedCostVND,0);
       }
       // One estimated room for the group; only the first N-1 days have a night.
@@ -744,7 +1442,17 @@ export class TourPlannerService {
       budgetAdvice,
       days,
       summary: timeAware?`Nhịp ${input.pacing==='relaxed'?'nghỉ dưỡng':input.pacing==='packed'?'khám phá nhiều':'cân bằng'}; thời gian và di chuyển chỉ là ước tính. Chưa xác minh đường bộ, thời tiết, còn chỗ hoặc chi phí liên tỉnh.`:`Hành trình ${daysCount} ngày theo tiêu chí đã chọn. Nhịp cân bằng: tối đa 2 điểm tham quan/ngày, không tính bữa ăn. ETA giữa các điểm bằng ${input.transportation === 'motorbike' ? 'xe máy' : 'ô tô'} là ước lượng từ khoảng cách Haversine, không phải tuyến đường bộ hoặc thời gian thực; chưa tính chặng và chi phí liên tỉnh.`,
-      hotelSuggestion: selectedHotel,
+      hotelSuggestion: selectedHotel
+        ? ({
+            ...selectedHotel,
+            ...(selectedHotelAvgDistKm != null
+              ? {
+                  avgDistanceToStopsKm: selectedHotelAvgDistKm,
+                  convenienceNote: `Thuận tiện nhất cho lịch trình — cách cụm điểm tham quan trung bình chỉ ${selectedHotelAvgDistKm} km (~${GeoService.estimateTravelTimeMinutes(selectedHotelAvgDistKm, input.transportation)} phút di chuyển).`,
+                }
+              : {}),
+          } as PlaceData)
+        : undefined,
       selectedPlaceIds,
       createdAt: new Date().toISOString(),
     };

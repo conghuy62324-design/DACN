@@ -157,7 +157,7 @@ export function SharedHotelSearchBar({value,onChange,onSearch,variant='hero',sub
      >
       <Users size={18} aria-hidden="true"/>
       <span className="hg-trigger-text">
-       <b>{adults} người lớn{children?`, ${children} trẻ`:''}</b>
+       <b>{adults} người lớn{children?`, ${children} trẻ`:''}{variant==='bar'?` · ${value.rooms?.length||0} phòng`:''}</b>
        <small>{value.rooms?.length||0} phòng{nights?` · ${nights} đêm`:''}</small>
       </span>
      </button>

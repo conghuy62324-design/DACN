@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFavorites } from '../../context/FavoritesContext';
+import { NotificationBell } from '../hugo-local-ai/NotificationBell';
 import '../../styles/hg-shell.css';
 
 type NavItem = { label: string; path: string; icon: React.ReactNode; description?: string; className?: string };
@@ -188,6 +189,7 @@ export const Navbar: React.FC = () => {
         </nav>
 
         <div className="hg-header-actions">
+          {user && <NotificationBell />}
           {favoriteLink}
 
           <div className="hg-desktop-only">

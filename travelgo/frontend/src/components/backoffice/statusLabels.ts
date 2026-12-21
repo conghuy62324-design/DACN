@@ -88,6 +88,8 @@ const BUSINESS_TYPE: Record<string, string> = {
   RESORT: 'Khu nghỉ dưỡng',
   RESTAURANT: 'Nhà hàng',
   TOUR_OPERATOR: 'Đơn vị lữ hành',
+  medical: 'Cơ sở y tế',
+  rescue: 'Đội cứu hộ',
 };
 
 export const businessTypeLabel = (type: string | null | undefined) => (type ? BUSINESS_TYPE[type] || type.replace(/_/g, ' ') : '—');

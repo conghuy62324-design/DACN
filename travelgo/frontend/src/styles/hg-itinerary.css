@@ -1,0 +1,199 @@
+/* ============================================================================
+   HuGo — Lịch trình chia đôi (danh sách theo ngày + bản đồ) và nút xuất lịch trình.
+   Bảng màu Nhiệt đới: ngọc #008090, san hô #EF476F, vàng #FFB627, chữ #1E293B.
+   Mọi class bắt đầu bằng .hg-itin để không đụng style cũ.
+   ========================================================================== */
+
+.hg-itin { container-type: inline-size; container-name: hgitin; font-family: var(--hg-font); color: #1e293b; }
+.hg-itin__grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px; align-items: start; }
+.hg-itin__list { display: grid; gap: 16px; min-width: 0; }
+
+/* Hàng tiêu đề + nút xuất (đặt ở trang) */
+.hg-itin-headrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+.hg-itin-headrow.hg-itin-headrow > h2 { margin: 0; }
+
+/* Hàng chọn ngày */
+.hg-itin__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.hg-itin__days { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; padding: 2px; }
+.hg-itin__tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.hg-itin-chip {
+  display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 44px; padding: 0 16px;
+  border: 1.5px solid #1e293b24; border-radius: 999px; background: #fff;
+  font: 700 14px/1 var(--hg-font); color: #1e293b; cursor: pointer;
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+.hg-itin-chip i { width: 10px; height: 10px; border-radius: 50%; background: var(--day); }
+.hg-itin-chip:hover { border-color: var(--day); }
+.hg-itin-chip[aria-pressed=true] { background: var(--day); border-color: var(--day); color: #fff; }
+.hg-itin-chip[aria-pressed=true] i { background: #fff; }
+.hg-itin-chip:focus-visible, .hg-itin-stop__title:focus-visible, .hg-itin-xbtn:focus-visible, .hg-itin-xdlg button:focus-visible {
+  outline: 3px solid #ffb627; outline-offset: 2px;
+}
+
+/* Khối một ngày */
+.hg-itin-day { overflow: hidden; border: 1px solid #1e293b14; border-top: 4px solid var(--day); border-radius: 16px; background: #fff; box-shadow: 0 6px 20px #1e293b0d; }
+.hg-itin-day__head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: #fffaf4; border-bottom: 1px solid #1e293b0f; }
+.hg-itin-day__badge { flex: none; display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; border-radius: 999px; background: var(--day); color: #fff; font-size: 14px; font-weight: 800; white-space: nowrap; }
+.hg-itin-day__title { flex: 1; min-width: 0; }
+.hg-itin-day__title h3 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.35; color: #1e293b; }
+.hg-itin-day__title p { margin: 2px 0 0; font-size: 13px; color: var(--hg-muted, #5b6b7b); }
+.hg-itin-day__cost { flex: none; font-size: 15px; font-weight: 700; color: #c22a53; white-space: nowrap; }
+.hg-itin-day__desc { margin: 0; padding: 14px 18px 0; font-size: 15px; line-height: 1.65; color: #334155; }
+.hg-itin-day > .hg-tp-hint, .hg-itin-day > [data-testid=day-lodging-cost] { margin: 10px 18px 0; }
+.hg-itin-day__empty { margin: 0; padding: 12px 18px 16px; font-size: 14px; color: var(--hg-muted, #5b6b7b); font-style: italic; }
+
+/* Danh sách điểm */
+.hg-itin-stops { margin: 0; padding: 6px 10px 10px; list-style: none; }
+.hg-itin-stop {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px;
+  padding: 12px 8px; border-radius: 12px; cursor: pointer;
+  scroll-margin-top: calc(var(--hg-header-h, 64px) + 16px);
+  transition: background-color .15s;
+}
+.hg-itin-stop + .hg-itin-stop { border-top: 1px dashed #1e293b1f; }
+.hg-itin-stop:hover { background: #f4fbfb; }
+.hg-itin-stop.is-selected { background: #e0f4f4; box-shadow: inset 3px 0 0 var(--day); }
+.hg-itin-stop__num {
+  display: grid; place-items: center; min-width: 34px; height: 30px; padding: 0 6px; border-radius: 999px;
+  background: var(--day); color: #fff; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums;
+}
+.hg-itin-stop__num.is-off { background: #fff; color: #5b6b7b; border: 1.5px dashed #94a3b8; }
+.hg-itin-stop__text { min-width: 0; }
+.hg-itin-stop__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 2px; font-size: 13px; font-weight: 700; color: #007a7a; }
+.hg-itin-stop__tag { display: inline-block; padding: 2px 8px; border-radius: 8px; line-height: 1.4; background: #fff1d3; color: #6f4a00; font-size: 12px; font-weight: 600; }
+.hg-itin-stop__title {
+  display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  font: 700 16px/1.4 var(--hg-font); color: #1e293b; overflow-wrap: anywhere;
+}
+.hg-itin-stop__title:hover { color: #007a7a; }
+.hg-itin-stop__detail { margin: 4px 0 0; font-size: 14px; line-height: 1.55; color: #475569; overflow-wrap: anywhere; }
+.hg-itin-stop__text > p.hg-tp-hint, .hg-itin-stop__text > .hg-tp-transit { font-size: 13px; }
+.hg-itin-stop__loc { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0; font-size: 12px; color: #64748b; }
+.hg-itin-stop__side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.hg-itin-stop__cost { font-size: 14px; font-weight: 700; color: #1e293b; white-space: nowrap; }
+
+/* Cột bản đồ */
+.hg-itin__mapcol { position: sticky; top: calc(var(--hg-header-h, 64px) + 16px); display: grid; gap: 16px; min-width: 0; }
+.hg-itin__map { position: relative; overflow: hidden; border: 1px solid #1e293b14; border-radius: 16px; background: #fff; box-shadow: 0 6px 20px #1e293b0d; }
+.hg-itin__canvas { position: relative; z-index: 1; width: 100%; height: min(520px, calc(100vh - var(--hg-header-h, 64px) - 96px)); min-height: 360px; background: #e8f1f2; }
+.hg-itin__nomap {
+  position: absolute; z-index: 2; left: 12px; right: 12px; top: 12px; margin: 0; padding: 10px 14px;
+  border-radius: 12px; background: #ffffffeb; box-shadow: 0 4px 14px #1e293b1f; font-size: 14px; color: #334155;
+}
+.hg-itin__legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 14px; border-top: 1px solid #1e293b12; font-size: 13px; color: #5b6b7b; }
+.hg-itin__legend span { display: inline-flex; align-items: center; gap: 6px; }
+.hg-itin__legend i { width: 12px; height: 12px; border-radius: 50%; }
+.hg-itin__count { margin-left: auto; }
+
+/* Ghim + popup trên bản đồ */
+.custom-itinerary-marker { cursor: pointer; }
+.hg-itin-pin {
+  display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px;
+  border: 2.5px solid #fff; color: #fff; font: 800 12px/1 var(--hg-font, system-ui); font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 8px #0f172a59; transition: transform .15s;
+}
+.hg-itin-pin:hover, .hg-itin-pin:focus-visible { transform: scale(1.15); outline: none; box-shadow: 0 0 0 3px #ffb627, 0 3px 8px #0f172a59; }
+.hg-itin-pop { min-width: 160px; max-width: 220px; font-family: var(--hg-font, system-ui); font-size: 13px; color: #1e293b; }
+.hg-itin-pop__kicker { margin: 0 0 2px; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.hg-itin-pop strong { display: block; font-size: 14px; line-height: 1.35; }
+.hg-itin-pop__text { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: #475569; }
+.hg-itin-pop__cost { margin: 6px 0 0; font-size: 12px; font-weight: 700; color: #c22a53; }
+
+/* Vừa (cột chính trang chi tiết tour ~760px): chia đều hai nửa */
+@container hgitin (max-width: 960px) {
+  .hg-itin__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+}
+/* Rất hẹp: giá + nút sửa xuống dưới phần chữ để chữ không bị ép */
+@container hgitin (max-width: 520px) {
+  .hg-itin-stop { grid-template-columns: auto minmax(0, 1fr); }
+  .hg-itin-stop__side { grid-column: 2; flex-direction: row; align-items: center; justify-content: space-between; }
+  .hg-itin-pop { max-width: 190px; }
+  .hg-itin-pop__text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+}
+/* Hẹp (máy tính bảng, điện thoại): bản đồ lên trên */
+@container hgitin (max-width: 700px) {
+  .hg-itin__grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .hg-itin__mapcol { display: contents; }
+  .hg-itin__map { order: -1; }
+  .hg-itin__mapcol > :not(.hg-itin__map) { order: 1; }
+  .hg-itin__canvas { height: 340px; min-height: 0; }
+}
+@media (max-width: 767px) {
+  /* Điện thoại: bản đồ ~280px dính dưới header để thấy ghim khi bấm danh sách */
+  .hg-itin__mapcol { display: contents; }
+  .hg-itin__map { order: -1; position: sticky; top: var(--hg-header-h, 56px); z-index: 5; border-radius: 0 0 14px 14px; box-shadow: 0 8px 18px #1e293b1f; }
+  .hg-itin__mapcol > :not(.hg-itin__map) { order: 1; }
+  .hg-itin__canvas { height: 280px; }
+  .hg-itin__legend { padding: 6px 12px; font-size: 12px; }
+  .hg-itin__legend .hg-itin__count { display: none; }
+  .hg-itin-stop { scroll-margin-top: calc(var(--hg-header-h, 56px) + 330px); }
+  .hg-itin-day__head { flex-wrap: wrap; padding: 12px 14px; }
+  .hg-itin-day__desc { padding: 12px 14px 0; }
+  .hg-itin-stops { padding: 4px 6px 8px; }
+  .hg-itin-stop { gap: 10px; padding: 12px 6px; }
+}
+
+/* ---------- Nút xuất lịch trình + hộp thoại ---------- */
+.hg-itin-xbtn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px;
+  border: 1.5px solid #1e293b24; border-radius: 12px; background: #fff; color: #1e293b;
+  font: 700 14px/1 var(--hg-font); cursor: pointer; white-space: nowrap; transition: background-color .15s, border-color .15s;
+}
+.hg-itin-xbtn svg { color: #008090; }
+.hg-itin-xbtn:hover { border-color: #008090; background: #e0f4f4; }
+.hg-itin-xbtn--solid { background: #008090; border-color: #008090; color: #fff; }
+.hg-itin-xbtn--solid svg { color: #fff; }
+.hg-itin-xbtn--solid:hover { background: #006b78; border-color: #006b78; }
+.hg-itin-xbtn--onDark { background: #ffffff1f; border-color: #ffffff66; color: #fff; }
+.hg-itin-xbtn--onDark svg { color: #ffd166; }
+.hg-itin-xbtn--onDark:hover { background: #ffffff33; border-color: #fff; }
+
+.hg-itin-xdlg { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 16px; background: rgba(15, 23, 42, .5); font-family: var(--hg-font); }
+.hg-itin-xdlg__box { width: min(440px, 100%); padding: 20px; border-radius: 18px; background: #fff; box-shadow: 0 24px 60px #0f172a40; color: #1e293b; border-top: 5px solid #008090; }
+.hg-itin-xdlg__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hg-itin-xdlg__head h2 { margin: 0; font-size: 19px; font-weight: 800; }
+.hg-itin-xdlg__close { display: grid; place-items: center; width: 44px; height: 44px; margin: -8px -8px -8px 0; border: 0; border-radius: 12px; background: transparent; color: #475569; cursor: pointer; }
+.hg-itin-xdlg__close:hover { background: #f1f5f9; }
+.hg-itin-xdlg__lead { margin: 4px 0 16px; font-size: 14px; line-height: 1.5; color: #475569; }
+.hg-itin-xdlg__actions { display: grid; gap: 10px; }
+.hg-itin-xdlg__opt {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 12px 14px;
+  border: 1.5px solid #1e293b1f; border-radius: 14px; background: #fff; text-align: left; cursor: pointer; font-family: inherit;
+  transition: border-color .15s, background-color .15s;
+}
+.hg-itin-xdlg__opt:hover { border-color: #008090; background: #f0fafa; }
+.hg-itin-xdlg__opt svg { flex: none; color: #ef476f; }
+.hg-itin-xdlg__opt + .hg-itin-xdlg__opt svg { color: #008090; }
+.hg-itin-xdlg__opt b { display: block; font-size: 15px; color: #1e293b; }
+.hg-itin-xdlg__opt small { display: block; margin-top: 2px; font-size: 13px; color: #5b6b7b; }
+.hg-itin-xdlg__msg { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.5; }
+.hg-itin-xdlg__msg.is-ok { background: #e7f5ee; color: #165c3b; }
+.hg-itin-xdlg__msg.is-err { background: #ffe8ee; color: #9f1d42; }
+
+/* Chỉnh một ngày trong lịch cá nhân. */
+.hg-tp-result { scroll-margin-top: calc(var(--hg-header-h, 64px) + 18px); }
+.hg-day-edit { display:flex; align-items:center; gap:10px; padding:14px 18px 0; flex-wrap:wrap; }
+.hg-day-edit select,.hg-day-edit button {
+  min-height:44px; padding:0 14px; border-radius:10px; font:600 14px var(--hg-font);
+}
+.hg-day-edit select { background:#fff; color:#203b49; border:1px solid #cbdad9; }
+.hg-day-edit button { display:inline-flex; gap:8px; align-items:center; background:#007972; color:white; }
+.hg-day-edit button:disabled { opacity:.55; }
+.hg-day-edit button:hover:not(:disabled) { background:#005e59; }
+.hg-day-message { margin:10px 18px 0; font-size:14px; color:#006f62; }
+.hg-day-message[role=alert] { color:#ae3325; }
+.hg-itin-stop[draggable=true] { cursor:grab; }
+.hg-itin-stop[draggable=true]:active { cursor:grabbing; }
+.hg-plan-notice { color:#546372; font-size:14px; }
+.hg-plan-notice summary { font-weight:600; cursor:pointer; padding:8px 0; }
+.hg-tp-result .hg-itin-stop__detail { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.hg-tp-result .hg-itin-stop.is-selected .hg-itin-stop__detail { display:block; }
+.hg-itin-xdlg .hg-itin-xdlg__box { width:min(850px,100%); max-height:94dvh; overflow:auto; }
+.hg-itin-xdlg__preview { display:block; width:100%; height:min(53dvh,560px); border:1px solid #dce6e6; border-radius:10px; margin-bottom:14px; }
+@media(min-width:680px) { .hg-itin-xdlg .hg-itin-xdlg__actions { grid-template-columns:1fr 1fr; } }
+@media(max-width:500px) {
+  .hg-day-edit { padding:12px 12px 0; gap:6px; }
+  .hg-day-edit select,.hg-day-edit button { padding:0 8px; font-size:13px; }
+  .hg-tp-result .hg-itin__canvas { height:min(27dvh,235px); }
+  .hg-itin-xdlg__preview { height:34dvh; }
+}

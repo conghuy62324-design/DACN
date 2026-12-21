@@ -49,7 +49,7 @@ export function tripCreateBody(value: unknown): unknown {
   return body.itinerary;
 }
 
-const activityFields = ['id', 'placeId', 'timeSlot', 'title', 'description', 'category', 'durationMinutes', 'estimatedCostVND', 'costSource', 'latitude', 'longitude', 'imageUrl', 'recommendationReason', 'aerialDistanceToNextKm', 'estimatedTransitMinutes'];
+const activityFields = ['id', 'placeId', 'timeSlot', 'title', 'description', 'category', 'durationMinutes', 'estimatedCostVND', 'costSource', 'latitude', 'longitude', 'imageUrl', 'recommendationReason', 'aerialDistanceToNextKm', 'estimatedTransitMinutes', 'transportKind', 'transitOrigin', 'transitDestination'];
 const dayFields = ['dayNumber', 'date', 'themeTitle', 'activities', 'dayEstimatedCostVND', 'lodgingNights', 'lodgingEstimatedCostVND', 'lodgingCostSource', 'centroid'];
 const snapshotFields = ['id', 'title', 'departureCity', 'destinationCity', 'startDate', 'endDate', 'daysCount', 'nightsCount', 'costBasis', 'costAssumptions', 'transportation', 'pacing', 'adults', 'children', 'preferences', 'totalBudgetUserVND', 'totalEstimatedCostVND', 'costDifferenceVND', 'budgetStatus', 'overBudgetVND', 'constraintViolations', 'budgetAdvice', 'days', 'summary', 'hotelSuggestion', 'selectedPlaceIds', 'createdAt'];
 export type SnapshotFields = Pick<TripSessionAttributes, 'name' | 'departureCity' | 'destinationCity' | 'startDate' | 'endDate' | 'daysCount' | 'totalBudgetVND' | 'estimatedCostVND' | 'pacing' | 'preferences' | 'itinerary' | 'selectedPlaceIds' | 'plannerMetadata'>;

@@ -9,7 +9,10 @@ const wrap=(fn:(r:AuthenticatedRequest)=>Promise<unknown>)=>(req:AuthenticatedRe
   Promise.resolve().then(()=>fn(req)).then(data=>res.json({success:true,data})).catch(next);
 };
 router.get('/',wrap(async r=>{await team.assertPrincipalOwner(r.user!);return team.listAdminTeam();}));
-router.get('/owner-status',wrap(async r=>({isOwner:await team.isPrincipalOwner(r.user!)})));
+router.get('/owner-status',wrap(async r=>{
+  if (process.env.ADMIN_TEAM_ENABLED !== 'true') return { isOwner: false, enabled: false };
+  return { isOwner: await team.isPrincipalOwner(r.user!), enabled: true };
+}));
 router.get('/my-permissions',wrap(r=>team.myAdminPermissions(r.user!)));
 router.get('/audit',wrap(async r=>{await team.assertPrincipalOwner(r.user!);return team.listAdminTeamAudit();}));
 router.post('/invitations',wrap(r=>team.inviteAdmin(r.user!,r.body?.email,r.body?.permissions)));

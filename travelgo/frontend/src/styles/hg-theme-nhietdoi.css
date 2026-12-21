@@ -1,0 +1,163 @@
+/* Chủ đề màu "Nhiệt đới SÁNG" — 18/12/2026 người dùng chê xanh biển đậm, đổi sang tông sáng:
+   bỏ hết mảng xanh than #073B4C. Mảng màu = xanh ngọc #008090 → xanh biển sáng #0284C7,
+   header trắng, chữ tiêu đề xám than #1E293B, điểm nhấn san hô #EF476F + vàng nắng #FFB627, nền kem #FFF8F0.
+   File này nạp SAU CÙNG trong index.css, chỉ ghi đè biến màu và vài điểm nhấn; bố cục giữ nguyên. */
+:root {
+  --hgt-sea: #008090;      /* mảng màu chính (nút, chip đang chọn, bong bóng chat) — chữ trắng vẫn đọc được */
+  --hgt-sea-2: #0284c7;    /* đầu kia của dải chuyển màu */
+  --hgt-ink-text: #1e293b; /* chữ tiêu đề: xám than trung tính, không phải xanh than */
+  --hgt-grad: linear-gradient(120deg, #008090 0%, #0091a8 45%, #0284c7 100%);
+  --hgt-teal: #00a6a6;
+  --hgt-teal-ink: #007a7a;
+  --hgt-coral: #ef476f;
+  --hgt-coral-hover: #d93a61;
+  --hgt-sun: #ffb627;
+  --hgt-sun-soft: #ffd166;
+  --hgt-cream: #fff8f0;
+
+  --hg-primary: var(--hgt-sea);
+  --hg-primary-hover: #006d7a;
+  --hg-primary-50: #e0f4f4;
+  --hg-primary-100: #c6ebeb;
+  --hg-cta: var(--hgt-coral);
+  --hg-cta-hover: var(--hgt-coral-hover);
+  --hg-cta-active: #c22f56;
+  --hg-cta-ink: #ffffff;
+  --hg-cta-50: #ffe8ee;
+  --hg-cta-text: #c22a53;
+  --hg-text-heading: var(--hgt-ink-text);
+  --hg-link: var(--hgt-teal-ink);
+  --hg-bg: var(--hgt-cream);
+
+  /* bảng màu tạp chí (C) */
+  --hg-ink: var(--hgt-sea);
+  --hg-paper: var(--hgt-cream);
+  --hg-amber: var(--hgt-sun);
+  --hg-panel-shadow: 0 12px 35px #0080901a, 0 2px 5px #1e293b0a;
+}
+
+/* Các nhóm trang dùng biến riêng */
+.hg-p-partner { --hgp-ink: var(--hgt-sea); --hgp-paper: var(--hgt-cream); --hgp-amber: var(--hgt-sun); }
+
+/* ---------- Header: nền trắng sáng, chữ xám than, điểm nhấn ngọc + san hô ---------- */
+.hg-header { background: #ffffffeb !important; backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid #00809014 !important; }
+.hg-header .hg-logo-text { color: var(--hgt-ink-text) !important; }
+.hg-header .hg-logo-text > span { color: var(--hgt-coral) !important; }
+.hg-header :is(.hg-nav-link, .hg-more-trigger, .hg-icon-btn) { color: #334155 !important; }
+.hg-header :is(.hg-nav-link, .hg-more-trigger):hover { color: var(--hgt-teal-ink) !important; }
+.hg-header .hg-nav-link[aria-current=page] { color: var(--hgt-teal-ink) !important; }
+.hg-header .hg-nav-link[aria-current=page]::after { background: var(--hgt-coral); }
+.hg-header .hg-btn-outline { background: var(--hgt-coral); border-color: var(--hgt-coral); color: #fff; }
+.hg-header .hg-btn-outline:hover { background: var(--hgt-coral-hover); }
+.hg-header.is-scrolled { box-shadow: 0 6px 22px #00809021; }
+
+/* Logo SVG: bỏ nền ô vuông cũ */
+.hg-logo .hg-logo-mark { background: none !important; border: 0 !important; width: 40px !important; height: 40px !important; border-radius: 50% !important; box-shadow: none !important; }
+.hg-logo .hg-logo-mark > svg { width: 40px !important; height: 40px !important; }
+@media (max-width: 767px) { .hg-logo .hg-logo-mark, .hg-logo .hg-logo-mark > svg { width: 34px !important; height: 34px !important; } }
+.hg-footer .hg-logo-mark { background: none; }
+/* Trang chủ: header trong suốt trên ảnh (phong cách C) — chữ trắng khi còn nằm trên ảnh */
+.hg-app:has(.hg-journal) .hg-header:not(.is-scrolled) { background: transparent !important; backdrop-filter: none; border-bottom-color: transparent !important; }
+.hg-app:has(.hg-journal) .hg-header:not(.is-scrolled) :is(.hg-logo-text, .hg-nav-link, .hg-more-trigger, .hg-icon-btn) { color: #fff !important; }
+.hg-app:has(.hg-journal) .hg-header:not(.is-scrolled) .hg-logo-text > span { color: var(--hgt-sun) !important; }
+.hg-app:has(.hg-journal) .hg-header:not(.is-scrolled) .hg-nav-link[aria-current=page] { color: var(--hgt-sun) !important; }
+.hg-app:has(.hg-journal) .hg-header:not(.is-scrolled) .hg-header-inner .hg-logo-mark { background: none; border: 0; }
+.hg-app:has(.hg-journal) .hg-header:not(.is-scrolled) .hg-header-inner .hg-btn-outline { background: var(--hgt-coral); border-color: var(--hgt-coral); color: #fff; }
+
+/* ---------- Nút tìm kiếm / hành động chính: san hô ---------- */
+.hg-search .hg-search-submit,
+.hg-stays-page .hg-search .hg-search-submit,
+.hg-page-results .hg-search .hg-search-submit,
+.hg-journal .hg-search-submit { background: var(--hgt-coral) !important; color: #fff; --hg-cta-ink: #fff; }
+.hg-search .hg-search-submit:hover { background: var(--hgt-coral-hover) !important; }
+.hg-search-submit svg { color: #fff !important; }
+
+/* Ảnh hero: lớp phủ nhẹ để ảnh tươi, chỉ tối vừa đủ dưới chữ (không còn phủ xanh than) */
+.hg-journal .hg-home-hero-shade,
+.hg-stays-page .hg-hero-shade { background: linear-gradient(180deg, #0000002e 0%, #00000014 35%, #00000066 100%), linear-gradient(90deg, #0080904d 0%, #0000 60%); }
+.hg-collection .hg-cat-head { background: var(--hgt-sea); }
+.hg-collection .hg-cat-head::before {
+  background: linear-gradient(95deg, #007f8ee6 0%, #0091a8b8 42%, #0284c726 100%), var(--hg-backdrop) center 53%/cover;
+}
+.hg-collection .hg-cat-head .hg-cat-eyebrow { color: var(--hgt-sun-soft); }
+
+/* Chip / tab đang chọn: xanh ngọc */
+.hg-collection .hg-cat-chip[aria-pressed=true],
+.hg-collection .hg-cat-tab[aria-selected=true],
+.hg-cat-chip.is-active { background: #e0f4f4; color: var(--hgt-teal-ink); border-color: #9fdede; }
+
+/* Giá / điểm nhấn số tiền: san hô đậm (đủ tương phản) */
+.hg-collection :is(.hg-cat-price, .hg-cat-card__price) { color: #c22a53; }
+
+/* ---------- Trợ lý AI ---------- */
+.hg-chat-launch { background: linear-gradient(135deg, var(--hgt-coral), #ff8a3d) !important; color: #fff; box-shadow: 0 10px 26px #ef476f59; border: 0; }
+.hg-chat-launch:hover { background: linear-gradient(135deg, var(--hgt-coral-hover), #f57a2c) !important; }
+.hg-chat-launch svg { color: #fff !important; }
+.hg-chat-head { background: var(--hgt-grad) !important; }
+.hg-chat-head > svg { color: var(--hgt-sun) !important; }
+.hg-chat-head select { background: #ffffff26 !important; color: #fff; }
+.hg-chat-head select option { color: var(--hgt-ink-text); }
+
+/* Các màn AI cũ dùng màu teal của Tailwind (dẫn đường, chọn vị trí, thẻ đặt chỗ…) → ngọc sáng */
+.bg-teal-700, .bg-teal-800 { background-color: var(--hgt-sea) !important; }
+.bg-teal-600 { background-color: var(--hgt-teal-ink) !important; }
+.hover\:bg-teal-800:hover, .hover\:bg-teal-700:hover { background-color: #006d7a !important; }
+.text-teal-700, .text-teal-800 { color: var(--hgt-teal-ink) !important; }
+.border-teal-700, .border-teal-600 { border-color: var(--hgt-teal-ink) !important; }
+.bg-teal-50 { background-color: #e0f4f4 !important; }
+
+/* Nền trang dịch vụ */
+.hg-collection.hg-cat, .hg-home.hg-stays-page, .hotel-ui:is(.hg-page-results, .hg-page-detail, .hg-page-checkout) { background: var(--hgt-cream); }
+
+/* ---------- Đăng nhập / đăng ký ---------- */
+.hg-auth__brand > span:first-child { background: none !important; padding: 0 !important; width: auto !important; height: auto !important; }
+.hg-auth :is(button[type=submit], .hg-btn-primary, .hg-auth__submit) { background: var(--hgt-coral) !important; border-color: var(--hgt-coral) !important; color: #fff !important; }
+.hg-auth :is(button[type=submit], .hg-btn-primary, .hg-auth__submit):hover { background: var(--hgt-coral-hover) !important; }
+.hg-auth a { color: var(--hgt-teal-ink); }
+
+/* ---------- Khu quản lý (đối tác / admin): logo + điểm nhấn ---------- */
+.hgbo-brand__mark--svg { background: none !important; display: inline-grid; place-items: center; }
+.hgbo-nav__item[aria-current=page], .hgbo-nav__item.is-active { box-shadow: inset 3px 0 0 var(--hgt-coral); }
+
+/* Đăng nhập / đăng ký — cân lại chữ */
+.hg-auth__brand { gap: 10px !important; font-size: 18px !important; font-weight: 800 !important; letter-spacing: -.02em; color: var(--hgt-ink-text) !important; }
+.hg-auth__card h1 { margin-top: 18px; }
+.hg-auth__caption-title { text-wrap: balance; }
+.hg-auth__card h1, .hg-auth__lead { text-wrap: pretty; }
+.hg-auth a[href="/forgot-password"] { display: block; align-self: center; margin-inline: auto; width: fit-content; text-align: center; text-decoration: none; color: var(--hgt-teal-ink); font-weight: 600; }
+.hg-auth a[href="/forgot-password"]:hover { text-decoration: underline; }
+.hg-auth__alt { text-align: center; }
+
+/* Đăng nhập / đăng ký / quên mật khẩu: căn giữa toàn bộ thẻ, bỏ mô tả thừa (người dùng yêu cầu) */
+.hg-auth__card { text-align: center; }
+.hg-auth__brand { justify-content: center; margin-inline: auto; width: fit-content; }
+.hg-auth__card h1 { text-align: center; }
+.hg-auth__lead { display: none !important; }
+.hg-auth__card label, .hg-auth__card .hg-acc-field, .hg-auth__card input, .hg-auth__form { text-align: left; }
+.hg-auth__caption-text { display: none !important; }
+
+/* ---------- Header trong suốt nằm trên ảnh / dải màu đầu trang (người dùng yêu cầu 18/12) ----------
+   Áp cho: Khách sạn (.hg-stays-page .hg-hero), các trang danh sách (.hg-cat-head),
+   Lịch trình AI (.hg-tp-hero), Trợ lý HuGo (.hg-ha-hero). Cuộn xuống → header trắng như cũ.
+   Cách làm giống trang chủ: header kéo phần đầu trang lên nằm dưới nó (margin-bottom âm),
+   phần đầu trang được thêm khoảng đệm đúng bằng chiều cao header để chữ không bị che. */
+.hg-app:is(:has(.hg-stays-page > .hg-hero:first-child), :has(.hg-collection > .hg-cat-head:first-child), :has(.hg-main > .hg-tp > .hg-tp-hero:first-child), :has(.hg-main > .hg-ha > .hg-ha-hero:first-child)) > .hg-header {
+  margin-bottom: calc(-1 * var(--hg-header-h, 64px));
+}
+.hg-app:is(:has(.hg-stays-page > .hg-hero:first-child), :has(.hg-collection > .hg-cat-head:first-child), :has(.hg-main > .hg-tp > .hg-tp-hero:first-child), :has(.hg-main > .hg-ha > .hg-ha-hero:first-child)) > .hg-header:not(.is-scrolled) {
+  background: linear-gradient(180deg, #00000057 0%, #0000001f 60%, #0000 100%) !important; backdrop-filter: none; border-bottom-color: transparent !important; box-shadow: none;
+}
+.hg-app:is(:has(.hg-stays-page > .hg-hero:first-child), :has(.hg-collection > .hg-cat-head:first-child), :has(.hg-main > .hg-tp > .hg-tp-hero:first-child), :has(.hg-main > .hg-ha > .hg-ha-hero:first-child)) > .hg-header:not(.is-scrolled) :is(.hg-logo-text, .hg-nav-link, .hg-more-trigger, .hg-icon-btn) {
+  color: #fff !important; text-shadow: 0 1px 8px #0000004d;
+}
+.hg-app:is(:has(.hg-stays-page > .hg-hero:first-child), :has(.hg-collection > .hg-cat-head:first-child), :has(.hg-main > .hg-tp > .hg-tp-hero:first-child), :has(.hg-main > .hg-ha > .hg-ha-hero:first-child)) > .hg-header:not(.is-scrolled) :is(.hg-logo-text > span, .hg-nav-link[aria-current=page]) {
+  color: var(--hgt-sun) !important;
+}
+.hg-app:is(:has(.hg-stays-page > .hg-hero:first-child), :has(.hg-collection > .hg-cat-head:first-child), :has(.hg-main > .hg-tp > .hg-tp-hero:first-child), :has(.hg-main > .hg-ha > .hg-ha-hero:first-child)) > .hg-header:not(.is-scrolled) .hg-nav-link[aria-current=page]::after {
+  background: var(--hgt-sun);
+}
+/* Phần đầu trang: ảnh/dải màu kéo lên dưới header, nội dung lùi xuống đúng chiều cao header */
+.hg-app .hg-stays-page > .hg-hero:first-child { box-sizing: content-box; padding-top: var(--hg-header-h, 64px); }
+.hg-app .hg-collection > .hg-cat-head:first-child { padding-top: calc(var(--hg-header-h, 64px) + 22px); }
+.hg-app .hg-tp > .hg-tp-hero:first-child,
+.hg-app .hg-ha > .hg-ha-hero:first-child { padding-top: calc(var(--hg-header-h, 64px) + 48px); }

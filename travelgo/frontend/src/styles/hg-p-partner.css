@@ -1,0 +1,292 @@
+/* T027 đợt 3+ — nhóm partner (phong cách C · tạp chí du lịch, bản quản lý).
+   Mọi selector nằm dưới .hg-p-partner (class gắn ở thẻ gốc của từng trang thuộc nhóm).
+   Không dùng !important: lớp Tailwind nằm trong @layer nên CSS không-layer này ghi đè được. */
+
+/* ---------- bảng màu & token cục bộ ---------- */
+.hg-p-partner {
+  --hgp-paper: #faf9f5;
+  --hgp-ink: #102f45;
+  --hgp-amber: #ff9e48;
+  --hgp-amber-ink: #8a4a00;
+  --hgp-line: #102f4519;
+  --hgp-shadow: 0 3px 14px #102f4509;
+
+  --hg-primary: var(--hgp-ink);
+  --hg-primary-hover: #1a4a64;
+  --hg-primary-50: #eef3f7;
+  --hg-primary-100: #dce7ef;
+  --hg-text-heading: var(--hgp-ink);
+  --hg-text: #1d2f3d;
+  --hg-muted: #526473;
+  --hg-subtle: #586c7d;
+  --hg-border: var(--hgp-line);
+  --hg-border-strong: #aab7c2;
+  --hg-surface-muted: #f6f4ee;
+  --hg-bg: var(--hgp-paper);
+  --hg-radius-md: 10px;
+  --hgbo-control-h: 44px;
+  --hgbo-row-h: 56px;
+  --hgbo-table-head-h: 48px;
+
+  font-family: var(--hg-font);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--hg-text);
+  min-width: 0;
+}
+.hg-p-partner :focus-visible {outline: 3px solid #1f6fd1; outline-offset: 2px}
+
+/* ---------- tiêu đề trang & mục ---------- */
+.hg-p-partner :is(h1, h2, h3, .hgbo-ph__title, .hgbo-section-title, .hgbo-kpi__value, .hgbo-state__title, .hgp-bizcard__name, .hgp-panel__title) {
+  font-family: var(--hg-display);
+  letter-spacing: -.03em;
+  color: var(--hgp-ink);
+}
+.hg-p-partner .hgbo-ph__title {font-size: 28px; font-weight: 700; line-height: 1.2}
+.hg-p-partner .hgbo-ph__eyebrow {font-size: 14px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--hgp-amber-ink)}
+.hg-p-partner .hgbo-ph__subtitle,
+.hg-p-partner .hgbo-ph__meta {font-size: 15px; color: var(--hg-muted)}
+.hg-p-partner .hgbo-ph .hgbo-tabs {border-bottom: 0}
+.hg-p-partner .hgbo-section-title {font-size: 20px; font-weight: 600; margin-bottom: 12px}
+.hg-p-partner .hgbo-tab[aria-selected="true"],
+.hg-p-partner .hgbo-tab[aria-current="page"] {border-bottom-color: var(--hgp-amber); color: var(--hgp-ink)}
+.hg-p-partner .hgbo-tab {font-size: 15px}
+
+/* ---------- thẻ, khối trắng bo 10px, viền mảnh ---------- */
+.hg-p-partner :is(.hgbo-card, .hgbo-kpi, .hgbo-dt, .hgp-review, .hgp-media__card, .hgp-agenda, .hgp-grid, .hgp-statusbar, .hgp-panel, .hgp-bizcard, .hgp-queue__row, .hgbo-state:not(.hgbo-state--plain)) {
+  background: #fff;
+  border: 1px solid var(--hgp-line);
+  border-radius: 10px;
+  box-shadow: var(--hgp-shadow);
+}
+.hg-p-partner .hgbo-card {padding: 20px 24px}
+.hg-p-partner .hgp-bizcard {border-left: 4px solid var(--hgp-amber); padding: 18px 22px}
+.hg-p-partner .hgbo-state:not(.hgbo-state--plain) {border-style: dashed; border-color: #102f4540; box-shadow: none}
+.hg-p-partner .hgbo-state--error {border-color: #c0362c66; background: #fdf7f6}
+.hg-p-partner .hgbo-state__title {font-size: 18px}
+.hg-p-partner .hgbo-state__desc {font-size: 15px}
+.hg-p-partner .hgbo-state__icon {width: 44px; height: 44px; color: var(--hgp-ink)}
+.hg-p-partner .hgbo-state--error .hgbo-state__icon {color: #c0362c}
+
+/* ---------- KPI: thẻ thống kê đồng bộ ---------- */
+.hg-p-partner .hgbo-kpis {gap: 16px}
+.hg-p-partner .hgbo-kpi {min-height: 124px; padding: 20px 22px; border-top: 3px solid var(--hgp-ink)}
+.hg-p-partner a.hgbo-kpi:hover {border-color: var(--hgp-ink); box-shadow: 0 12px 30px #112f4618}
+.hg-p-partner .hgbo-kpi__label {font-size: 14px; font-weight: 600; color: var(--hg-muted)}
+.hg-p-partner .hgbo-kpi__value {font-size: 32px; font-weight: 700; line-height: 1.1}
+.hg-p-partner .hgbo-kpi__hint {font-size: 14px}
+.hg-p-partner .hgbo-kpi__icon {background: var(--hgp-paper); color: var(--hgp-ink); border: 1px solid var(--hgp-line)}
+.hg-p-partner .hgbo-kpi__icon--warning {background: #fff1de; color: var(--hgp-amber-ink); border-color: #f6d3a6}
+.hg-p-partner .hgbo-kpi__icon--success {background: #e3f4ea; color: #17603a; border-color: #b5dfc6}
+.hg-p-partner .hgbo-kpi__icon--danger {background: #fbe6e3; color: #9b2219; border-color: #f0bcb6}
+@media (max-width: 767px) {
+  .hg-p-partner .hgbo-kpis {gap: 10px}
+  .hg-p-partner .hgbo-kpi {min-height: 108px; padding: 14px}
+  .hg-p-partner .hgbo-kpi__value {font-size: 26px}
+  .hg-p-partner .hgbo-ph__title {font-size: 22px}
+}
+
+/* ---------- bảng: đầu bảng nền giấy, hàng xen màu nhẹ ---------- */
+.hg-p-partner .hgbo-dt__scroll {overflow-x: auto; -webkit-overflow-scrolling: touch}
+.hg-p-partner .hgbo-dt__table th {
+  background: #f3f1ea;
+  color: #3d5366;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid #102f4524;
+}
+.hg-p-partner .hgbo-dt__table td {padding: 10px 14px; font-size: 15px; border-bottom: 1px solid #102f4512}
+.hg-p-partner .hgbo-dt__table tbody tr:nth-child(even) td {background: #fbfaf6}
+.hg-p-partner .hgbo-dt__table tbody tr:hover td {background: #eaf0f5}
+.hg-p-partner .hgbo-dt__table tbody tr.is-selected td {background: #e4ecf3}
+.hg-p-partner .hgbo-dt__cell-sub {font-size: 14px}
+.hg-p-partner .hgbo-pager {font-size: 14px; background: #fff}
+.hg-p-partner .hgbo-pager__btn {min-width: 44px; height: 44px}
+
+/* ---------- nhãn trạng thái (badge) thống nhất ----------
+   mới = cam · đang xử lý = xanh dương · xong = xanh lá · huỷ/báo giả = đỏ */
+.hg-p-partner .hgbo-pill {height: 28px; padding: 0 10px; font-size: 14px; font-weight: 600; border-width: 1px}
+.hg-p-partner .hgbo-pill--sm {height: 26px; padding: 0 9px}
+.hg-p-partner .hgbo-pill--neutral {background: #f3f2ee; color: #4b5b68; border-color: #dcd9cf}
+.hg-p-partner .hgbo-pill--info {background: #e4eef9; color: #1d4f86; border-color: #bcd4ec}
+.hg-p-partner .hgbo-pill--warning {background: #fff1de; color: var(--hgp-amber-ink); border-color: #f6d3a6}
+.hg-p-partner .hgbo-pill--success {background: #e3f4ea; color: #17603a; border-color: #b5dfc6}
+.hg-p-partner .hgbo-pill--danger {background: #fbe6e3; color: #9b2219; border-color: #f0bcb6}
+.hg-p-partner .hgbo-pill__dot {background: currentColor}
+/* nhãn trạng thái tự viết trong trang Tailwind (Yêu cầu cấp cứu / trợ lý AI) */
+.hg-p-partner .hgp-tone-new {background: #fff1de; color: var(--hgp-amber-ink); border: 1px solid #f6d3a6}
+.hg-p-partner .hgp-tone-proc {background: #e4eef9; color: #1d4f86; border: 1px solid #bcd4ec}
+.hg-p-partner .hgp-tone-done {background: #e3f4ea; color: #17603a; border: 1px solid #b5dfc6}
+.hg-p-partner .hgp-tone-bad {background: #fbe6e3; color: #9b2219; border: 1px solid #f0bcb6}
+.hg-p-partner .hgp-tone-idle {background: #f3f2ee; color: #4b5b68; border: 1px solid #dcd9cf}
+.hg-p-partner :is(.hgp-tone-new, .hgp-tone-proc, .hgp-tone-done, .hgp-tone-bad, .hgp-tone-idle) {
+  display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 14px; font-weight: 600; line-height: 1.2;
+}
+
+/* ---------- nút & ô nhập: cao ≥ 44px ---------- */
+.hg-p-partner .hgbo-btn,
+.hg-p-partner .hgbo-btn--sm {height: 44px; font-size: 15px; font-weight: 600; border-radius: 8px}
+.hg-p-partner .hgbo-btn--icon {width: 44px}
+.hg-p-partner .hgbo-btn--primary {background: var(--hgp-ink); color: #fff}
+.hg-p-partner .hgbo-btn--primary:hover:not(:disabled) {background: var(--hg-primary-hover)}
+.hg-p-partner .hgbo-btn--secondary {border-color: #aab7c2; color: var(--hgp-ink)}
+.hg-p-partner .hgbo-link {display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: #1d4f86; text-underline-offset: 3px}
+.hg-p-partner .hgbo-input,
+.hg-p-partner .hgbo-select,
+.hg-p-partner .hgbo-textarea {height: 44px; font-size: 15px; background: #fff; border-color: #aab7c2; border-radius: 8px}
+.hg-p-partner .hgbo-textarea {height: auto; min-height: 88px}
+.hg-p-partner .hgbo-field__label {font-size: 14px; font-weight: 600; color: var(--hgp-ink)}
+.hg-p-partner .hgbo-field__hint,
+.hg-p-partner .hgbo-field__error,
+.hg-p-partner .hgbo-counter {font-size: 14px}
+@media (max-width: 767px) {
+  .hg-p-partner .hgbo-input,
+  .hg-p-partner .hgbo-select,
+  .hg-p-partner .hgbo-textarea {font-size: 16px}
+}
+
+/* ---------- chữ tối thiểu 14px (các class nhỏ hơn trong nhóm) ---------- */
+.hg-p-partner :is(.hgbo-small, .hgbo-note, .hgbo-dt-card__meta, .hgbo-audit__meta, .hgbo-fs__desc, .hgbo-drawer__subtitle, .hgbo-filter__note, .hgbo-kpi__label, .hgp-statusbar, .hgp-statusbar__reload, .hgp-media__alt, .hgp-media__meta, .hgp-queue__name, .hgp-queue__state, .hgp-legend, .hgp-agenda__inv, .hgp-day__num, .hgp-day__inv, .hgp-day__none, .hgp-grid__wd, .hgp-step__label, .hgp-panel__legend) {
+  font-size: 14px;
+}
+.hg-p-partner .hgbo-small,
+.hg-p-partner .hgbo-muted {color: var(--hg-muted)}
+.hg-p-partner .hgbo-pill--sm {font-size: 14px}
+.hg-p-partner .text-xs,
+.hg-p-partner .text-\[11px\] {font-size: 14px}
+.hg-p-partner .hgp-statusbar {background: #fff}
+.hg-p-partner .hgp-grid {background: #fff}
+.hg-p-partner .hgp-day:hover:not(.is-past):not(.is-empty) {background: #eef3f7}
+.hg-p-partner .hgp-day.is-selected {background: #e4ecf3; box-shadow: inset 0 0 0 2px var(--hgp-ink)}
+.hg-p-partner .hgp-day.is-closed {background: #f6f4ee}
+.hg-p-partner .hgp-agenda__row.is-selected {background: #e4ecf3}
+@media (max-width: 767px) {
+  .hg-p-partner .hgp-day__inv, .hg-p-partner .hgp-day__none {font-size: 14px}
+}
+
+/* ---------- trang: đặt đơn / đánh giá / tổng quan ---------- */
+.hg-p-partner .hgp-review {padding: 20px 22px}
+.hg-p-partner .hgp-review__reply {background: #f6f4ee; border-left-color: var(--hgp-amber)}
+.hg-p-partner .hgp-stars svg.is-on {color: #f3a53b; fill: #f3a53b}
+.hg-p-partner .hgp-media__cover {background: var(--hgp-ink)}
+.hg-p-partner .hgp-stepper__bar span {background: var(--hgp-ink)}
+.hg-p-partner .hgp-step.is-current .hgp-step__dot {background: var(--hgp-ink); border-color: var(--hgp-ink)}
+.hg-p-partner .hgp-step.is-done .hgp-step__dot {background: #17603a; border-color: #17603a}
+@media (max-width: 767px) {
+  .hg-p-partner .hgp-review {padding: 16px}
+  .hg-p-partner .hgp-review__head {font-size: 14px}
+  .hg-p-partner .hgbo-card {padding: 16px}
+  .hg-p-partner .hgp-bizcard {padding: 16px}
+  .hg-p-partner .hgbo-btn {height: 44px}
+}
+
+/* ---------- Yêu cầu cấp cứu (PartnerEmergencyPage) ---------- */
+.hg-p-partner.hgp-emg {max-width: 960px}
+.hg-p-partner.hgp-emg h1 {font-size: 26px; font-weight: 700; line-height: 1.2}
+.hg-p-partner.hgp-emg h1,
+.hg-p-partner.hgp-emg h3 {font-family: var(--hg-display); color: var(--hgp-ink)}
+.hg-p-partner.hgp-emg p.text-sm {font-size: 15px}
+/* chuông / thông báo mới: luôn thấy được */
+.hg-p-partner .hgp-emg-bell {min-height: 48px; padding: 0 18px; font-size: 15px; font-weight: 700; border-width: 2px; background: #fff; color: var(--hgp-ink); border-color: var(--hgp-ink)}
+.hg-p-partner .hgp-emg-bell[aria-pressed="false"] {background: #fff1de; color: var(--hgp-amber-ink); border-color: #c46d12}
+.hg-p-partner .hgp-emg-banner {min-height: 60px; font-size: 17px; border-radius: 12px; box-shadow: 0 0 0 4px #c0362c2e; padding: 12px 16px}
+.hg-p-partner .hgp-emg-stat {box-shadow: var(--hgp-shadow); padding: 16px}
+.hg-p-partner .hgp-emg-stat > div:first-child {font-family: var(--hg-display); font-size: 28px; font-weight: 700; color: var(--hgp-ink)}
+.hg-p-partner .hgp-emg-stat > div:last-child {font-size: 14px; color: var(--hg-muted)}
+/* tab lọc */
+.hg-p-partner.hgp-emg [role="tablist"] {gap: 8px; padding-bottom: 2px}
+.hg-p-partner.hgp-emg [role="tab"] {min-height: 44px; border-width: 1.5px; font-size: 15px; font-weight: 600; background: #fff; color: var(--hg-text); border-color: #aab7c2}
+.hg-p-partner.hgp-emg [role="tab"][aria-selected="true"] {background: var(--hgp-ink); border-color: var(--hgp-ink); color: #fff}
+.hg-p-partner.hgp-emg [role="tab"] span.rounded-full {min-width: 24px; display: inline-block; text-align: center; font-size: 14px}
+/* thẻ yêu cầu */
+.hg-p-partner .hgp-emg-card {border-radius: 12px; border: 1px solid var(--hgp-line); background: #fff; box-shadow: var(--hgp-shadow); padding: 18px 20px; min-width: 0}
+.hg-p-partner .hgp-emg-card h3 {font-size: 18px; line-height: 1.3}
+.hg-p-partner .hgp-emg-card.is-pending {border-color: #c0362c73; box-shadow: 0 0 0 3px #fdecea, 0 12px 30px #c0362c1a}
+.hg-p-partner .hgp-emg-card dt {font-size: 14px; color: var(--hg-muted)}
+.hg-p-partner .hgp-emg-card dd {font-size: 15px}
+.hg-p-partner .hgp-emg-card .rounded-xl.bg-rose-50 {font-size: 15px; border-left: 4px solid #c0362c}
+.hg-p-partner .hgp-emg-card .rounded-full {font-size: 14px}
+.hg-p-partner .hgp-emg-card .rounded-full.px-2 {font-size: 14px}
+/* ba nút quyết định: "Đã tiếp nhận" nổi bật nhất */
+.hg-p-partner .hgp-emg-accept {min-height: 60px; font-size: 18px; font-weight: 700; background: #17603a; border: 2px solid #17603a; box-shadow: 0 8px 18px #17603a38}
+.hg-p-partner .hgp-emg-accept:hover:not(:disabled) {background: #134f2f}
+.hg-p-partner .hgp-emg-decline {min-height: 52px; font-size: 16px; font-weight: 600; background: #fff; border-width: 1.5px; border-color: #7d8a96; color: #26343f}
+.hg-p-partner .hgp-emg-fake {min-height: 52px; font-size: 16px; font-weight: 700; background: #fff; border: 2px solid #c0362c; color: #c0362c}
+.hg-p-partner .hgp-emg-fake:hover:not(:disabled) {background: #fdecea}
+.hg-p-partner .hgp-emg-card > .grid {gap: 10px}
+@media (min-width: 640px) {
+  .hg-p-partner .hgp-emg-card > .grid {grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr)}
+}
+.hg-p-partner .hgp-emg-card .border-teal-300 {border-color: #6fb99a; background: #eef8f2}
+.hg-p-partner .hgp-emg-card .border-rose-400 {border-color: #d9776f; background: #fdf1ef}
+.hg-p-partner .hgp-emg-card .bg-teal-700,
+.hg-p-partner .hgp-emg-card .bg-slate-800 {background: #17603a}
+.hg-p-partner .hgp-emg-card .bg-rose-700 {background: #9b2219}
+.hg-p-partner .hgp-emg-card .text-teal-700,
+.hg-p-partner .hgp-emg-card .text-teal-800 {color: #17603a}
+.hg-p-partner .hgp-emg-card .border-teal-700 {border-color: #17603a}
+.hg-p-partner .hgp-emg-card .text-rose-700 {color: #9b2219}
+.hg-p-partner .hgp-emg-card textarea {font-size: 15px}
+.hg-p-partner .hgp-emg-card :is(input, textarea, button) {min-height: 44px}
+/* bản đồ: khung cố định, canvas không co méo khi đổi kích thước */
+.hg-p-partner .hgp-emg-map {margin-top: 10px; min-width: 0}
+.hg-p-partner .hgp-emg-map [role="img"] {
+  height: clamp(260px, 36vw, 340px); width: 100%; min-width: 0; border-radius: 10px; border: 1px solid var(--hgp-line);
+  position: relative; overflow: hidden;
+}
+.hg-p-partner .hgp-emg-map .maplibregl-map {width: 100%; height: 100%}
+.hg-p-partner .hgp-emg-map .maplibregl-canvas {max-width: none; width: 100%; height: 100%; display: block}
+.hg-p-partner .hgp-emg-map .maplibregl-canvas-container {width: 100%; height: 100%}
+.hg-p-partner .hgp-emg-map p {font-size: 14px}
+.hg-p-partner .hgp-emg-card > .mt-3 > button {font-size: 15px}
+.hg-p-partner .hgp-emg-card .text-slate-600 {color: var(--hg-muted)}
+.hg-p-partner .hgp-emg-card .text-slate-500 {color: var(--hg-muted)}
+.hg-p-partner .hgp-emg-card .text-rose-700 {color: #9b2219}
+.hg-p-partner .hgp-emg-card .text-rose-900 {color: #7a1c15}
+.hg-p-partner .hgp-emg-card .text-amber-900 {color: var(--hgp-amber-ink)}
+.hg-p-partner .hgp-emg-card .bg-amber-50 {background: #fff7ea}
+.hg-p-partner .hgp-emg-card .p-3.border-slate-200,
+.hg-p-partner .hgp-emg-card .border-slate-200 {border-color: var(--hgp-line)}
+/* khối trống / lỗi / đang tải */
+.hg-p-partner p.border-dashed {background: #fff; border-radius: 10px; color: var(--hg-muted); font-size: 15px; padding: 24px}
+.hg-p-partner .bg-rose-50 {background: #fdf1ef}
+.hg-p-partner .text-rose-800 {color: #9b2219}
+
+/* ---------- Yêu cầu từ trợ lý AI (PartnerAiRequestsPage) ---------- */
+.hg-p-partner.hgp-req-page h1 {font-family: var(--hg-display); font-size: 26px; font-weight: 700; line-height: 1.2; color: var(--hgp-ink)}
+.hg-p-partner.hgp-req-page > header p {font-size: 15px}
+.hg-p-partner .hgp-req-card {border-radius: 12px; border: 1px solid var(--hgp-line); background: #fff; box-shadow: var(--hgp-shadow); padding: 18px 20px; min-width: 0}
+.hg-p-partner .hgp-req-card.border-amber-300 {border-color: #e9a64a; box-shadow: 0 0 0 3px #fff1de}
+.hg-p-partner .hgp-req-card h3 {font-family: var(--hg-display); font-size: 17px; line-height: 1.3; color: var(--hgp-ink)}
+.hg-p-partner .hgp-req-card dt {font-size: 14px; color: var(--hg-muted)}
+.hg-p-partner .hgp-req-card dd {font-size: 15px}
+.hg-p-partner .hgp-req-card textarea {font-size: 15px}
+.hg-p-partner .hgp-req-card .hgp-req-call {border-color: #17603a; color: #17603a}
+.hg-p-partner .hgp-req-confirm {min-height: 48px; font-size: 16px; font-weight: 700; background: #17603a; border: 2px solid #17603a}
+.hg-p-partner .hgp-req-confirm:hover:not(:disabled) {background: #134f2f}
+.hg-p-partner .hgp-req-decline {min-height: 48px; font-size: 16px; font-weight: 600; background: #fff; border: 1.5px solid #c0362c; color: #9b2219}
+.hg-p-partner .hgp-req-card .text-rose-700 {color: #9b2219}
+.hg-p-partner .hgp-req-card .text-slate-500,
+.hg-p-partner .hgp-req-card .text-slate-400 {color: var(--hg-muted)}
+/* nút tắt (disabled) giữ màu xám dù lớp nền xanh vẫn còn trên phần tử */
+.hg-p-partner .hgp-req-confirm:disabled,
+.hg-p-partner .hgp-emg-accept:disabled,
+.hg-p-partner .hgp-emg-card button.bg-teal-700:disabled,
+.hg-p-partner .hgp-emg-card button.bg-rose-700:disabled,
+.hg-p-partner .hgp-emg-card button.bg-slate-800:disabled {background: #c7cfd6; border-color: #c7cfd6; box-shadow: none; color: #fff}
+
+/* ---------- Tổng quan / hồ sơ / bước thiết lập ---------- */
+.hg-p-partner .hgp-tag {font-size: 14px; background: #fff}
+.hg-p-partner .hgp-queue__row {padding: 12px 14px}
+.hg-p-partner .hgp-tag button,
+.hg-p-partner .hgp-inlinecheck {min-height: 44px}
+
+/* ---------- di động 375px: bảng cuộn ngang trong khung riêng ---------- */
+@media (max-width: 767px) {
+  .hg-p-partner {font-size: 15px}
+  .hg-p-partner .hgbo-ph__actions {width: 100%}
+  .hg-p-partner .hgbo-ph__actions .hgbo-btn {flex: 1 1 auto}
+  .hg-p-partner .hgbo-dt__scroll {margin: 0 -1px}
+  .hg-p-partner.hgp-emg .hgp-emg-bell {width: 100%; justify-content: center}
+  .hg-p-partner.hgp-emg [role="tablist"] {margin: 0 -2px}
+}

@@ -178,7 +178,7 @@ export const DirectMessagesPage: React.FC<{ mode?: 'customer' | 'partner' }> = (
   const myRole = mode === 'partner' ? 'PARTNER' : 'CUSTOMER';
 
   return (
-    <div className={mode === 'customer' ? 'mx-auto max-w-6xl px-4 pb-12 pt-24 sm:px-6' : 'hgp-page hgbo-stack'}>
+    <div className={mode === 'customer' ? 'mx-auto max-w-6xl px-4 pb-12 pt-6 sm:px-6' : 'hgp-page hgbo-stack'}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">

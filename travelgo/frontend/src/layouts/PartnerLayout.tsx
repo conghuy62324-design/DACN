@@ -2,17 +2,20 @@ import React from 'react';
 import {
   BadgePercent,
   BedDouble,
+  Bot,
   Building2,
   CalendarRange,
   ClipboardList,
   Images,
   LayoutDashboard,
   MapPinned,
+  Megaphone,
   MessageCircle,
   MessageSquare,
   Newspaper,
   Route,
   ScrollText,
+  Siren,
   Ticket,
 } from 'lucide-react';
 import { BackofficeShell, NavGroup } from '../components/backoffice';
@@ -21,7 +24,23 @@ import { PropertySwitcher } from '../pages/partner/hotel/PropertySwitcher';
 import { PlatformService } from '../services/platformService';
 import '../styles/hg-partner.css';
 
-/** Badge "Đơn đặt" = pendingBookings của Business đang chọn ở dashboard (lỗi thì không hiện). */
+function useEmergencyKinds() {
+  const [kinds, setKinds] = React.useState<{ medical: boolean; rescue: boolean }>({ medical: false, rescue: false });
+  React.useEffect(() => {
+    let live = true;
+    PlatformService.getPartnerDashboard()
+      .then((d) => {
+        const types = (d.businesses ?? []).map((b) => String(b.type ?? '').toLowerCase());
+        if (live) setKinds({ medical: types.includes('medical'), rescue: types.includes('rescue') });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return kinds;
+}
+
 function usePendingBookings() {
   const [count, setCount] = React.useState<number | undefined>(undefined);
   React.useEffect(() => {
@@ -41,9 +60,9 @@ function usePendingBookings() {
 const PartnerShell: React.FC = () => {
   const ctx = usePartnerHotels();
   const pending = usePendingBookings();
+  const emergency = useEmergencyKinds();
   const hotelOn = !!ctx?.enabled;
   const id = ctx?.currentHotelId;
-  // Chưa chọn khách sạn: các mục nhóm "Khách sạn" dẫn về danh sách /partner/hotels.
   const hotel = (section: string) => (id ? `/partner/hotels/${id}/${section}` : '/partner/hotels');
   const noHotel = hotelOn && !id;
 
@@ -63,9 +82,11 @@ const PartnerShell: React.FC = () => {
       label: 'Vận hành',
       items: [
         { to: '/partner/bookings', label: 'Đơn đặt', icon: ClipboardList, badge: pending },
+        { to: '/partner/ai-requests', label: 'Yêu cầu từ trợ lý AI', icon: Bot },
+        { to: '/partner/promotions', label: 'Ưu đãi giảm giá', icon: Megaphone },
         { to: '/partner/messages', label: 'Tin nhắn khách hàng', icon: MessageCircle },
+        { to: '/partner/emergency', label: emergency.medical ? 'Yêu cầu cấp cứu' : 'Yêu cầu cứu hộ', icon: Siren, hidden: !emergency.medical && !emergency.rescue },
         { to: '/partner/reviews', label: 'Đánh giá', icon: MessageSquare },
-        // Chính sách đặt sau Đánh giá theo đúng thứ tự bàn giao 7.2 (quyết định 6.1.6).
         { to: hotel('policies'), label: 'Chính sách', icon: ScrollText, hidden: !hotelOn || noHotel },
       ],
     },

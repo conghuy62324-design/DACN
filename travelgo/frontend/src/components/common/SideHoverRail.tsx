@@ -7,7 +7,9 @@ import {
   Map,
   MapPinned,
   MessageCircle,
+  Navigation,
   Route,
+  ShieldCheck,
   Sparkles,
   Ticket,
   Users,
@@ -32,6 +34,7 @@ export const SideHoverRail: React.FC = () => {
     { label: 'Lịch trình', path: '/tour-planner', icon: <CalendarDays size={20} aria-hidden="true" /> },
     { label: 'Tour du lịch', path: '/tours', icon: <Route size={20} aria-hidden="true" /> },
     { label: 'Vé tham quan', path: '/tickets', icon: <Ticket size={20} aria-hidden="true" /> },
+    { label: 'Chỉ đường', path: '/dan-duong', icon: <Navigation size={20} aria-hidden="true" /> },
   ];
 
   const groupCommunity: RailItem[] = [
@@ -44,6 +47,7 @@ export const SideHoverRail: React.FC = () => {
     { label: 'Chuyến đi của tôi', path: '/my-trips', icon: <Map size={20} aria-hidden="true" /> },
     { label: 'Tin nhắn đối tác', path: '/messages', icon: <MessageCircle size={20} aria-hidden="true" /> },
     { label: 'Yêu thích', path: '/favorites', icon: <Heart size={20} aria-hidden="true" /> },
+    { label: 'Hẹn giờ an toàn', path: '/hen-gio-an-toan', icon: <ShieldCheck size={20} aria-hidden="true" /> },
   ];
 
   const renderGroup = (items: RailItem[]) => (

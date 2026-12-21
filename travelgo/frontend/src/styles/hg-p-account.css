@@ -1,0 +1,284 @@
+/* T027 đợt 3+ — nhóm account + Chuyến đi chi tiết + Checkout/Chọn phòng khách sạn (phong cách C · tạp chí du lịch).
+   Mọi selector nằm dưới .hg-p-account (hoặc class riêng hg-p-trip / hg-p-trip__*). Không dùng class .hg-journal
+   vì .hg-app:has(.hg-journal) > .hg-header sẽ làm header trong suốt trên toàn app. */
+
+.hg-p-account {
+  --hg-ink: #102f45;
+  --hg-paper: #faf9f5;
+  --hg-amber: #ff9e48;
+  --hg-panel-shadow: 0 12px 35px #112f4614, 0 2px 5px #112f4609;
+  --hg-display: 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif;
+  --hg-line: #102f4519;
+  --hg-primary: var(--hg-ink);
+  --hg-text-heading: var(--hg-ink);
+  --hg-muted: #526473;
+  --hg-subtle: #586c7d;
+  --hg-bg: #faf9f5;
+  --hg-border: #dce0df;
+  --hg-radius-md: 10px;
+  --hg-control-h-sm: 44px;
+  --hg-ls-heading: -.03em;
+  font-family: var(--hg-font, inherit);
+}
+.hg-p-account :focus-visible {outline:2px solid var(--hg-ink);outline-offset:2px}
+
+/* ---------- Vỏ chung khu tài khoản ---------- */
+.hg-p-account .hg-acc {background:var(--hg-paper)}
+.hg-p-account .hg-acc-head h1 {
+  font:650 clamp(28px,3vw,38px)/1.15 var(--hg-display);
+  letter-spacing:-.035em;
+  color:var(--hg-ink);
+}
+.hg-p-account .hg-acc-head p {font-size:15px;color:var(--hg-muted)}
+.hg-p-account .hg-acc-user__name {font-family:var(--hg-display);font-weight:650;color:var(--hg-ink)}
+@media (min-width:1024px) {
+  .hg-p-account .hg-acc__side {
+    border:1px solid var(--hg-line);
+    border-radius:10px;
+    box-shadow:0 3px 14px #102f4509;
+  }
+}
+.hg-p-account .hg-acc-nav a:hover {background:#102f450d;color:var(--hg-ink)}
+.hg-p-account .hg-acc-nav a[aria-current=page] {background:#102f4512;box-shadow:inset 3px 0 0 var(--hg-amber);color:var(--hg-ink)}
+.hg-p-account .hg-acc-nav a[aria-current=page] svg {color:#9b5600}
+@media (max-width:1023px) {
+  .hg-p-account .hg-acc-nav a[aria-current=page] {background:none;box-shadow:inset 0 -3px 0 var(--hg-amber)}
+  .hg-p-account .hg-acc-nav a:hover {background:none}
+}
+
+/* ---------- Thẻ, trạng thái rỗng / lỗi / tải ---------- */
+.hg-p-account .hg-acc-card,
+.hg-p-account .hg-acc-state {
+  border:1px solid var(--hg-line);
+  border-radius:10px;
+  background:#fff;
+  box-shadow:0 3px 14px #102f4509;
+}
+.hg-p-account .hg-acc-card h2,
+.hg-p-account .hg-acc-state h2 {font:650 20px/1.3 var(--hg-display);letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account .hg-acc-state {padding:40px 32px}
+.hg-p-account .hg-acc-state__icon {background:#fff1e2;color:#9b5600}
+.hg-p-account .hg-acc-state--error .hg-acc-state__icon {background:#fdecea;color:var(--hg-danger,#C0362C)}
+.hg-p-account .hg-acc-state p {font-size:15px;color:var(--hg-muted)}
+.hg-p-account .hg-acc-skel {background:#102f4514}
+.hg-p-account .hg-acc-notice {border-radius:10px}
+
+/* ---------- Nút, ô nhập, bộ lọc (cao ≥ 44px) ---------- */
+.hg-p-account .hg-acc-btn {min-height:44px;border-radius:10px}
+.hg-p-account .hg-acc-btn--cta {background:var(--hg-ink);border-color:var(--hg-ink);color:#fff}
+.hg-p-account .hg-acc-btn--cta:hover {background:#1a4a64;border-color:#1a4a64;color:#fff}
+.hg-p-account .hg-acc-btn--outline {background:#fff;border-color:var(--hg-ink);color:var(--hg-ink)}
+.hg-p-account .hg-acc-btn--outline:hover {background:#102f4512}
+.hg-p-account .hg-acc-btn--ghost {background:#fff;border-color:#102f4559;color:var(--hg-ink)}
+.hg-p-account .hg-acc-btn--ghost:hover {border-color:var(--hg-ink)}
+.hg-p-account .hg-acc-link {color:var(--hg-ink);min-height:44px}
+.hg-p-account .hg-acc-input,
+.hg-p-account .hg-acc-select,
+.hg-p-account .hg-acc-textarea {background:#fff;border-color:#102f4559;border-radius:10px}
+.hg-p-account .hg-acc-input:focus,
+.hg-p-account .hg-acc-select:focus,
+.hg-p-account .hg-acc-textarea:focus {border-color:var(--hg-ink);box-shadow:0 0 0 3px #ff9e4855}
+.hg-p-account .hg-acc-filter {min-height:44px;border-color:#102f4559;background:#fff;color:var(--hg-ink);font-size:14px}
+.hg-p-account .hg-acc-filter:hover {border-color:var(--hg-ink)}
+.hg-p-account .hg-acc-filter[aria-pressed=true] {background:var(--hg-ink);border-color:var(--hg-ink);color:#fff}
+.hg-p-account .hg-acc-filter__count {background:#102f4512;color:var(--hg-ink)}
+.hg-p-account .hg-acc-filter[aria-pressed=true] .hg-acc-filter__count {background:var(--hg-amber);color:var(--hg-ink)}
+.hg-p-account .hg-acc-pill {font-size:14px;min-height:30px}
+
+/* Chữ phụ tối thiểu 14px */
+.hg-p-account .hg-acc-result,
+.hg-p-account .hg-acc-dl dt,
+.hg-p-account .hg-acc-order__code small,
+.hg-p-account .hg-acc-order__dl dt,
+.hg-p-account .hg-acc-order__dl dd,
+.hg-p-account .hg-acc-order__service p,
+.hg-p-account .hg-acc-order__price span,
+.hg-p-account .hg-acc-order__price small,
+.hg-p-account .hg-acc-order__foot > span,
+.hg-p-account .hg-acc-trip__city,
+.hg-p-account .hg-acc-trip__dates,
+.hg-p-account .hg-acc-trip__budget span,
+.hg-p-account .hg-acc-progress__row,
+.hg-p-account .hg-acc-progress small,
+.hg-p-account .hg-acc-fav__meta,
+.hg-p-account .hg-acc-fav__price,
+.hg-p-account .hg-acc-confirm p,
+.hg-p-account .hg-acc-user__role {font-size:14px}
+
+/* ---------- Hồ sơ ---------- */
+.hg-p-account .hg-acc-profile__who h2 {font:650 26px/1.2 var(--hg-display);letter-spacing:-.03em;color:var(--hg-ink)}
+.hg-p-account .hg-acc-dl dd {font-size:16px;color:var(--hg-ink)}
+.hg-p-account .hg-acc-profile__avatar {background:#102f4512;color:var(--hg-ink)}
+
+/* ---------- Đơn đặt chỗ ---------- */
+.hg-p-account .hg-acc-order__head {background:#f5f3ec;border-bottom-color:var(--hg-line)}
+.hg-p-account .hg-acc-order__code b,
+.hg-p-account .hg-acc-order__price strong {font-family:var(--hg-display);font-weight:650;color:var(--hg-ink)}
+.hg-p-account .hg-acc-order__service h3 {font:650 19px/1.35 var(--hg-display);letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account .hg-acc-order__icon {background:#102f4512;color:var(--hg-ink)}
+.hg-p-account .hg-acc-order__price {background:var(--hg-paper);border:1px solid var(--hg-line)}
+.hg-p-account .hg-acc-order__foot {border-top-color:var(--hg-line)}
+
+/* ---------- Yêu thích ---------- */
+.hg-p-account .hg-acc-fav__title h3 {font:650 17px/1.35 var(--hg-display);letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account .hg-acc-fav__price b {font-family:var(--hg-display);font-weight:650;color:var(--hg-ink)}
+.hg-p-account .hg-acc-fav__foot {border-top-color:var(--hg-line)}
+.hg-p-account .hg-acc-fav__media {background:#102f4512}
+.hg-p-account .hg-acc-fav__remove:hover {background:#fdecea}
+
+/* ---------- Chuyến đi (danh sách) ---------- */
+.hg-p-account .hg-acc-trip__city {background:#fff1e2;color:#7a4300}
+.hg-p-account .hg-acc-trip__title h3 {font:650 20px/1.3 var(--hg-display);letter-spacing:-.025em;color:var(--hg-ink)}
+.hg-p-account .hg-acc-trip__budget b {font-family:var(--hg-display);font-weight:650;color:var(--hg-ink)}
+.hg-p-account .hg-acc-trip__foot {border-top-color:var(--hg-line)}
+.hg-p-account .hg-acc-trip__more {color:var(--hg-ink)}
+.hg-p-account .hg-acc-progress progress {background:#102f4512}
+.hg-p-account .hg-acc-progress progress::-webkit-progress-bar {background:#102f4512}
+
+@media (max-width:767px) {
+  .hg-p-account .hg-acc-head h1 {font-size:28px}
+  .hg-p-account .hg-acc-card {padding:16px}
+  .hg-p-account .hg-acc-state {padding:32px 20px}
+  .hg-p-account .hg-acc-filter {min-height:44px}
+}
+
+/* =====================================================================
+   Chi tiết chuyến đi (TripDetailPage — chủ yếu Tailwind)
+   ===================================================================== */
+.hg-p-account.hg-p-trip {background:var(--hg-paper)}
+.hg-p-account.hg-p-trip .hg-p-trip__crumb {background:#fff;border-bottom:1px solid var(--hg-line)}
+.hg-p-account.hg-p-trip h1 {
+  font:650 clamp(28px,3.2vw,40px)/1.15 var(--hg-display);
+  letter-spacing:-.035em;
+  color:var(--hg-ink);
+}
+.hg-p-account.hg-p-trip h2,
+.hg-p-account.hg-p-trip h3,
+.hg-p-account.hg-p-trip h4 {font-family:var(--hg-display);letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account.hg-p-trip .hg-p-trip__hero,
+.hg-p-account.hg-p-trip .hg-p-trip__day,
+.hg-p-account.hg-p-trip .hg-p-trip__map {
+  border:1px solid var(--hg-line);
+  border-radius:10px;
+  background:#fff;
+  box-shadow:var(--hg-panel-shadow);
+}
+.hg-p-account.hg-p-trip .hg-p-trip__promo {
+  border-radius:10px;
+  background:linear-gradient(115deg,#102f45,#1e485b);
+  box-shadow:var(--hg-panel-shadow);
+}
+.hg-p-account.hg-p-trip .hg-p-trip__promo button {color:var(--hg-ink)}
+/* Đổi bảng sky/emerald của Tailwind sang xanh mực; giữ cam làm điểm nhấn */
+.hg-p-account.hg-p-trip .bg-sky-600 {background-color:var(--hg-ink)}
+.hg-p-account.hg-p-trip .hover\:bg-sky-700:hover,
+.hg-p-account.hg-p-trip .bg-sky-600:hover {background-color:#1a4a64}
+.hg-p-account.hg-p-trip .bg-sky-100 {background-color:#e6edf3}
+.hg-p-account.hg-p-trip .text-sky-800,
+.hg-p-account.hg-p-trip .text-sky-700,
+.hg-p-account.hg-p-trip .text-sky-600,
+.hg-p-account.hg-p-trip .hover\:text-sky-600:hover {color:var(--hg-ink)}
+.hg-p-account.hg-p-trip .border-sky-600 {border-color:var(--hg-ink)}
+.hg-p-account.hg-p-trip .border-sky-300 {border-color:#102f4566}
+.hg-p-account.hg-p-trip .bg-emerald-600 {background-color:#1e7b4f}
+.hg-p-account.hg-p-trip .bg-orange-50 {background-color:#fff4e8}
+.hg-p-account.hg-p-trip .border-orange-300 {border-color:#ff9e48}
+.hg-p-account.hg-p-trip .text-orange-800 {color:#7a4300}
+.hg-p-account.hg-p-trip .rounded-3xl,
+.hg-p-account.hg-p-trip .rounded-2xl,
+.hg-p-account.hg-p-trip .rounded-xl {border-radius:10px}
+.hg-p-account.hg-p-trip .shadow-md,
+.hg-p-account.hg-p-trip .shadow-sm {box-shadow:0 3px 14px #102f4509}
+.hg-p-account.hg-p-trip .text-xs,
+.hg-p-account.hg-p-trip .text-\[10px\],
+.hg-p-account.hg-p-trip .text-\[11px\] {font-size:14px;line-height:1.5}
+.hg-p-account.hg-p-trip .text-sm {font-size:15px}
+.hg-p-account.hg-p-trip button,
+.hg-p-account.hg-p-trip summary {min-height:44px}
+.hg-p-account.hg-p-trip input[type=text] {min-height:44px;font-size:16px;border-radius:10px}
+.hg-p-account.hg-p-trip input[type=text]:focus {border-color:var(--hg-ink);box-shadow:0 0 0 3px #ff9e4855;outline:none}
+.hg-p-account.hg-p-trip .hg-p-trip__day h3 {font:650 20px/1.3 var(--hg-display);letter-spacing:-.025em}
+.hg-p-account.hg-p-trip .hg-p-trip__hero h1 {margin-top:4px}
+
+@media (max-width:767px) {
+  .hg-p-account.hg-p-trip .hg-p-trip__hero,
+  .hg-p-account.hg-p-trip .hg-p-trip__day {padding:16px}
+  .hg-p-account.hg-p-trip .hg-p-trip__map {border-radius:10px}
+}
+
+/* =====================================================================
+   Checkout khách sạn (HotelCheckoutPage) — root có .hg-p-account + .hg-page-checkout
+   ===================================================================== */
+.hg-p-account.hg-page-checkout .hg-co-heading h1 {
+  font:650 clamp(28px,3.2vw,40px)/1.15 var(--hg-display);
+  letter-spacing:-.035em;
+  color:var(--hg-ink);
+}
+.hg-p-account.hg-page-checkout .hg-co-heading p {font-size:15px;color:var(--hg-muted)}
+.hg-p-account.hg-page-checkout .hg-co-block,
+.hg-p-account.hg-page-checkout .hg-co-sum {
+  border:1px solid var(--hg-line);
+  border-radius:10px;
+  background:#fff;
+  box-shadow:0 3px 14px #102f4509;
+}
+.hg-p-account.hg-page-checkout .hg-co-block h2 {font:650 22px/1.25 var(--hg-display);letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account.hg-page-checkout .hg-co-block h3 {font:650 18px/1.3 var(--hg-display);color:var(--hg-ink)}
+.hg-p-account.hg-page-checkout .hg-co-sum__hotel,
+.hg-p-account.hg-page-checkout .hg-co-sum__room {font-family:var(--hg-display);font-weight:650;letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account.hg-page-checkout .hg-co-sum__eyebrow {color:#9b5600;text-transform:uppercase;letter-spacing:.08em;font-size:14px}
+.hg-p-account.hg-page-checkout .hg-btn--cta {background:var(--hg-ink);border-color:var(--hg-ink);color:#fff}
+.hg-p-account.hg-page-checkout .hg-btn--cta:hover:not(:disabled) {background:#1a4a64;border-color:#1a4a64;color:#fff}
+.hg-p-account.hg-page-checkout .hg-btn,
+.hg-p-account.hg-page-checkout .hg-link {min-height:44px}
+.hg-p-account.hg-page-checkout .hg-co-step--current .hg-co-step__dot {background:var(--hg-amber);border-color:var(--hg-amber);color:var(--hg-ink)}
+.hg-p-account.hg-page-checkout .hg-co-step--done .hg-co-step__dot {background:var(--hg-ink);border-color:var(--hg-ink);color:#fff}
+.hg-p-account.hg-page-checkout .hg-co-field input,
+.hg-p-account.hg-page-checkout .hg-co-field textarea {min-height:44px;border-radius:10px;border-color:#102f4559;background:#fff;font-size:16px}
+.hg-p-account.hg-page-checkout .hg-co-field input:focus,
+.hg-p-account.hg-page-checkout .hg-co-field textarea:focus {border-color:var(--hg-ink);box-shadow:0 0 0 3px #ff9e4855;outline:none}
+.hg-p-account.hg-page-checkout .hg-co-optional,
+.hg-p-account.hg-page-checkout .hg-co-note-row small {font-size:14px;color:var(--hg-muted)}
+.hg-p-account.hg-page-checkout .hg-co-review {border-color:var(--hg-line);background:var(--hg-paper)}
+.hg-p-account.hg-page-checkout .hg-co-review h3 {color:var(--hg-ink)}
+.hg-p-account.hg-page-checkout .hg-co-review__ok {color:#1e7b4f}
+.hg-p-account.hg-page-checkout .hg-co-accept input {min-width:22px;min-height:22px}
+@media (max-width:767px) {
+  .hg-p-account.hg-page-checkout .hg-co-block h2 {font-size:20px}
+  .hg-p-account.hg-page-checkout .hg-co-after .hg-btn {width:100%}
+}
+
+/* =====================================================================
+   Chọn phòng & gói giá (HotelPublicDetail, #hd-rooms, root có .hg-p-account)
+   ===================================================================== */
+.hg-p-account #hd-rooms .hg-room {
+  min-width:0;
+  border:1px solid var(--hg-line);
+  border-radius:10px;
+  background:#fff;
+  box-shadow:0 3px 14px #102f4509;
+  overflow:hidden;
+}
+.hg-p-account #hd-rooms .hg-room h3 {font:650 22px/1.25 var(--hg-display);letter-spacing:-.02em;color:var(--hg-ink)}
+.hg-p-account #hd-rooms .hg-room__info,
+.hg-p-account #hd-rooms .hg-rate__terms,
+.hg-p-account #hd-rooms .hg-rate__price {min-width:0}
+.hg-p-account #hd-rooms .hg-room-chips li {min-height:28px;height:auto;padding:4px 10px;border-radius:999px;background:var(--hg-paper);font-size:14px}
+.hg-p-account #hd-rooms .hg-rate__price strong,
+.hg-p-account #hd-rooms .hg-rate__ref {font-family:var(--hg-display);font-weight:650;color:var(--hg-ink)}
+.hg-p-account #hd-rooms .hg-rate__cta .hg-btn--cta {background:var(--hg-ink);border-color:var(--hg-ink);color:#fff;min-height:44px}
+.hg-p-account #hd-rooms .hg-rate__cta .hg-btn--cta:hover:not(:disabled) {background:#1a4a64;border-color:#1a4a64}
+.hg-p-account #hd-rooms .hg-btn,
+.hg-p-account #hd-rooms .hg-link,
+.hg-p-account #hd-rooms .hg-rates__more {min-height:44px}
+.hg-p-account #hd-rooms .hg-rates__more {color:var(--hg-ink)}
+.hg-p-account #hd-rooms .hg-rate+.hg-rate {border-top:1px solid var(--hg-line)}
+@media (max-width:767px) {
+  .hg-p-account #hd-rooms .hg-room {grid-template-columns:minmax(0,1fr)}
+  .hg-p-account #hd-rooms .hg-rate {grid-template-columns:minmax(0,1fr);gap:var(--hg-space-3,12px)}
+  .hg-p-account #hd-rooms .hg-rates__head {display:none}
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hg-p-account * {transition-duration:.01ms !important}
+}

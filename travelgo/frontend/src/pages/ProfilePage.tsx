@@ -26,6 +26,7 @@ import { BookingService } from '../services/bookingService';
 import { useFavorites } from '../context/FavoritesContext';
 import { VIETNAM_PROVINCES } from '../constants/vietnamMapData';
 import { formatDateVN } from '../utils/formatters';
+import { PersonalCardPanel } from '../components/hugo-local-ai/PersonalCardPanel';
 
 type ProfileTab = 'posts' | 'map' | 'trips' | 'qa';
 
@@ -291,6 +292,8 @@ export const ProfilePage: React.FC = () => {
               </span>
               <ArrowRight className="h-4 w-4 text-slate-400" />
             </Link>
+
+            <PersonalCardPanel key={'card:' + user.id} defaultName={user.fullName || ''} defaultPhone={(user as any).phone?.trim() || ''} />
           </aside>
 
           {/* RIGHT MAIN AREA (Cover Banner + 4 Clean Tabs matching Gody Image 3) */}

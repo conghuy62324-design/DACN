@@ -7,14 +7,15 @@ import '../styles/hg-home.css';
 import {useAuth} from '../context/AuthContext';
 import {useHotelSearch} from '../components/hotels/useHotelSearch';
 import {readSearch,type SearchState} from '../utils/hotelSearchState';
-import {HomeHero,TravelCover,HERO_CREDIT} from '../components/home/HomeHero';
+import {HomeHero,TravelCover} from '../components/home/HomeHero';
 import {ServiceSearchTabs} from '../components/home/ServiceSearchTabs';
 import {OfferStrip} from '../components/home/OfferStrip';
 import {DestinationMosaic} from '../components/home/DestinationMosaic';
+import {useCatalogStays} from '../components/home/CatalogStay';
 import {FeaturedStays} from '../components/home/FeaturedStays';
 import {StayTypeStrip} from '../components/home/StayTypeStrip';
 import {ServiceLinks} from '../components/home/ServiceLinks';
-import {AiBanner} from '../components/home/AiBanner';
+import {HuGoStrip} from '../components/home/HuGoStrip';
 
 /** Trang chủ (general) và trang /hotels. Thứ tự section theo mục 4.12 của spec. */
 export function HotelLandingPage({general=false}:{general?:boolean}){
@@ -30,6 +31,8 @@ export function HotelLandingPage({general=false}:{general?:boolean}){
  useEffect(()=>setCriteria(location.state?.hotelDraft||readSearch(location.search)),[location.search]);
 
  const hotels=data?.items||[];
+ const useCatalog=!enabled || (!loading && !hotels.length);
+ const catalog=useCatalogStays(useCatalog,mode);
  const offers=hotels.filter((h:any)=>h.promotions?.length);
  const changeCriteria=(s:SearchState)=>{
   setCriteria(s);
@@ -38,25 +41,27 @@ export function HotelLandingPage({general=false}:{general?:boolean}){
 
  return (
   <div className="hg-scope hg-home">
-   {general?<TravelCover/>:<HomeHero general={false}/>}
+   {general?<TravelCover/>:<HomeHero/>}
    <div className="hg-container hg-search-wrap">
     <ServiceSearchTabs general={general} criteria={criteria} onCriteriaChange={changeCriteria} canUseAssistant={canUseAssistant}/>
-    <Link className="hg-search-credit" to="/photo-credits">{HERO_CREDIT}</Link>
    </div>
    {offers.length>0&&<OfferStrip offers={offers} criteria={criteria}/>}
    <DestinationMosaic criteria={criteria} mode={general?'guide':'hotels'}/>
    <FeaturedStays
     hotels={hotels}
-    loading={loading}
-    error={error}
-    refresh={refresh}
+    catalog={useCatalog ? catalog.items : undefined}
+    loading={useCatalog ? catalog.loading : loading}
+    error={useCatalog ? catalog.error : error}
+    refresh={useCatalog ? catalog.refresh : refresh}
     mode={mode}
     onModeChange={setMode}
     criteria={criteria}
    />
    <StayTypeStrip criteria={criteria}/>
-   {general&&<ServiceLinks/>}
-   <AiBanner canUseAssistant={canUseAssistant}/>
+   <div className="hg-travel-end">
+    {general&&<ServiceLinks/>}
+    <HuGoStrip home/>
+   </div>
   </div>
  );
 }

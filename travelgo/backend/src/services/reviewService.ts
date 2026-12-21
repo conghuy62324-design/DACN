@@ -1,4 +1,4 @@
-import { Transaction, UniqueConstraintError } from 'sequelize';
+import { Op, Transaction, UniqueConstraintError } from 'sequelize';
 import { ENV } from '../config/env.js';
 import { sequelize } from '../config/database.js';
 import { AuditLog, Booking, Place, Review, TelemetryConsent, User, BusinessMember } from '../models/index.js';
@@ -107,7 +107,7 @@ async function updatePlaceRating(place: Place, transaction: Transaction): Promis
       [sequelize.fn('COUNT', sequelize.col('id')), 'count'],
       [sequelize.fn('AVG', sequelize.col('rating')), 'average'],
     ],
-    where: { targetType: 'place', targetId: place.id, moderationStatus: 'PUBLISHED' },
+    where: { targetType: { [Op.in]: ['place', 'hotel', 'restaurant'] }, targetId: place.id, moderationStatus: 'PUBLISHED' },
     raw: true,
     transaction,
   }) as any;
@@ -133,7 +133,7 @@ export class ReviewService {
   static async listPublished(targetId: string) {
     const place=await new RegisteredCatalogService().details(targetId);
     const reviews = await Review.findAll({
-      where: { targetType: 'place', targetId, moderationStatus: 'PUBLISHED' },
+      where: { targetType: { [Op.in]: ['place', 'hotel', 'restaurant'] }, targetId, moderationStatus: 'PUBLISHED' },
       order: [['createdAt', 'DESC']],
     });
     return reviews.map((review) => ({...serialize(review),isDemo:place.isDemo}));

@@ -27,6 +27,7 @@ import travelMapRoutes from './travelMapRoutes.js';
 import paymentRoutes from './paymentRoutes.js';
 import uploadRoutes from './uploadRoutes.js';
 import directChatRoutes from './directChatRoutes.js';
+import hugoAiLocalRoutes from '../hugoAiLocal/routes.js';
 import { sequelize } from '../config/database.js';
 import {publicHotels,hotelMedia} from './hotelRoutes.js';
 import webFoundationRoutes from './webFoundationRoutes.js';
@@ -75,6 +76,7 @@ router.use('/travel-map', travelMapRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/uploads', uploadRoutes);
 router.use('/direct-chat', directChatRoutes);
+router.use('/ai-local', hugoAiLocalRoutes);
 
 export default router;
 

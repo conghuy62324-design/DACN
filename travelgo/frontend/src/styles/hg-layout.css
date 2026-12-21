@@ -1,0 +1,384 @@
+/* ============================================================================
+   HuGo — Lượt chỉnh BỐ CỤC + CĂN LỀ toàn web (T027 · polish).
+   Gom quy tắc chung: 1 khung nội dung, 1 thang khoảng cách, 1 thang chữ, hero danh mục sáng.
+   Nạp ngay TRƯỚC hg-theme-nhietdoi.css trong index.css. Các file CSS của từng trang được nạp SAU
+   file này (import trong component), nên nhiều chỗ phải tăng độ đặc hiệu (lặp class, vd .hg-cat.hg-collection)
+   thay vì dùng !important. Chỗ nào còn !important đều có ghi lý do.
+   ========================================================================== */
+
+/* ---------- 1. Khung nội dung & thang chung ---------- */
+:root {
+  --hg-container: 1192px;          /* header, hero, section, footer cùng một mép */
+  --hg-gutter: 24px;
+  --hg-section-y: 72px;            /* khoảng cách giữa các section */
+  --hg-section-gap: 72px;
+  --hg-h1: clamp(32px, 3.4vw, 48px);
+  --hg-h2: 32px;
+  --hg-h3: 18px;
+  --hg-display: var(--hg-font);
+}
+/* Chỉ áp cho web công khai (MainLayout .hg-app) — trang quản trị/đối tác giữ thang chữ bảng điều khiển */
+.hg-app {
+  /* chữ phụ tối thiểu 14px: các cỡ 12/13 cũ quy về 14 */
+  --hg-fs-12: 14px;
+  --hg-fs-13: 14px;
+  /* chữ phụ xám xanh theo chủ đề; chữ chính biển đậm */
+  --hg-muted: #4f6672;
+  --hg-text: #12303d;
+}
+@media (max-width: 640px) {
+  :root { --hg-gutter: 16px; --hg-section-y: 48px; --hg-section-gap: 48px; --hg-h2: 24px; }
+}
+/* Mọi .hg-container (kể cả trong vùng .hg-scope/.hg-cat có luật riêng) dùng chung một công thức */
+.hg-container,
+.hg-scope .hg-container,
+.hg-cat .hg-container { width: min(var(--hg-container), 100% - 2 * var(--hg-gutter)); margin-inline: auto; }
+/* Các vùng tự khai báo --hg-container riêng (journal, collection) → ép về cùng giá trị */
+.hg-journal, .hg-collection, .hg-stays-page, .hg-cat, .hg-scope,
+.hg-app:has(.hg-journal) > .hg-header { --hg-container: 1192px; }
+
+/* Chữ: chỉ một font; bỏ in nghiêng trang trí */
+body, button, input, select, textarea { font-family: var(--hg-font); }
+.hg-cover-story em, .hg-aif-sample, .hg-journal em { font-style: normal; }
+
+/* ---------- 2. Tiêu đề section & eyebrow thống nhất ---------- */
+.hg-scope .hg-section .hg-section-title,
+.hg-journal.hg-journal .hg-section-title,
+.hg-cat.hg-cat .hg-cat-h2 {
+  font: 700 var(--hg-h2)/1.25 var(--hg-font);
+  letter-spacing: -.025em;
+  color: var(--hgt-ink-text, #1e293b);
+  text-wrap: balance;
+}
+.hg-scope .hg-section-head { align-items: flex-end; margin-bottom: 24px; }
+.hg-scope .hg-section-sub { max-width: 60ch; font-size: 15px; }
+.hg-scope .hg-section-link { color: var(--hgt-ink-text, #1e293b); font-weight: 700; }
+.hg-scope .hg-section-link svg { color: var(--hgt-coral, #ef476f); }
+.hg-scope .hg-section-note { margin: 16px 0 0; font-size: 14px; color: var(--hg-muted); }
+/* nhịp section đều 72/48 ở trang chủ & /hotels */
+.hg-home .hg-section { padding-top: var(--hg-section-gap); }
+.hg-home .hg-featured { margin-top: var(--hg-section-gap); padding-block: 56px; }
+.hg-home .hg-featured.hg-section { padding-top: 56px; }
+@media (max-width: 640px) {
+  .hg-scope .hg-section-head { flex-direction: row; align-items: flex-end; flex-wrap: wrap; gap: 4px 16px; }
+  .hg-home .hg-featured, .hg-home .hg-featured.hg-section { padding-block: 40px; }
+}
+
+/* eyebrow: chữ nhỏ in hoa, một kiểu cho mọi trang */
+.hg-cat-eyebrow, .hg-cover-place, .hg-aif-eyebrow, .hg-eyebrow {
+  font-size: 14px !important; /* !important: hg-journal-tokens đặt --hg-fs-13 riêng theo vùng, ghi đè cả biến */
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.hg-cat.hg-cat .hg-cat-eyebrow svg { display: none; } /* icon tối màu trên nền tối tạo khoảng hở lệch lề */
+
+/* ---------- 3. Hero/đầu trang danh mục: sáng, tươi, thấp hơn ---------- */
+.hg-cat.hg-tours { --hg-backdrop: url('/images/travel/ha-long-1920.webp'); }
+.hg-cat.hg-transport { --hg-backdrop: url('/images/travel/da-nang-1920.webp'); }
+.hg-cat.hg-food { --hg-backdrop: url('/images/travel/hoi-an-1920.webp'); }
+.hg-cat.hg-p-explore { --hg-backdrop: url('/images/travel/sa-pa-1920.webp'); }
+.hg-cat.hg-p-blog { --hg-backdrop: url('/images/travel/quy-nhon-coast-1920.webp'); }
+.hg-cat.hg-credits { --hg-backdrop: url('/images/travel/nha-trang-1920.webp'); }
+.hg-cat.hg-collection .hg-cat-head {
+  position: relative;
+  isolation: isolate;
+  padding: 20px 0 64px;
+  background: var(--hgt-sea, #008090);
+  border: 0;
+}
+.hg-cat.hg-collection .hg-cat-head::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 55% 75% at 50% 50%, #0f172a66 0%, #0f172a00 72%), linear-gradient(180deg, #0f172a1a 0%, #0f172a26 45%, #0f172a73 100%),
+    var(--hg-backdrop, url('/images/travel/da-lat-lake-1920.webp')) center 55% / cover;
+}
+.hg-cat.hg-collection .hg-cat-head .hg-cat-breadcrumb { margin-bottom: 28px; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-eyebrow { margin: 0 0 10px; color: var(--hgt-sun-soft, #ffd166); }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-h1 {
+  margin: 0;
+  max-width: 18ch;
+  font: 700 var(--hg-h1)/1.15 var(--hg-font);
+  letter-spacing: -.035em;
+  color: #fff;
+  text-shadow: 0 2px 16px #0f172a8c, 0 1px 3px #0f172a59;
+}
+.hg-cat.hg-collection .hg-cat-head .hg-cat-lead {
+  max-width: 56ch;
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 1.55;
+  color: #f1fbfb;
+  text-shadow: 0 1px 10px #0f172acc;
+}
+.hg-cat.hg-collection .hg-cat-head .hg-cat-head__row { align-items: flex-end; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-head__actions .hg-cat-btn { box-shadow: 0 8px 20px #0f172a26; }
+.hg-cat.hg-collection .hg-cat-head + .hg-cat-main { margin-top: -32px; }
+@media (max-width: 767px) {
+  .hg-cat.hg-collection .hg-cat-head { padding: 12px 0 52px; }
+  .hg-cat.hg-collection .hg-cat-head::before {
+    background: radial-gradient(ellipse 55% 75% at 50% 50%, #0f172a66 0%, #0f172a00 72%), linear-gradient(180deg, #0f172a1a 0%, #0f172a26 45%, #0f172a73 100%),
+      var(--hg-backdrop, url('/images/travel/da-lat-lake-960.webp')) center / cover;
+  }
+  .hg-cat.hg-collection .hg-cat-head .hg-cat-breadcrumb { margin-bottom: 16px; }
+  .hg-cat.hg-collection .hg-cat-head .hg-cat-lead { font-size: 15px; }
+}
+
+/* thanh kết quả: tiêu đề trái, số lượng phải, cùng đường chân chữ */
+.hg-cat.hg-cat .hg-cat-resultbar { align-items: baseline; margin: 48px 0 20px; }
+.hg-cat.hg-cat .hg-cat-count { font-size: 15px; font-weight: 600; color: var(--hg-muted); }
+
+/* ---------- 4. Thẻ dịch vụ: thoáng, cao bằng nhau, nút dồn đáy ---------- */
+.hg-cat.hg-cat .hg-cat-grid { gap: 28px 24px; align-items: stretch; }
+.hg-cat.hg-cat .hg-cat-card { border-radius: 16px; border-color: #0f172a14; box-shadow: 0 6px 22px #0f172a0f; }
+.hg-cat.hg-cat .hg-cat-card:hover { box-shadow: 0 16px 36px #0f172a1f; border-color: #0f172a24; }
+.hg-cat.hg-cat .hg-cat-card__media { aspect-ratio: 4 / 3; }
+.hg-cat.hg-cat .hg-cat-card__body { gap: 6px; padding: 18px 18px 8px; }
+.hg-cat.hg-cat .hg-cat-card__title { font-size: var(--hg-h3); line-height: 1.35; }
+.hg-cat.hg-cat .hg-cat-card__title a { color: var(--hgt-ink-text, #1e293b); }
+.hg-cat.hg-cat .hg-cat-card__meta { font-size: 14px; color: var(--hg-muted); }
+.hg-cat.hg-cat .hg-cat-card__text { -webkit-line-clamp: 2; font-size: 14px; }
+/* tối đa 2 nhãn trên thẻ; bỏ danh sách điểm nhấn / tóm tắt lịch trình chen chúc */
+.hg-cat.hg-cat .hg-cat-card__tags > :nth-child(n + 3),
+.hg-cat.hg-cat .hg-cat-card__badges > :nth-child(n + 3),
+.hg-cat.hg-cat .hg-cat-card .hg-cat-checks,
+.hg-cat.hg-cat .hg-cat-card .hg-cat-card__why { display: none; }
+.hg-cat.hg-cat .hg-cat-card__tags { margin-top: 4px; }
+.hg-cat.hg-cat .hg-cat-card__tags .hg-cat-tag { font-size: 14px; }
+.hg-cat.hg-cat .hg-cat-badge { height: 28px; padding: 0 10px; border-radius: 999px; font-size: 14px; }
+.hg-cat.hg-cat .hg-cat-badge--dark { background: var(--hgt-sea, #008090); }
+/* chân thẻ: giá trái, nút phải, luôn ở đáy */
+.hg-cat.hg-cat .hg-cat-card__foot {
+  margin-top: auto;
+  align-items: center;
+  padding: 14px 18px 18px;
+  border-top: 1px solid #0f172a12;
+}
+.hg-cat.hg-cat .hg-cat-price__label { font-size: 14px; }
+.hg-cat.hg-cat .hg-cat-price__value { font-size: 20px; color: var(--hgt-coral-hover, #c22a53); }
+.hg-cat.hg-cat .hg-cat-price__value small { font-size: 14px; }
+.hg-cat.hg-cat .hg-cat-price__note { display: none; } /* "đơn vị chưa xác minh" lặp ở mọi thẻ */
+.hg-cat.hg-cat .hg-cat-card__actions .hg-cat-btn--primary,
+.hg-cat.hg-cat .hg-cat-card__actions .hg-cat-btn--outline:last-child { background: var(--hgt-coral, #ef476f); border-color: var(--hgt-coral, #ef476f); color: #fff; }
+.hg-cat.hg-cat .hg-cat-card__actions .hg-cat-btn--primary:hover,
+.hg-cat.hg-cat .hg-cat-card__actions .hg-cat-btn--outline:last-child:hover { background: var(--hgt-coral-hover, #d93a61); border-color: var(--hgt-coral-hover, #d93a61); }
+/* nút "Hỏi HuGo" trên thẻ: dạng link nhỏ, không tranh với 2 nút chính */
+.hg-cat.hg-cat .hg-cat-ai {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 700 14px/1 var(--hg-font);
+  color: var(--hgt-teal-ink, #007a7a);
+  cursor: pointer;
+}
+.hg-cat.hg-cat .hg-cat-ai .hg-ai-glyph { color: var(--hgt-coral, #ef476f); }
+
+/* Thẻ vé dạng hàng */
+.hg-cat.hg-cat .hg-cat-row { border-radius: 16px; border-color: #0f172a14; box-shadow: 0 6px 22px #0f172a0f; }
+
+/* Bảng lọc: một khối trắng, bo 16 */
+.hg-cat.hg-collection .hg-cat-panel,
+.hg-cat.hg-collection .hg-cat-head + .hg-cat-main > :first-child:not(.hg-cat-panel, .hg-cat-credits) { border-radius: 16px; }
+.hg-cat.hg-cat .hg-cat-note { font-size: 14px; }
+
+/* ---------- 5. Lưới điểm đến: nhịp đều, không lỗ hổng ---------- */
+.hg-scope .hg-mosaic {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: clamp(200px, 19vw, 280px);
+  gap: 16px;
+}
+.hg-scope .hg-mosaic > .hg-tile { grid-area: auto; border-radius: 14px; }
+/* hàng cuối thiếu ô → ô cuối giãn cho kín hàng */
+.hg-scope .hg-mosaic > .hg-tile:last-child:nth-child(4n + 3) { grid-column: span 2; }
+.hg-scope .hg-mosaic > .hg-tile:last-child:nth-child(4n + 2) { grid-column: span 3; }
+.hg-scope .hg-mosaic > .hg-tile:last-child:nth-child(4n + 1) { grid-column: 1 / -1; }
+.hg-scope .hg-tile-text > b { font: 700 22px/1.25 var(--hg-font); letter-spacing: -.02em; }
+.hg-scope .hg-tile-text > small { font-size: 14px; }
+@media (max-width: 1023px) {
+  .hg-scope .hg-mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 200px; }
+  .hg-scope .hg-mosaic > .hg-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .hg-scope .hg-mosaic > .hg-tile:last-child:nth-child(4n + 2) { grid-column: auto; }
+}
+@media (max-width: 640px) {
+  .hg-scope .hg-mosaic { grid-auto-rows: 168px; gap: 10px; }
+  .hg-scope .hg-tile-text > b { font-size: 19px; }
+}
+
+/* ---------- 6. Hero /hotels: ảnh rõ, lớp phủ nhẹ ngả xanh ngọc ---------- */
+.hg-stays-page .hg-hero { height: 400px; }
+.hg-stays-page.hg-stays-page .hg-hero-shade { background: radial-gradient(ellipse 55% 75% at 50% 50%, #0f172a66 0%, #0f172a00 72%), linear-gradient(180deg, #0f172a1a 0%, #0f172a26 45%, #0f172a73 100%); }
+.hg-stays-page .hg-hero-content { padding-top: 72px; }
+.hg-stays-page .hg-hero-content h1 { font: 700 var(--hg-h1)/1.15 var(--hg-font); letter-spacing: -.035em; max-width: 16ch; }
+.hg-stays-page .hg-hero-content p { font-size: 17px; max-width: 48ch; }
+.hg-hero-credit, .hg-search-credit { display: none; } /* ghi nguồn ảnh chỉ ở /photo-credits */
+@media (max-width: 767px) {
+  .hg-stays-page .hg-hero { height: 320px; }
+  .hg-stays-page .hg-hero-content { padding-top: 40px; }
+}
+
+/* ---------- 7. Trang chủ: tinh chỉnh nhỏ ---------- */
+.hg-journal .hg-aif-title em { background: none; }
+.hg-journal .hg-cover-story em { font-weight: 700; color: var(--hgt-sun, #ffb627); }
+.hg-home .hg-ai-banner { margin-block: 48px 72px; border-radius: 20px; }
+.hg-aif { margin-block: var(--hg-section-gap) 0; }
+@media (max-width: 640px) { .hg-home .hg-ai-banner { margin-block: 32px 48px; } }
+
+/* ---------- 8. Trang chi tiết: do hg-layout-detail.css (agent 2) phụ trách ---------- */
+.hg-safety-offline-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 16px; font-weight: 700; color: var(--hgt-coral-hover, #c22a53); }
+
+/* ---------- 9. Footer ---------- */
+.hg-footer { padding-top: 56px; }
+.hg-footer .hg-footer-intro { max-width: 34ch; }
+
+/* ---------- 10. Đoạn văn: dòng không quá dài ---------- */
+.hg-scope p, .hg-cat p { text-wrap: pretty; }
+.hg-cat.hg-cat .hg-cat-prose, .hg-cat.hg-cat .hg-cat-article p { max-width: 68ch; }
+/* lý do gợi ý dạng hộp chữ đã ẩn; lý do cá nhân hoá vẫn hiện bằng nhãn .hg-cat-card__tags */
+
+/* ============================================================================
+   11. CÂN ĐỐI HAI BÊN (điều chỉnh của người dùng): header 3 vùng, hero & tiêu đề section căn giữa,
+   "Xem tất cả" giữa dưới lưới, hàng cuối lưới thẻ căn giữa. Trang quản lý giữ căn trái.
+   ========================================================================== */
+/* Header: logo trái — menu giữa trang — nút phải */
+@media (min-width: 1024px) {
+  .hg-header .hg-header-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+  }
+  .hg-header .hg-header-inner > .hg-logo { justify-self: start; }
+  .hg-header .hg-header-inner > .hg-nav { justify-self: center; align-self: stretch; }
+  .hg-header .hg-header-inner > .hg-header-actions { justify-self: end; margin-left: 0; }
+}
+
+/* Hero trang chủ: câu chuyện căn giữa, điều khiển slide giữa phía dưới */
+.hg-journal .hg-cover .hg-cover-inner {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 20px;
+  text-align: center;
+  padding-block: clamp(128px, 10vw, 160px) 156px;
+}
+.hg-journal .hg-cover .hg-cover-story { display: flex; flex-direction: column; align-items: center; }
+.hg-journal .hg-cover .hg-cover-place { justify-content: center; }
+.hg-journal .hg-cover .hg-cover-place::after { content: ''; width: 40px; height: 2px; background: var(--hgt-sun, #ffb627); }
+.hg-journal .hg-cover .hg-cover-story h1 { margin: 16px 0 12px; font-size: clamp(44px, 5vw, 76px); }
+.hg-journal .hg-cover .hg-cover-story p { max-width: 44ch; margin: 0 auto; }
+.hg-journal .hg-cover .hg-cover-controls { align-self: center; }
+.hg-journal .hg-cover::after {
+  background: radial-gradient(ellipse 55% 75% at 50% 50%, #0f172a66 0%, #0f172a00 72%), linear-gradient(180deg, #0f172a1a 0%, #0f172a26 45%, #0f172a73 100%);
+}
+/* Tab dịch vụ căn giữa ngay trên ô tìm kiếm; ô tìm kiếm bo đều */
+.hg-journal .hg-search-card .hg-tabs { justify-content: center; }
+.hg-journal .hg-search-card .hg-search-panel { border-radius: 16px; }
+@media (max-width: 767px) {
+  .hg-journal .hg-cover .hg-cover-inner { padding-block: 96px 112px; gap: 12px; }
+  .hg-journal .hg-cover .hg-cover-story h1 { font-size: clamp(38px, 11vw, 52px); }
+  .hg-journal .hg-cover .hg-cover-place::before, .hg-journal .hg-cover .hg-cover-place::after { width: 20px; }
+}
+
+/* Hero /hotels: căn giữa */
+.hg-stays-page .hg-hero-content { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.hg-stays-page .hg-hero-content h1, .hg-stays-page .hg-hero-content p { margin-inline: auto; }
+.hg-stays-page.hg-stays-page .hg-hero-shade { background: radial-gradient(ellipse 55% 75% at 50% 50%, #0f172a66 0%, #0f172a00 72%), linear-gradient(180deg, #0f172a1a 0%, #0f172a26 45%, #0f172a73 100%); }
+
+/* Hero danh mục: căn giữa, nút phụ xuống dưới mô tả */
+.hg-cat.hg-collection .hg-cat-head > .hg-container { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-breadcrumb { justify-content: center; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-head__row { flex-direction: column; align-items: center; gap: 20px; width: 100%; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-head__text { flex: none; display: flex; flex-direction: column; align-items: center; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-h1 { max-width: 22ch; margin-inline: auto; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-lead { margin-inline: auto; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-head__actions { justify-content: center; }
+.hg-cat.hg-collection .hg-cat-head::before {
+  background: radial-gradient(ellipse 55% 75% at 50% 50%, #0f172a66 0%, #0f172a00 72%), linear-gradient(180deg, #0f172a1a 0%, #0f172a26 45%, #0f172a73 100%),
+    var(--hg-backdrop, url('/images/travel/da-lat-lake-1920.webp')) center 55% / cover;
+}
+/* Tab loại (vé / khám phá) căn giữa */
+.hg-cat.hg-collection .hg-cat-main > .hg-cat-tabs { justify-content: center; }
+
+/* Tiêu đề section: căn giữa; "Xem tất cả" chuyển xuống giữa dưới lưới */
+.hg-scope .hg-section-head { display: contents; }
+.hg-scope :has(> .hg-section-head) { display: flex; flex-direction: column; }
+.hg-scope .hg-section-head-text { align-self: center; max-width: 720px; margin-bottom: 28px; text-align: center; }
+.hg-scope .hg-section-link { order: 99; align-self: center; margin-top: 24px; min-height: 48px; padding: 0 24px; border: 1.5px solid #0f172a33; border-radius: 999px; }
+.hg-scope .hg-section-link:hover { background: #e0f4f4; text-decoration: none !important; } /* !important: hg-home.css gạch chân link bằng !important */
+.hg-scope .hg-section-note { order: 98; text-align: center; }
+.hg-scope .hg-pills { justify-content: center; }
+.hg-scope .hg-dest-more { justify-content: center; }
+.hg-scope .hg-carousel { width: 100%; }
+
+/* Thanh kết quả danh mục: tiêu đề giữa, số lượng ngay dưới */
+.hg-cat.hg-cat .hg-cat-resultbar { flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+
+/* Lưới thẻ dịch vụ: hàng cuối thiếu ô thì căn giữa */
+.hg-cat.hg-cat .hg-cat-grid { display: flex; flex-wrap: wrap; justify-content: center; }
+.hg-cat.hg-cat .hg-cat-grid > * { flex: 0 1 calc((100% - 48px) / 3); min-width: 0; }
+.hg-cat.hg-cat .hg-cat-grid > :is([data-testid=explore-empty], .hg-cat-state) { flex-basis: 100%; }
+@media (max-width: 1023px) { .hg-cat.hg-cat .hg-cat-grid > * { flex-basis: calc((100% - 24px) / 2); } }
+@media (max-width: 640px) { .hg-cat.hg-cat .hg-cat-grid > * { flex-basis: 100%; } }
+.hg-cat.hg-cat .hg-cat-grid--2 > * { flex-basis: calc((100% - 24px) / 2); }
+@media (max-width: 640px) { .hg-cat.hg-cat .hg-cat-grid--2 > * { flex-basis: 100%; } }
+
+/* Tiêu đề hero 1 hàng ở desktop/tablet (phần nhấn vẫn vàng, cùng hàng); điện thoại mới xuống dòng tự nhiên */
+.hg-journal .hg-cover .hg-cover-story { width: 100%; }
+.hg-journal .hg-cover .hg-cover-story h1 { width: 100%; font-size: clamp(40px, 5.2vw, 72px); line-height: 1.1; white-space: nowrap; text-align: center; }
+.hg-journal .hg-cover .hg-cover-story h1 em { display: inline; color: var(--hgt-sun, #ffb627); }
+.hg-journal .hg-cover .hg-cover-story h1 em span { color: inherit; }
+.hg-cat.hg-collection .hg-cat-head .hg-cat-h1 { max-width: none; white-space: nowrap; }
+@media (max-width: 767px) {
+  .hg-journal .hg-cover .hg-cover-story h1,
+  .hg-cat.hg-collection .hg-cat-head .hg-cat-h1 { white-space: normal; text-wrap: balance; }
+}
+.hg-stays-page .hg-hero-content h1 { max-width: none; white-space: nowrap; }
+@media (max-width: 1023px) { .hg-stays-page .hg-hero-content h1 { white-space: normal; text-wrap: balance; } }
+/* điểm đánh giá trên thẻ: chữ 14px (RatingBadge dùng text-xs 12px của Tailwind) */
+.hg-cat.hg-cat .hg-cat-rating :is(span, b) { font-size: 14px; }
+
+/* ---------- 12. Banner động trang chủ (crossfade + Ken Burns + thanh tiến trình) ---------- */
+.hg-cover .hg-cover-slide { position: absolute; inset: 0; z-index: -1; overflow: hidden; opacity: 0; transition: opacity 1.2s ease; }
+.hg-cover .hg-cover-slide.is-active { opacity: 1; }
+.hg-cover .hg-cover-slide .hg-cover-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; transform: scale(1); transition: transform 0s linear 1.3s; will-change: transform; }
+.hg-cover .hg-cover-slide.is-active .hg-cover-image { transform: scale(1.06); transition: transform 7.5s ease-out; }
+.hg-cover .hg-cover-story { animation: hg-cover-in .9s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes hg-cover-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.hg-cover .hg-cover-track { position: relative; overflow: hidden; border-radius: 2px; }
+.hg-cover .hg-cover-track i.is-timed { width: 0; animation-name: hg-cover-progress; animation-timing-function: linear; animation-fill-mode: forwards; }
+@keyframes hg-cover-progress { from { width: 0; } to { width: 100%; } }
+.hg-cover .hg-cover-controls .hg-cover-pause { border-color: #ffffff59; }
+.hg-cover.is-still .hg-cover-slide,
+.hg-cover.is-still .hg-cover-slide .hg-cover-image { transition: none; transform: none; }
+.hg-cover.is-still .hg-cover-story { animation: none; }
+/* Giảm chuyển động: giữ mờ dần giữa các ảnh (chỉ đổi độ trong, không di chuyển), bỏ phóng ảnh và trượt chữ */
+@media (prefers-reduced-motion: reduce) {
+  .hg-cover .hg-cover-slide .hg-cover-image { transition: none !important; transform: none !important; }
+  .hg-cover .hg-cover-story { animation: hg-cover-fade .9s ease both; }
+}
+@keyframes hg-cover-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 767px) {
+  /* chừa chỗ cho tab dịch vụ chồng lên đáy hero, tránh đè nút chuyển ảnh */
+  .hg-journal .hg-cover .hg-cover-inner { padding-block: 92px 150px; }
+  .hg-journal .hg-cover .hg-cover-story p { min-height: 0; }
+}
+
+/* ---------- 13. Khung chat AI (không đụng nút mở .hg-chat-launch — agent 3) ---------- */
+@media (min-width: 640px) {
+  /* khung chat nằm dưới header, không che menu/nút đăng nhập */
+  .hg-conversation { height: min(700px, 100dvh - var(--hg-header-h, 64px) - 40px); border-radius: 20px; }
+  .hg-conversation .hg-chat-head { padding-left: 20px; }
+}
+.hg-conversation .hg-chat-head h2 { font-weight: 700; }
+/* nút nền xanh than cũ (slate-900) trong khung chat → biển đậm theo chủ đề */
+.hg-conversation .bg-slate-900 { background-color: var(--hgt-ink-text, #1e293b); }
+/* chữ nhỏ trên ảnh sáng: bóng chữ để đủ tương phản (ảnh không còn phủ xanh than) */
+.hg-cat.hg-collection .hg-cat-head :is(.hg-cat-breadcrumb, .hg-cat-eyebrow),
+.hg-tp-eyebrow, .hg-ha-eyebrow, .hg-journal .hg-cover :is(.hg-cover-place, .hg-cover-story p, .hg-cover-controls),
+.hg-stays-page .hg-hero-content p { text-shadow: 0 1px 8px #0f172ad9, 0 0 2px #0f172a99; }
+.hg-journal .hg-cover .hg-cover-story h1 { text-shadow: 0 2px 18px #0f172a8c, 0 1px 3px #0f172a66; }

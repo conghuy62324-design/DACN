@@ -1,7 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
-import { ChevronDown, ChevronUp, MapPin, Car, Ship, Plane, Plus } from 'lucide-react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { addPin, createMap, fitTo, type Map as MapLibreMap, type Marker as MapLibreMarker } from '../maps/baseMap';
+import { drawRoutes, type RoutePath } from '../itinerary/drawRoutes';
+import { LangContext, initialLang } from '../hugo-local-ai/i18n';
+import type { Position, Target } from '../hugo-local-ai/client';
+import { ChevronDown, ChevronUp, MapPin, Navigation, Car, Ship, Plane, Plus } from 'lucide-react';
 import { Place } from '../../types';
+
+const TurnByTurnMapView = React.lazy(() => import('../hugo-local-ai/MapView'));
 
 export interface RichScheduleSlot {
   time: string;
@@ -127,11 +132,13 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
   const [activeDay, setActiveDay] = useState<number | 'all'>('all');
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [navModal, setNavModal] = useState<{ origin: Position | null; originLabel?: string; target: Target } | null>(null);
+  const [navLang] = useState(initialLang);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef<Record<string, L.Marker>>({});
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const routeCleanupRef = useRef<(() => void) | null>(null);
+  const markersRef = useRef<Record<string, MapLibreMarker>>({});
 
   // Resolve every schedule stop with real coordinates & thumbnails matched from suggestedPlaces or deterministic offsets around destination
   const resolvedDays = useMemo<ResolvedDay[]>(() => {
@@ -272,74 +279,56 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
     [resolvedDays, activeDay]
   );
 
-  // Init Leaflet map once
+  // Init MapLibre offline Vietnam vector map once
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
-    const map = L.map(mapContainerRef.current, {
-      center: [16.0544, 108.2022],
-      zoom: 12,
-      zoomControl: true,
-      scrollWheelZoom: false,
-    });
-    L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19,
-    }).addTo(map);
-    layerRef.current = L.layerGroup().addTo(map);
+    const map = createMap(mapContainerRef.current, { lat: 16.0544, lon: 108.2022 }, 12);
     mapRef.current = map;
 
     return () => {
+      routeCleanupRef.current?.();
+      routeCleanupRef.current = null;
+      Object.values(markersRef.current).forEach((m) => m.remove());
+      markersRef.current = {};
       map.remove();
       mapRef.current = null;
-      layerRef.current = null;
-      markersRef.current = {};
     };
   }, []);
 
-  // Draw color-coded Day.Stop pins & polylines
+  // Draw color-coded Day.Stop pins & real road polylines
   useEffect(() => {
     const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!map || !layer) return;
+    if (!map) return;
 
-    layer.clearLayers();
+    routeCleanupRef.current?.();
+    routeCleanupRef.current = null;
+    Object.values(markersRef.current).forEach((m) => m.remove());
     markersRef.current = {};
 
     const bounds: [number, number][] = [];
+    const routePaths: RoutePath[] = [];
 
     visibleDays.forEach((day) => {
-      // Draw routes segment by segment (solid road vs dashed ferry/cable/island)
-      for (let i = 1; i < day.stops.length; i++) {
-        const a = day.stops[i - 1];
-        const b = day.stops[i];
-        L.polyline(
-          [
-            [a.lat, a.lng],
-            [b.lat, b.lng],
-          ],
-          {
-            color: day.color,
-            weight: 3.5,
-            opacity: 0.85,
-            dashArray: b.isWaterOrFar ? '7, 7' : undefined,
-          }
-        ).addTo(layer);
+      if (day.stops.length >= 2) {
+        routePaths.push({
+          id: `tour-split-day-${day.day}`,
+          color: day.color,
+          coords: day.stops.map((s) => [s.lat, s.lng] as [number, number]),
+          width: 4,
+        });
       }
 
       // Draw numbered circular badges ("1.1", "1.2", "2.1"...)
       day.stops.forEach((stop) => {
         const isSelected = selectedStopId === stop.id;
         const size = isSelected ? 36 : 30;
-        const icon = L.divIcon({
-          className: 'gody-stop-pin',
-          html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${day.color};color:#fff;border:${isSelected ? '3px solid #0f172a' : '2.5px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isSelected ? '12px' : '11px'};letter-spacing:-0.02em;">${stop.code}</div>`,
-          iconSize: [size, size],
-          iconAnchor: [size / 2, size / 2],
-          popupAnchor: [0, -size / 2 - 4],
-        });
+        const pinEl = document.createElement('div');
+        pinEl.className = 'gody-stop-pin';
+        pinEl.textContent = stop.code;
+        pinEl.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${day.color};color:#fff;border:${isSelected ? '3px solid #0f172a' : '2.5px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.35);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${isSelected ? '12px' : '11px'};letter-spacing:-0.02em;cursor:pointer;`;
 
-        const marker = L.marker([stop.lat, stop.lng], { icon }).addTo(layer);
-        marker.bindPopup(`
+        const popupEl = document.createElement('div');
+        popupEl.innerHTML = `
           <div style="min-width:210px;max-width:250px;font-family:inherit;">
             ${stop.image ? `<img src="${escapeHtml(stop.image)}" alt="" style="width:100%;height:96px;object-fit:cover;border-radius:8px;margin-bottom:8px;" />` : ''}
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
@@ -350,10 +339,11 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
             <div style="font-size:12px;color:#475569;line-height:1.45;margin-bottom:6px;">${escapeHtml(stop.detail)}</div>
             ${stop.placeId ? `<a href="/places/${stop.placeId}" style="display:inline-block;padding:4px 10px;border-radius:6px;background:#0f172a;color:#fff;font-size:12px;font-weight:600;text-decoration:none;">Xem địa điểm →</a>` : ''}
           </div>
-        `);
+        `;
 
-        marker.on('click', () => {
-          setSelectedStopId(stop.id);
+        const marker = addPin(map, stop.lat, stop.lng, pinEl, {
+          popup: popupEl,
+          onClick: () => setSelectedStopId(stop.id),
         });
 
         markersRef.current[stop.id] = marker;
@@ -361,11 +351,20 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
       });
     });
 
-    if (bounds.length === 1) {
-      map.setView(bounds[0], 14);
-    } else if (bounds.length > 1) {
-      map.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 14 });
+    if (routePaths.length > 0) {
+      routeCleanupRef.current = drawRoutes(map, routePaths);
     }
+
+    if (bounds.length === 1) {
+      map.jumpTo({ center: [bounds[0][1], bounds[0][0]], zoom: 13 });
+    } else if (bounds.length > 1) {
+      fitTo(map, bounds, 36, 14);
+    }
+
+    return () => {
+      routeCleanupRef.current?.();
+      routeCleanupRef.current = null;
+    };
   }, [visibleDays, selectedStopId]);
 
   // Focus selected stop
@@ -374,8 +373,9 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
     if (!map || !selectedStopId) return;
     const stop = visibleDays.flatMap((d) => d.stops).find((s) => s.id === selectedStopId);
     if (!stop) return;
-    map.flyTo([stop.lat, stop.lng], 14, { duration: 0.75 });
-    markersRef.current[stop.id]?.openPopup();
+    map.flyTo({ center: [stop.lng, stop.lat], zoom: 13, duration: 750 });
+    const marker = markersRef.current[stop.id];
+    if (marker && !marker.getPopup()?.isOpen()) marker.togglePopup();
   }, [selectedStopId, visibleDays]);
 
   return (
@@ -529,11 +529,12 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
                 {!isCollapsed && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {day.stops.map((stop, idx) => {
+                      const prevStop = idx > 0 ? day.stops[idx - 1] : null;
                       const active = selectedStopId === stop.id;
                       return (
                         <React.Fragment key={stop.id}>
                           {idx > 0 && stop.distFromPrevKm !== undefined && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 26, margin: '2px 0' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingLeft: 26, margin: '2px 0' }}>
                               <div style={{ width: 2, height: 22, background: `${day.color}44`, borderRadius: 2 }} />
                               <span
                                 style={{
@@ -551,6 +552,34 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
                                 {stop.isWaterOrFar ? <Ship size={12} /> : <Car size={12} />}
                                 ~{stop.distFromPrevKm} km · {stop.minsFromPrev} phút
                               </span>
+                              {prevStop && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setNavModal({
+                                      origin: { lat: prevStop.lat, lon: prevStop.lng },
+                                      originLabel: prevStop.title,
+                                      target: { ten: stop.title, lat: stop.lat, lon: stop.lng },
+                                    })
+                                  }
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#083B63',
+                                    background: '#fff',
+                                    border: '1px solid rgba(8,59,99,0.22)',
+                                    borderRadius: 999,
+                                    padding: '2px 10px',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <Navigation size={11} color="#F25C05" />
+                                  Chỉ đường chặng này
+                                </button>
+                              )}
                             </div>
                           )}
 
@@ -633,11 +662,40 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
                               <p style={{ margin: 0, fontSize: 12.5, color: '#475569', lineHeight: 1.5 }}>
                                 {stop.detail}
                               </p>
-                              {stop.location && (
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 5, fontSize: 11.5, color: '#0f766e', fontWeight: 600 }}>
-                                  <MapPin size={12} /> {stop.location}
-                                </div>
-                              )}
+                              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 6 }}>
+                                {stop.location && (
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#083B63', fontWeight: 600 }}>
+                                    <MapPin size={12} color="#F25C05" /> {stop.location}
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setNavModal({
+                                      origin: prevStop ? { lat: prevStop.lat, lon: prevStop.lng } : null,
+                                      originLabel: prevStop ? prevStop.title : undefined,
+                                      target: { ten: stop.title, lat: stop.lat, lon: stop.lng },
+                                    });
+                                  }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '3px 10px',
+                                    borderRadius: 8,
+                                    border: '1px solid #FDBA74',
+                                    background: '#FFF7ED',
+                                    color: '#EA580C',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <Navigation size={11} />
+                                  Chỉ đường tới đây
+                                </button>
+                              </div>
                             </div>
                           </div>
                         </React.Fragment>
@@ -660,7 +718,7 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
               position: 'absolute',
               bottom: 14,
               left: 14,
-              zIndex: 400,
+              zIndex: 10,
               background: 'rgba(255,255,255,0.95)',
               backdropFilter: 'blur(4px)',
               border: '1px solid #e2e8f0',
@@ -690,6 +748,22 @@ export const GodyItinerarySplitView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {/* Modal Dẫn đường từng bước tích hợp cho Tour / Chuyến đi đã lưu */}
+      {navModal && (
+        <LangContext.Provider value={navLang}>
+          <Suspense fallback={null}>
+            <TurnByTurnMapView
+              position={navModal.origin}
+              originLabel={navModal.originLabel}
+              target={navModal.target}
+              onPick={(pt) => setNavModal((prev) => (prev ? { ...prev, origin: pt, originLabel: undefined } : null))}
+              onMove={(pt) => setNavModal((prev) => (prev ? { ...prev, origin: pt } : null))}
+              onClose={() => setNavModal(null)}
+            />
+          </Suspense>
+        </LangContext.Provider>
+      )}
     </div>
   );
 };

@@ -346,12 +346,12 @@ export const MyTravelMapPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Top-right Export & Share buttons (Exact Gody Image 4!) */}
+          {/* Top-right Export & Share buttons */}
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleDownloadPng}
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#F25C05] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#D94E00] cursor-pointer"
             >
               <Download className="h-4 w-4" />
               Tải map
@@ -359,7 +359,7 @@ export const MyTravelMapPage: React.FC = () => {
             <button
               type="button"
               onClick={handleShare}
-              className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#083B63] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#062C4A] cursor-pointer"
             >
               <Share2 className="h-4 w-4" />
               Chia sẻ

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
+import { addPin, createMap, fitTo, type Map as MapLibreMap, type Marker as MapLibreMarker } from '../maps/baseMap';
+import { drawRoutes } from '../itinerary/drawRoutes';
 import { MapPin, Compass, Utensils, Bed, ExternalLink } from 'lucide-react';
 import { Place } from '../../types';
 import { formatCurrencyVND } from '../../utils/formatters';
@@ -30,9 +31,8 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
 }) => {
   const [filter, setFilter] = useState<FilterCat>('all');
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef<Record<string, L.Marker>>({});
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const markersRef = useRef<Record<string, MapLibreMarker>>({});
 
   const validPlaces = useMemo(
     () =>
@@ -62,55 +62,41 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
     [validPlaces]
   );
 
-  // Initialize Leaflet map once
+  // Initialize MapLibre offline Vietnam vector map once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    const map = L.map(containerRef.current, {
-      center: [16.0544, 108.2022],
-      zoom: 12,
-      zoomControl: true,
-      scrollWheelZoom: false,
-    });
-
-    L.tileLayer('https://a.tile.openstreetmap.de/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(map);
-
-    layerRef.current = L.layerGroup().addTo(map);
+    const map = createMap(containerRef.current, { lat: 16.0544, lon: 108.2022 }, 12);
     mapRef.current = map;
 
     return () => {
+      Object.values(markersRef.current).forEach((m) => m.remove());
+      markersRef.current = {};
       map.remove();
       mapRef.current = null;
-      layerRef.current = null;
-      markersRef.current = {};
     };
   }, []);
 
-  // Render markers + route polyline
+  // Render markers + real road polyline
   useEffect(() => {
     const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!map || !layer) return;
+    if (!map) return;
 
-    layer.clearLayers();
+    Object.values(markersRef.current).forEach((m) => m.remove());
     markersRef.current = {};
 
     if (!visiblePlaces.length) return;
 
-    // Draw dashed itinerary route connecting attractions
+    let stopRoutes: (() => void) | undefined;
     const attractions = visiblePlaces.filter((p) => p.category === 'attraction');
     if (attractions.length >= 2) {
-      L.polyline(
-        attractions.map((a) => [a.latitude, a.longitude] as [number, number]),
+      stopRoutes = drawRoutes(map, [
         {
-          color: '#0f766e',
-          weight: 3,
-          opacity: 0.75,
-          dashArray: '8, 8',
-        }
-      ).addTo(layer);
+          id: 'tour-itinerary-route',
+          color: '#083B63',
+          coords: attractions.map((a) => [a.latitude, a.longitude] as [number, number]),
+          width: 3.5,
+        },
+      ]);
     }
 
     let stopOrder = 0;
@@ -123,10 +109,10 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
 
       const bg =
         place.category === 'hotel'
-          ? '#4f46e5'
+          ? '#083B63'
           : place.category === 'restaurant'
-          ? '#d97706'
-          : '#0f766e';
+          ? '#E11D48'
+          : '#F25C05';
 
       const badgeLabel = isAttraction
         ? String(stopOrder)
@@ -135,15 +121,11 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
         : '🏨';
 
       const size = isSelected ? 38 : 30;
-      const icon = L.divIcon({
-        className: 'hugo-tour-pin',
-        html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};color:#fff;border:${isSelected ? '3px solid #f97316' : '2px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.3);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${isAttraction ? '13px' : '14px'};transition:transform .15s;">${badgeLabel}</div>`,
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
-        popupAnchor: [0, -size / 2 - 4],
-      });
+      const pinEl = document.createElement('div');
+      pinEl.className = 'hugo-tour-pin';
+      pinEl.textContent = badgeLabel;
+      pinEl.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${bg};color:#fff;border:${isSelected ? '3px solid #f97316' : '2px solid #fff'};box-shadow:0 3px 10px rgba(15,23,42,.3);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:${isAttraction ? '13px' : '14px'};transition:transform .15s;cursor:pointer;`;
 
-      const marker = L.marker([place.latitude, place.longitude], { icon }).addTo(layer);
       const catText =
         place.category === 'hotel'
           ? 'Khách sạn'
@@ -156,7 +138,8 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
           : 'Miễn phí / Tham khảo';
       const detailUrl = place.category === 'hotel' ? `/places/${place.id}?hotel=1` : `/places/${place.id}`;
 
-      marker.bindPopup(`
+      const popupEl = document.createElement('div');
+      popupEl.innerHTML = `
         <div style="min-width:210px;max-width:250px;font-family:inherit;">
           ${place.heroImage ? `<img src="${escapeHtml(place.heroImage)}" alt="" style="width:100%;height:100px;object-fit:cover;border-radius:8px;margin-bottom:8px;" />` : ''}
           <div style="font-size:11px;font-weight:700;color:${bg};text-transform:uppercase;margin-bottom:2px;">${escapeHtml(catText)}</div>
@@ -164,10 +147,11 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
           <div style="font-size:12px;color:#475569;margin-bottom:6px;">★ ${Number(place.rating || 4.5).toFixed(1)} (${place.reviewCount || 0} đánh giá) · ${escapeHtml(priceText)}</div>
           <a href="${detailUrl}" style="display:inline-block;padding:5px 10px;border-radius:6px;background:#0f172a;color:#fff;font-size:12px;font-weight:600;text-decoration:none;">Xem chi tiết →</a>
         </div>
-      `);
+      `;
 
-      marker.on('click', () => {
-        onSelectPlace?.(place);
+      const marker = addPin(map, place.latitude, place.longitude, pinEl, {
+        popup: popupEl,
+        onClick: () => onSelectPlace?.(place),
       });
 
       markersRef.current[place.id] = marker;
@@ -175,10 +159,14 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
     });
 
     if (boundsPoints.length === 1) {
-      map.setView(boundsPoints[0], 14);
+      map.jumpTo({ center: [boundsPoints[0][1], boundsPoints[0][0]], zoom: 13 });
     } else if (boundsPoints.length > 1) {
-      map.fitBounds(L.latLngBounds(boundsPoints), { padding: [36, 36], maxZoom: 14 });
+      fitTo(map, boundsPoints, 36, 14);
     }
+
+    return () => {
+      stopRoutes?.();
+    };
   }, [visiblePlaces, selectedPlaceId, onSelectPlace]);
 
   // Fly to selected place
@@ -187,8 +175,9 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
     if (!map || !selectedPlaceId) return;
     const target = validPlaces.find((p) => p.id === selectedPlaceId);
     if (!target) return;
-    map.flyTo([target.latitude, target.longitude], 14, { duration: 0.8 });
-    markersRef.current[target.id]?.openPopup();
+    map.flyTo({ center: [target.longitude, target.latitude], zoom: 13, duration: 800 });
+    const marker = markersRef.current[target.id];
+    if (marker && !marker.getPopup()?.isOpen()) marker.togglePopup();
   }, [selectedPlaceId, validPlaces]);
 
   return (
@@ -205,8 +194,8 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
           borderBottom: '1px solid #e2e8f0',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
-          <MapPin size={16} color="#0f766e" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 700, color: '#083B63' }}>
+          <MapPin size={16} color="#F25C05" />
           <span>Bản đồ tuyến điểm &amp; gợi ý tại {destinationCity}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Lọc điểm trên bản đồ">
@@ -231,8 +220,8 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
                   fontSize: 12,
                   fontWeight: 600,
                   cursor: 'pointer',
-                  border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                  background: active ? '#0f172a' : '#fff',
+                  border: active ? '1px solid #083B63' : '1px solid #cbd5e1',
+                  background: active ? '#083B63' : '#fff',
                   color: active ? '#fff' : '#334155',
                 }}
               >
@@ -262,15 +251,15 @@ export const TourItineraryMap: React.FC<TourItineraryMapProps> = ({
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#0f766e', display: 'inline-block' }} />
+            <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#F25C05', display: 'inline-block' }} />
             Điểm tham quan (đánh số lộ trình)
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#d97706', display: 'inline-block' }} />
+            <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#E11D48', display: 'inline-block' }} />
             Nhà hàng / Quán ăn gợi ý
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#4f46e5', display: 'inline-block' }} />
+            <i style={{ width: 10, height: 10, borderRadius: '50%', background: '#083B63', display: 'inline-block' }} />
             Khách sạn / Lưu trú gợi ý
           </span>
         </div>
