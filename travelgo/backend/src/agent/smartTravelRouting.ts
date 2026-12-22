@@ -121,6 +121,8 @@ export function routeTravelTools(message:string,available:ReadonlySet<ReadTool>,
  if(knowledge){selected.add('approved_knowledge');if(!found.length)selected.add('destination_discovery');}
  if(discovery){selected.add('destination_discovery');selected.add('approved_knowledge');}
  if(personal)selected.add('personal_context');
+ // Hỏi thời tiết, mưa nắng, gió, bão hoặc "mai ra đảo được không": đọc dự báo thật.
+ if(has(s,/\b(?:thoi tiet|du bao|co mua|mua khong|troi mua|nang khong|lanh khong|nong khong|nhiet do|co bao|gio manh|song lon|bien dong|suong mu)\b/))selected.add('weather_forecast');
 
  if(!selected.size)return new Set(available);
  const routed=new Set([...selected].filter(name=>available.has(name)));

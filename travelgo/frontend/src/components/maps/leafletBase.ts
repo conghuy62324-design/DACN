@@ -8,6 +8,8 @@ export const escapeHtml = (value: unknown) =>
 export function createMap(container: HTMLDivElement, options: { wheel: boolean }): L.Map {
   const map = L.map(container, { center: [16.0544, 108.2022], zoom: 12, zoomControl: false, scrollWheelZoom: options.wheel });
   L.control.zoom({ position: 'bottomright', zoomInTitle: 'Phóng to', zoomOutTitle: 'Thu nhỏ' }).addTo(map);
+  L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 90 }).addTo(map);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noreferrer">Leaflet</a>');
   addBaseMap(map);
   if (!options.wheel) {
     // Cuộn trang không làm nhảy bản đồ; bấm vào bản đồ rồi mới phóng bằng con lăn.

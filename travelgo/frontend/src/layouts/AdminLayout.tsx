@@ -14,6 +14,7 @@ import {
   Newspaper,
   Route,
   Settings,
+  ShieldCheck,
   Store,
   Users,
 } from 'lucide-react';
@@ -56,10 +57,18 @@ export const AdminLayout: React.FC = () => {
     };
   }, []);
 
+  // Thứ tự nhóm dùng chung với Kênh đối tác: Tổng quan → Vận hành hằng ngày → Đối tác/dịch vụ → Nội dung → Hệ thống (cuối).
   const nav = useMemo<NavGroup[]>(() => [
     {
       items: [
         { to: '/admin', label: 'Bảng điều khiển', icon: LayoutDashboard, end: true },
+      ],
+    },
+    {
+      label: 'Vận hành',
+      items: [
+        { to: '/admin/bookings', label: 'Booking toàn hệ thống', icon: CalendarCheck, badge: badges.pendingBookings },
+        { to: '/admin/users', label: 'Người dùng & vai trò', icon: Users },
       ],
     },
     {
@@ -76,16 +85,8 @@ export const AdminLayout: React.FC = () => {
         { to: '/admin/places', label: 'Địa điểm', icon: MapPinned, badge: badges.pendingPlaces },
         { to: '/admin/tours', label: 'Tour', icon: Route, badge: badges.pendingTours },
         { to: '/admin/blogs', label: 'Cẩm nang / Blog', icon: Newspaper, badge: badges.pendingBlogs },
-        { to: '/admin/community', label: 'Cộng đồng du lịch', icon: MessageCircle },
         { to: '/admin/reviews', label: 'Đánh giá & báo cáo', icon: MessageSquareWarning },
-      ],
-    },
-    {
-      label: 'Vận hành',
-      items: [
-        { to: '/admin/bookings', label: 'Booking toàn hệ thống', icon: CalendarCheck, badge: badges.pendingBookings },
-        { to: '/admin/users', label: 'Người dùng & vai trò', icon: Users },
-        { to: '/admin/team', label: 'Quản trị viên', icon: Users, hidden: !isOwner },
+        { to: '/admin/community', label: 'Cộng đồng du lịch', icon: MessageCircle },
       ],
     },
     {
@@ -96,16 +97,17 @@ export const AdminLayout: React.FC = () => {
       ],
     },
     {
-      label: 'Hệ thống',
-      items: [
-        { to: '/admin/settings', label: 'Cài đặt', icon: Settings },
-      ],
-    },
-    {
       label: 'Trí tuệ nhân tạo',
       items: [
         { to: '/admin/travel-web', label: 'Nguồn web & kiến thức', icon: BookOpen },
         { to: '/admin/language-lexicon', label: 'Từ điển tiếng Việt', icon: Languages },
+      ],
+    },
+    {
+      label: 'Hệ thống',
+      items: [
+        { to: '/admin/team', label: 'Quản trị viên', icon: ShieldCheck, hidden: !isOwner },
+        { to: '/admin/settings', label: 'Cài đặt', icon: Settings },
       ],
     },
   ].map(group=>({...group,items:group.items.map(item=>{const req=required(item.to);return {...item,

@@ -179,6 +179,17 @@ const cityOf = (t: string): City | undefined => {
   if (/\b(?:sai gon|tp ?hcm|ho chi minh)\b/.test(t)) return CITIES['Thành phố Hồ Chí Minh'];
   return undefined;
 };
+/** Điểm nhẹ nhàng, ít leo dốc, hợp người lớn tuổi và trẻ nhỏ. */
+const EASY_PICKS: Record<string, string[]> = {
+  'Đà Nẵng': ['Biển Mỹ Khê buổi sáng sớm: bãi thoải, sóng êm', 'Bán đảo Sơn Trà – chùa Linh Ứng: ô tô chạy lên tận cổng', 'Cầu Rồng – sông Hàn buổi tối (rồng phun lửa 21:00 thứ 7, CN), du thuyền sông Hàn ngồi ngắm', 'Công viên Châu Á (Asia Park): khu chơi cho bé, vòng quay Mặt Trời', 'Ngũ Hành Sơn: có thang máy lên chùa, không cần leo bậc', 'Bà Nà Hills: đi cáp treo nhưng đông, lạnh và đi bộ nhiều, ông bà nên cân nhắc'],
+  'Hội An': ['Phố cổ đi bộ phẳng, có xích lô cho ông bà', 'Thả đèn hoa đăng trên sông Hoài buổi tối', 'Rừng dừa Bảy Mẫu đi thuyền thúng', 'Biển An Bàng buổi sáng'],
+  'Đà Lạt': ['Hồ Xuân Hương đi xe điện quanh hồ', 'Quảng trường Lâm Viên', 'Vườn hoa thành phố', 'Đồi chè Cầu Đất ngắm cảnh', 'Lưu ý trời lạnh về đêm, mang áo ấm cho ông bà và bé'],
+  'Nha Trang': ['Biển Trần Phú bãi thoải', 'VinWonders: đi cáp treo, nhiều khu chơi có mái', 'Viện Hải dương học', 'Tắm bùn khoáng I-Resort'],
+  'Phú Quốc': ['Resort có bãi biển riêng, ít di chuyển', 'Vinpearl Safari đi xe buýt trong khu', 'Cáp treo Hòn Thơm', 'Chợ đêm Phú Quốc'],
+  'Huế': ['Đại Nội đi xe điện', 'Du thuyền sông Hương nghe ca Huế', 'Chùa Thiên Mụ', 'Lăng Khải Định nhiều bậc, ông bà nên cân nhắc'],
+  'Vũng Tàu': ['Bãi Sau bãi thoải', 'Hải đăng và tượng Chúa đi xe lên (tượng Chúa nhiều bậc)', 'Hồ Mây Park đi cáp treo'],
+  'Hà Nội': ['Hồ Gươm, phố cổ đi xe điện', 'Lăng Bác, Văn Miếu', 'Múa rối nước có ghế ngồi', 'Vườn thú Thủ Lệ cho bé'],
+};
 const citiesIn = (t: string) => {
   const out: City[] = [];
   for (const hit of travelLocations(t, 'destination')) {
@@ -197,6 +208,23 @@ const originalWords = (message: string, foldedPhrase: string) => {
 };
 const outsideOf = (t: string) => OUTSIDE.find((o) => o.re.test(t));
 const list = (xs: string[]) => xs.map((x) => `• ${x}`).join('\n');
+
+/** Hồ sơ tư vấn của một thành phố (dùng cho tư vấn theo dự báo thời tiết). */
+export const cityAdviceProfile = (name?: string): { name: string; rainy: string[]; wear: string; weather: string } | undefined => {
+  const c = name ? CITIES[name] || (name === 'Sapa' ? CITIES['Sa Pa'] : name === 'Hồ Chí Minh' ? CITIES['Thành phố Hồ Chí Minh'] : undefined) : undefined;
+  return c ? { name: c.name, rainy: c.rainy, wear: c.wear, weather: c.weather } : undefined;
+};
+/** Thành phố đầu tiên được nhắc trong câu (catalogName), hoặc undefined. */
+export const mentionedCityKey = (message: string): string | undefined => {
+  const t = adviceText(message);
+  for (const hit of travelLocations(t, 'destination')) {
+    const name = hit.geo.catalogName;
+    if (CITIES[name]) return name;
+    if (name === 'Sapa') return 'Sa Pa';
+  }
+  if (/\b(?:sai gon|tp ?hcm|ho chi minh)\b/.test(t)) return 'Thành phố Hồ Chí Minh';
+  return undefined;
+};
 
 /** Thành phố có đủ khách sạn, quán, điểm để lập lịch kèm bản đồ. */
 export const isPlannableCity = (name?: string) => !!name && (!!CITIES[name] || name === 'Sapa');
@@ -270,6 +298,23 @@ export function localTravelAdvice(message: string, contextCity?: string): string
   const outside = outsideOf(t);
   const footer = (c?: City) => c ? `\n\nBạn muốn mình gợi ý chỗ ở, quán ăn hay lên luôn lịch trình ${c.name} kèm bản đồ không?` : '';
 
+  // "3h chiều tới, 9h tối bay về, đi được mấy chỗ": tính quỹ giờ thật, trừ giờ ra sân bay.
+  const clock = [...t.matchAll(/\b(\d{1,2})\s*(?:h|gio)\s*(\d{1,2})?\s*(sang|trua|chieu|toi|dem)?\b/g)].map((m) => {
+    let h = Number(m[1]); const part = m[3];
+    if ((part === 'chieu' || part === 'toi' || part === 'dem') && h < 12) h += 12;
+    if (part === 'trua' && h < 11) h += 12;
+    return h + (Number(m[2]) || 0) / 60;
+  });
+  if (city && clock.length >= 2 && clock[1] > clock[0] && /\b(?:bay ve|ve lai|phai ve|di duoc may|di dc may|choi duoc|choi dc|tranh thu|may cho)\b/.test(t)) {
+    const flight = /\b(?:bay|may bay|san bay)\b/.test(t), buffer = flight ? 2 : 1;
+    const free = Math.max(0, clock[1] - clock[0] - buffer), stops = Math.max(1, Math.min(5, Math.floor(free / 1.25)));
+    const hh = (x: number) => `${Math.floor(x)}:${String(Math.round((x % 1) * 60)).padStart(2, '0')}`;
+    // Bỏ chỗ xa cả buổi (Bà Nà, Hội An, cáp treo, đảo) khi quỹ giờ ngắn.
+    const picks = city.highlights.filter((p) => free >= 6 || !/\b(?:ba na|hoi an|cap treo|dao|vinwonders|safari|langbiang|fansipan)\b/i.test(adviceText(p))).slice(0, stops);
+    return `Từ ${hh(clock[0])} đến ${hh(clock[1])} là ${hh(clock[1] - clock[0]).replace(':00', '')} tiếng; trừ ${buffer} tiếng ${flight ? 'ra sân bay, làm thủ tục' : 'đi lại, nghỉ'} thì còn khoảng **${hh(free).replace(':00', '')} tiếng để chơi**, đi được khoảng **${stops} chỗ** gần nhau (mỗi chỗ ~1 tiếng kể cả đi lại):\n${list(picks)}\n\n` +
+      `Ăn tối một món đặc sản (${city.food.slice(0, 2).join(', ')}) gần chỗ cuối, rồi ra ${flight ? 'sân bay' : 'điểm về'} trước ${hh(clock[1] - buffer)}. Gửi hành lý ở khách sạn hoặc dịch vụ giữ đồ để đi nhẹ người.${footer(city)}`;
+  }
+
   // Sáp nhập tỉnh
   const merge = t.match(/\b(?:tinh|thanh pho)?\s*([a-z ]{3,20}?)\s+(?:gio |nay |da )?(?:sap nhap|nhap) (?:vao|voi)?/);
   if (/\bsap nhap|thuoc tinh nao|gio la tinh nao|nay la tinh nao\b/.test(t)) {
@@ -327,6 +372,11 @@ export function localTravelAdvice(message: string, contextCity?: string): string
     if (month >= 1 && month <= 12) {
       const rainy = (CITY_RAINY[city.name] || RAINY_MONTHS[city.region]).includes(month);
       parts.push(`Tháng ${month} ở ${city.name}: ${rainy ? 'đang trong mùa mưa' : 'thường thuận lợi'}. ${city.weather}`);
+      // "có nên đi không": trả lời thẳng, kèm cách đi cho an toàn nếu là mùa mưa.
+      if (/\b(?:co nen|nen di|nen khong|nen ko)\b/.test(t))
+        parts.push(rainy
+          ? `**Vẫn đi được, nhưng nên linh hoạt:** đặt phòng, vé loại hủy/đổi được; xem dự báo 3–5 ngày trước khi đi và hoãn nếu có bão hoặc áp thấp; xếp thêm chỗ trong nhà phòng khi mưa (${city.rainy.slice(0, 2).join(', ')}). Bù lại tháng này vắng khách, phòng thường rẻ hơn. Nếu bạn muốn chắc trời đẹp để tắm biển, đi lại tốt thì nên chọn ${city.best}.`
+          : `**Nên đi:** tháng ${month} thời tiết thường thuận lợi ở ${city.name}. Nhớ đặt phòng sớm nếu trùng dịp lễ.`);
     } else {
       parts.push(`**${city.name}** đẹp nhất vào ${city.best}. ${city.weather}`);
     }
@@ -375,7 +425,25 @@ export function localTravelAdvice(message: string, contextCity?: string): string
       return `Gần Hà Nội, đi cuối tuần hợp lý:\n${list(['Ninh Bình (khoảng 2 giờ): Tràng An, Tam Cốc', 'Hạ Long (khoảng 2,5 giờ): du thuyền ngủ đêm trên vịnh', 'Tam Đảo (khoảng 2 giờ): mát, yên tĩnh', 'Mộc Châu (4–5 giờ): đồi chè, hoa theo mùa', 'Sa Pa (5–6 giờ): nên đi 2 đêm'])}\n\nHuGo có sẵn khách sạn, quán ăn cho Hạ Long và Sa Pa. Bạn muốn mình lên lịch trình chỗ nào?`;
     if (/\b(?:gan sai gon|quanh sai gon)\b/.test(t) || (/\b(?:sai gon|hcm)\b/.test(t) && /\b(?:cuoi tuan|gan)\b/.test(t)))
       return `Gần Sài Gòn, đi cuối tuần hợp lý:\n${list(['Vũng Tàu (2–2,5 giờ)', 'Phan Thiết – Mũi Né (3–4 giờ)', 'Cần Thơ (3–3,5 giờ): chợ nổi Cái Răng', 'Đà Lạt (đi xe đêm, nên đi 2 đêm)'])}\n\nBạn muốn mình lên lịch trình chỗ nào?`;
-    if (/\b(?:con nho|tre nho|tre em|em be|be \d|gia dinh co be)\b/.test(t))
+    // Có người lớn tuổi và/hoặc trẻ nhỏ, đã nêu điểm đến: tư vấn đúng nơi đó, không gợi ý thành phố khác.
+    const ages = [...t.matchAll(/\b(\d{1,2})\s*tuoi\b/g)].map((m) => Number(m[1]));
+    const elderly = /\b(?:ong ba|ong noi|ong ngoai|ba noi|ba ngoai|nguoi gia|nguoi lon tuoi|cao tuoi|bo me (?:gia|lon tuoi))\b/.test(t) || ages.some((a) => a >= 60);
+    const kid = /\b(?:con nho|tre nho|tre em|em be|be \d|be nho|gia dinh co be)\b/.test(t) || ages.some((a) => a <= 10);
+    if (two.length === 1 && (elderly || kid)) {
+      const c = two[0];
+      const who = elderly && kid ? 'ông bà và bé' : elderly ? 'người lớn tuổi' : 'bé';
+      const picks = EASY_PICKS[c.name] || c.highlights.slice(0, 5);
+      return `Đi **${c.name}** cùng ${who} thì nên chọn chỗ ít đi bộ, ít leo dốc, có chỗ ngồi nghỉ và đi xe ngắn:\n${list(picks)}\n\n` +
+        `Cách xếp cho đỡ mệt:\n${list([
+          'Mỗi ngày 2–3 điểm, đi sáng sớm và chiều mát, nghỉ trưa ở khách sạn 11:30–14:30',
+          'Thuê ô tô riêng hoặc taxi thay cho xe máy, để xe đón tận cửa',
+          'Ở khách sạn trung tâm, có thang máy' + (kid ? ', hồ bơi và phòng gia đình' : ''),
+          ...(elderly ? ['Tránh chỗ nhiều bậc thang, đông người chen chúc hoặc đổi nhiệt độ đột ngột; mang theo thuốc thường dùng'] : []),
+        ])}\n\nBạn muốn mình lên lịch ${c.name} theo nhịp nhẹ nhàng như vậy không? Cho mình biết đi từ đâu và ngày đi nhé.`;
+    }
+    if (kid && elderly)
+      return `Đi cùng ông bà và bé nên chọn nơi đi lại ngắn, ít leo dốc:\n${list(['Đà Nẵng: biển Mỹ Khê, Sơn Trà đi ô tô tận nơi, sân bay sát trung tâm', 'Nha Trang: biển êm, VinWonders đi tàu/cáp', 'Phú Quốc: resort khép kín, biển êm (tháng 11–4)', 'Vũng Tàu: gần Sài Gòn, đi xe ngắn'])}\n\nMẹo: mỗi ngày 2–3 điểm, nghỉ trưa ở khách sạn, đi ô tô riêng thay xe máy.`;
+    if (kid)
       return `Đi cùng bé nhỏ nên chọn nơi đi lại ngắn, nhiều chỗ chơi cho trẻ:\n${list(['Phú Quốc: Vinpearl Safari, VinWonders, biển êm (tháng 11–4)', 'Nha Trang: VinWonders, Viện Hải dương học', 'Đà Nẵng: biển Mỹ Khê, Bà Nà Hills', 'Đà Lạt: mát, vườn thú Zoodoo, hồ Tuyền Lâm', 'Vũng Tàu: gần Sài Gòn, đi xe ngắn'])}\n\nMẹo: chọn khách sạn có hồ bơi, phòng gia đình; mỗi ngày 2–3 điểm, chừa giờ nghỉ trưa cho bé.`;
     if (/\b(?:bo me|ong ba|lon tuoi|nguoi gia|cao tuoi)\b/.test(t))
       return `Đi cùng bố mẹ lớn tuổi nên chọn nơi ít leo trèo, đi lại nhẹ nhàng:\n${list(['Huế: di tích bằng phẳng, nhịp sống chậm', 'Hội An: phố cổ đi bộ ngắn, ngồi thuyền sông Hoài', 'Vũng Tàu, Phú Quốc: nghỉ dưỡng biển, ở resort', 'Đà Lạt: khí hậu dễ chịu (lưu ý đường dốc, trời lạnh về đêm)'])}\n\nMẹo: ưu tiên máy bay hoặc xe giường nằm, mỗi ngày 2–3 điểm, mang theo thuốc thường dùng.`;

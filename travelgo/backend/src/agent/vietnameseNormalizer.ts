@@ -108,7 +108,9 @@ export function normalizeVietnamese(message:string){
   // Tên quen thuộc gõ sai dấu/âm cuối: "sài gòng", "đà lạc", "xe khác", "nha chang".
   .replace(/\bsai gong\b/g,'sai gon').replace(/\bda lac\b/g,'da lat').replace(/\bxe khac\b/g,'xe khach').replace(/\bnha chang\b/g,'nha trang')
   .replace(/\bphu (?:wuoc|woc|quot|quoc)\b/g,'phu quoc').replace(/\bvung (?:tao|tau)\b/g,'vung tau').replace(/\bha loi\b/g,'ha noi')
-  .replace(/\s+/g,' ').replace(/[.!?]+$/,'').trim();
+  .replace(/\s+/g,' ').replace(/[.!?]+$/,'').trim()
+  // "tp hcm": "hcm" đã tự thêm "tp", không để thành "tp tp hcm" (mất chữ "từ" đứng ngay trước tên thành phố).
+  .replace(/\b(?:tp|thanh pho) tp hcm\b/g,'tp hcm');
  const result={raw,normalized};if(scope&&scope.size<128&&message.length<=2000)scope.set(message,Object.freeze({...result}));return result;
 }
 

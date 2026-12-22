@@ -6,7 +6,7 @@ export function loadGoogleMaps(): Promise<any> {
   if(pending)return pending;
   pending=new Promise((resolve,reject)=>{
     const script=document.createElement('script');script.async=true;script.dataset.travelgoGoogleMaps='true';
-    const url=new URL('https://maps.googleapis.com/maps/api/js');url.searchParams.set('key',env.VITE_GOOGLE_MAPS_BROWSER_KEY);url.searchParams.set('v','quarterly');url.searchParams.set('loading','async');url.searchParams.set('language','vi');script.src=url.href;
+    const url=new URL('https://maps.googleapis.com/maps/api/js');url.searchParams.set('key',env.VITE_GOOGLE_MAPS_BROWSER_KEY);url.searchParams.set('v','quarterly');url.searchParams.set('loading','async');url.searchParams.set('language','vi');url.searchParams.set('region','VN');/* region VN: ranh giới và tên biển đảo theo phiên bản Việt Nam */script.src=url.href;
     const timer=setTimeout(()=>reject(Error('Google Maps tải quá lâu. Hãy tải lại trang.')),12000);
     (window as any).gm_authFailure=()=>{clearTimeout(timer);reject(Error('Google Maps chưa được cấp quyền cho website này.'));};
     script.onerror=()=>{clearTimeout(timer);reject(Error('Không tải được Google Maps.'));};

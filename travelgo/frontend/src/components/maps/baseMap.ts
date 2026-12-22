@@ -30,8 +30,9 @@ const VIETNAM = polygon([
 const LABELS = {
   type: 'FeatureCollection' as const,
   features: ([
-    ['Quần đảo Hoàng Sa\n(Việt Nam)', 112.0, 16.45],
-    ['Quần đảo Trường Sa\n(Việt Nam)', 114.0, 9.7],
+    // Đặt lệch khỏi cụm đảo để không đè lên tên từng đảo khi phóng gần.
+    ['Quần đảo Hoàng Sa\n(Việt Nam)', 112.2, 17.4],
+    ['Quần đảo Trường Sa\n(Việt Nam)', 113.0, 9.5],
     ['Biển Đông', 113.2, 13.3],
   ] as const).map(([name, lon, lat]) => ({
     type: 'Feature' as const,
@@ -40,15 +41,23 @@ const LABELS = {
   })),
 };
 
-/** Tên vài đảo chính, hiện khi phóng gần (lúc đó nhãn quần đảo đã ra ngoài khung nhìn). */
+/**
+ * Các đảo chính của hai quần đảo (tên Việt Nam). Ở mức xa đảo quá nhỏ để thấy, nên vẽ chấm; phóng gần thì hiện tên kèm quần đảo.
+ * Tọa độ gần đúng (sai vài trăm mét), chỉ dùng cho chấm và nhãn, hình đảo thật vẫn lấy từ dữ liệu bản đồ.
+ */
+const HS = 'Quần đảo Hoàng Sa (Việt Nam)', TS = 'Quần đảo Trường Sa (Việt Nam)';
 const ISLANDS = {
   type: 'FeatureCollection' as const,
   features: ([
-    ['Đảo Phú Lâm\nQuần đảo Hoàng Sa (Việt Nam)', 112.337, 16.847],
-    ['Đảo Hoàng Sa\nQuần đảo Hoàng Sa (Việt Nam)', 111.608, 16.535],
-    ['Đảo Trường Sa\nQuần đảo Trường Sa (Việt Nam)', 111.92, 8.644],
-  ] as const).map(([name, lon, lat]) => ({
-    type: 'Feature' as const, properties: { name },
+    ['Đảo Phú Lâm', HS, 112.337, 16.847], ['Đảo Hoàng Sa', HS, 111.608, 16.535], ['Đảo Cây', HS, 112.27, 16.98],
+    ['Đảo Linh Côn', HS, 112.733, 16.667], ['Đảo Tri Tôn', HS, 111.2, 15.783], ['Đảo Quang Ảnh', HS, 111.505, 16.448],
+    ['Đảo Duy Mộng', HS, 111.737, 16.463], ['Đảo Quang Hòa', HS, 111.705, 16.447], ['Đảo Bạch Quy', HS, 111.77, 16.05],
+    ['Đảo Trường Sa', TS, 111.92, 8.644], ['Đảo Song Tử Tây', TS, 114.333, 11.43], ['Đảo Song Tử Đông', TS, 114.352, 11.452],
+    ['Đảo Thị Tứ', TS, 114.284, 11.054], ['Đảo Loại Ta', TS, 114.422, 10.672], ['Đảo Ba Bình', TS, 114.365, 10.377],
+    ['Đảo Sơn Ca', TS, 114.478, 10.376], ['Đảo Nam Yết', TS, 114.362, 10.182], ['Đảo Sinh Tồn', TS, 114.334, 9.884],
+    ['Đảo An Bang', TS, 112.917, 7.866], ['Đảo Phan Vinh', TS, 113.687, 8.966], ['Đảo Bến Lạc', TS, 115.03, 11.07],
+  ] as const).map(([name, group, lon, lat]) => ({
+    type: 'Feature' as const, properties: { name: `${name}\n${group}`, short: name },
     geometry: { type: 'Point' as const, coordinates: [lon, lat] },
   })),
 };
@@ -64,9 +73,19 @@ function asExpression(filter: any[]): any[] {
 
 /** Màu gần với bản đồ chỉ đường quen thuộc: biển xanh nhạt, đất sáng, đường lớn màu vàng. */
 const FLAVOR = {
-  ...namedFlavor('light'), background: '#f4f2ed', earth: '#f4f2ed', water: '#a9d5ea', highway: '#f9d27a', highway_casing_early: '#e3a93c', highway_casing_late: '#e3a93c',
-  bridges_highway: '#f9d27a', bridges_highway_casing: '#e3a93c', major: '#ffffff', major_casing_early: '#cfcac0', major_casing_late: '#cfcac0', minor_casing: '#dad6cd', minor_a: '#ffffff',
-  boundaries: '#8b8b8b', ocean_label: '#3b6e8f', roads_label_major: '#5c5c5c', roads_label_minor: '#7a7a7a', state_label: '#6d6d8f',
+  ...namedFlavor('light'),
+  // Nền và vùng: đất sáng, biển xanh trong, công viên và rừng xanh lá rõ, bãi biển màu cát.
+  background: '#f5f3ef', earth: '#f5f3ef', water: '#9fd3f5', park_a: '#cfe8c3', park_b: '#bfe1ad', wood_a: '#d6eaca', wood_b: '#c2e2b1', scrub_a: '#dcecd2', scrub_b: '#cbe4bc',
+  zoo: '#cfe8c3', sand: '#f4ecd2', beach: '#f6eccb', hospital: '#f8e1e1', school: '#f1ebde', industrial: '#ebe9f1', aerodrome: '#e6e8ef', runway: '#d9dce4', pedestrian: '#f0ede6',
+  buildings: '#e6e2db', military: '#e6e3dd',
+  // Đường: cao tốc vàng cam có viền, đường chính trắng viền xám, đường nhỏ trắng, càng gần càng rõ.
+  highway: '#fbd36e', highway_casing_early: '#e9b44a', highway_casing_late: '#e9b44a', bridges_highway: '#fbd36e', bridges_highway_casing: '#e9b44a',
+  major: '#ffffff', major_casing_early: '#d3cec4', major_casing_late: '#d3cec4', bridges_major: '#ffffff', bridges_major_casing: '#cdc8be',
+  link: '#ffffff', link_casing: '#d3cec4', minor_a: '#ffffff', minor_b: '#ffffff', minor_casing: '#dedad1', minor_service: '#ffffff', minor_service_casing: '#e4e0d8', other: '#f7f6f2',
+  railway: '#9aa3a8', boundaries: '#8b8b8b',
+  // Chữ: tên thành phố đậm, có viền trắng; tên đường xám dễ đọc.
+  city_label: '#3c4043', city_label_halo: '#ffffff', subplace_label: '#6b6f73', subplace_label_halo: '#ffffff', country_label: '#6f6f6f', state_label: '#6d6d8f', state_label_halo: '#ffffff',
+  ocean_label: '#3d77a3', roads_label_major: '#55595e', roads_label_minor: '#73777c', address_label: '#8a8a8a',
 };
 const PROVINCES = {
   type: 'FeatureCollection' as const,
@@ -96,6 +115,9 @@ function style(): maplibregl.StyleSpecification {
     }
     return out;
   });
+  const shapes = base.filter((l) => l.type !== 'symbol');
+  const water = shapes.findIndex((l) => l.id === 'water');
+  const waterAt = water < 0 ? shapes.length : water;
   return {
     version: 8,
     glyphs: `${root}/assets/fonts/{fontstack}/{range}.pbf`,
@@ -110,20 +132,34 @@ function style(): maplibregl.StyleSpecification {
       'vn-labels': { type: 'geojson', data: LABELS },
       'vn-islands': { type: 'geojson', data: ISLANDS },
     },
-    layers: [...base.filter((l) => l.type !== 'symbol'), {
+    layers: [...shapes.slice(0, waterAt), {
+      // Vẽ dưới lớp nước: đoạn ranh giới tỉnh chạy ra biển bị nước che, chỉ còn trên đất liền như bản đồ chỉ đường thường thấy.
       id: 'vn-borders', type: 'line', source: 'vn-borders', layout: { 'line-join': 'round' },
       paint: { 'line-color': '#8d7fae', 'line-dasharray': [3, 2], 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.6, 8, 1.3, 12, 2] },
+    }, ...shapes.slice(waterAt), {
+      // Ở mức xa đảo nhỏ hơn một điểm ảnh: chấm để người xem thấy rõ hai quần đảo nằm ở đâu.
+      id: 'vn-island-dots', type: 'circle', source: 'vn-islands', maxzoom: 11,
+      paint: {
+        'circle-color': '#c9b27c', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 1.6, 8, 3, 11, 4],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 9.5, 1, 11, 0], 'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 9.5, 1, 11, 0],
+      },
     }, ...base.filter((l) => l.type === 'symbol'), {
       // Lớp sau cùng được xếp chỗ trước, nên tên tỉnh không bị tên thị trấn đẩy mất.
       id: 'vn-provinces', type: 'symbol', source: 'vn-provinces', minzoom: 5, maxzoom: 10,
       layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-max-width': 8, 'text-size': ['interpolate', ['linear'], ['zoom'], 5, 10, 9, 15], 'text-padding': 1 },
       paint: { 'text-color': '#4c3f78', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 },
     }, {
-      id: 'vn-islands', type: 'symbol', source: 'vn-islands', minzoom: 8.5,
-      layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-max-width': 20, 'text-size': 13, 'text-allow-overlap': true },
+      // Phóng vừa: tên đảo ngắn (đảo gần nhau thì nhường chỗ); phóng gần: kèm tên quần đảo và Việt Nam.
+      id: 'vn-islands', type: 'symbol', source: 'vn-islands', minzoom: 7,
+      layout: {
+        'text-field': ['step', ['zoom'], ['get', 'short'], 9, ['get', 'name']], 'text-font': ['Noto Sans Medium'], 'text-max-width': 20,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 7, 11, 10, 13], 'text-anchor': 'top', 'text-offset': [0, 0.6],
+        'text-allow-overlap': ['step', ['zoom'], false, 9, true],
+      },
       paint: { 'text-color': '#7f1d1d', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
     }, {
-      id: 'vn-labels', type: 'symbol', source: 'vn-labels',
+      id: 'vn-labels', type: 'symbol', source: 'vn-labels', maxzoom: 9, // gần hơn thì từng đảo đã ghi kèm tên quần đảo
       layout: {
         'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-max-width': 14,
         'text-size': ['interpolate', ['linear'], ['zoom'], 3, 10, 6, 13, 10, 16],
@@ -171,7 +207,7 @@ export function addBaseMap(map: L.Map): void {
   let removed = false;
   map.on('unload', () => { removed = true; });
   map.setMinZoom(5);
-  map.getContainer().style.background = '#f4f2ed';
+  map.getContainer().style.background = '#f5f3ef';
   map.setMaxZoom(19);
   void (async () => {
     try {

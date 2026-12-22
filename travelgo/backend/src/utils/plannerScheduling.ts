@@ -33,18 +33,43 @@ function visitDuration(place:any,date:string){const s=String(place?.duration||''
 export const visitMinutes=(place:any,date:string)=>visitDuration(place,date).minutes;
 const ROAD_ORDER_LIMIT=6,ROAD_ORDERS_TRIED=24;
 function permutations<T>(rows:T[]):T[][]{if(rows.length<2)return[[...rows]];return rows.flatMap((row,i)=>permutations([...rows.slice(0,i),...rows.slice(i+1)]).map(rest=>[row,...rest]));}
-/** Các thứ tự tham quan có tổng thời gian đi ngắn nhất, xuất phát từ nơi lưu trú nếu có; điểm chỉ đẹp buổi tối luôn để cuối. */
-function roadOrders(sights:any[],legSeconds:(from:any,to:any)=>number,date:string,hotel?:any):any[][]{
+/**
+ * Các thứ tự tham quan có tổng thời gian đi ngắn nhất cho CẢ NGÀY: từ nơi lưu trú, ghé quán trưa ở chỗ chèn tốt nhất,
+ * quán tối trước các điểm chỉ đẹp buổi tối, rồi về nơi lưu trú. Không tính quán ăn thì thứ tự "ngắn" giữa các điểm
+ * tham quan vẫn có thể bắt chạy ngược ra quán rồi quay lại (đường cắt chéo trên bản đồ).
+ */
+function roadOrders(sights:any[],legSeconds:(from:any,to:any)=>number,date:string,hotel?:any,lunch?:any,dinner?:any):any[][]{
  if(sights.length<2||sights.length>ROAD_ORDER_LIMIT||!sights.every(validCoordinate))return[];
  const night=new Set(sights.filter(p=>visitTraits(p,date).night)),seen=new Set<string>(),start=validCoordinate(hotel)?hotel:undefined;
+ const noon=validCoordinate(lunch)?lunch:undefined,evening=validCoordinate(dinner)?dinner:undefined;
+ const memo=new Map<string,number>(),leg=(a:any,b:any)=>{if(!a||!b)return 0;const k=a.id+'>'+b.id;let v=memo.get(k);if(v===undefined){v=legSeconds(a,b);memo.set(k,v);}return v;};
+ const path=(stops:any[])=>{let cost=0,previous=start;for(const p of stops){if(previous)cost+=leg(previous,p);previous=p;}return cost+(start&&previous?leg(previous,start)*.9:0);};
  const rows:{order:any[];cost:number}[]=[];
  for(const raw of permutations(sights)){
-  const order=[...raw.filter(p=>!night.has(p)),...raw.filter(p=>night.has(p))],key=order.map(p=>p.id).join();
+  const day=raw.filter(p=>!night.has(p)),late=raw.filter(p=>night.has(p)),order=[...day,...late],key=order.map(p=>p.id).join();
   if(seen.has(key))continue;seen.add(key);
-  let cost=0,previous=start;for(const place of order){if(previous)cost+=legSeconds(previous,place);previous=place;}
+  let cost=Infinity;
+  for(let split=0;split<=day.length;split++){
+   const stops=[...day.slice(0,split),...(noon?[noon]:[]),...day.slice(split),...(evening?[evening]:[]),...late];
+   cost=Math.min(cost,path(stops));
+   if(!noon)break;
+  }
   rows.push({order,cost});
  }
  return rows.sort((a,b)=>a.cost-b.cost).slice(0,ROAD_ORDERS_TRIED).map(x=>x.order);
+}
+/**
+ * Số cặp đoạn đường tự cắt nhau (nơi lưu trú → các điểm theo giờ → nơi lưu trú). Đường cắt chéo trên bản đồ là dấu hiệu
+ * đi về rồi quay lại cùng hướng; phút xe chạy thêm có khi ít nhưng khách nhìn thấy rõ là đi vòng.
+ */
+const CROSSING_FEE=15;
+export function crossings(activities:ItineraryActivity[],hotel?:any){
+ const stops=[...activities].filter(validCoordinate).sort((a,b)=>(a.startMinute??0)-(b.startMinute??0));
+ const pts:any[]=[...(validCoordinate(hotel)?[hotel]:[]),...stops,...(validCoordinate(hotel)?[hotel]:[])].filter((p,i,all)=>!i||p.latitude!==all[i-1].latitude||p.longitude!==all[i-1].longitude);
+ const side=(a:any,b:any,c:any)=>Math.sign((b.longitude-a.longitude)*(c.latitude-a.latitude)-(b.latitude-a.latitude)*(c.longitude-a.longitude));
+ let n=0;
+ for(let i=0;i<pts.length-1;i++)for(let j=i+2;j<pts.length-1;j++){const [p,q,r,s]=[pts[i],pts[i+1],pts[j],pts[j+1]];if(side(p,q,r)*side(p,q,s)<0&&side(r,s,p)*side(r,s,q)<0)n++;}
+ return n;
 }
 /** Cách xếp giờ đem ra so: theo giờ đẹp, số điểm đi trước bữa trưa, ăn gần điểm đang đứng thay vì chạy tới quán. */
 type DayStyle={prefs?:boolean;split?:number;lunchNear?:boolean;dinnerNear?:boolean};
@@ -67,6 +92,7 @@ export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],inp
   // Đường về cuối ngày tính nhẹ hơn một chút so với ngồi xe giữa các điểm.
   for(const a of day.activities)fee+=(a.transitBeforeMinutes||0)*(a.schedulingSource===RETURN_TO_LODGING?.9:1);
   const last=[...day.activities].reverse().find(validCoordinate);if(last&&validCoordinate(hotel))fee+=minutes(last,hotel)*.9;
+  fee+=crossings(day.activities,hotel)*CROSSING_FEE;
   for(const slot of ['lunch','dinner']){const before=meal(slot),after=day.activities.find(a=>a.timeSlot===slot&&a.category==='food');if(before?.placeId&&after&&!after.placeId)fee+=25;}
   for(const a of visits){
    const t=traits.get(a.placeId!)!,place=byId.get(a.placeId),from=a.startMinute!,to=a.endMinute!,dark=sunTimes(place.latitude??16,place.longitude??107,date).set+20;
@@ -92,9 +118,12 @@ export function schedulePlannerDay(activities:ItineraryActivity[],rows:any[],inp
  };
  const longStay=sights.some(p=>visitDuration(p,date).minutes>=LONG_VISIT),lunchNear=longStay&&droppable('lunch');
  const daytime=sights.filter(p=>!traits.get(p.id)!.night).length;
- const orders=[undefined,...(keepOrder?[]:roadOrders(sights,minutes,date,hotel))];
+ const mealPlace=(slot:string)=>{const id=meal(slot)?.placeId;return id?byId.get(id):undefined;};
+ const orders=[undefined,...(keepOrder?[]:roadOrders(sights,minutes,date,hotel,mealPlace('lunch'),mealPlace('dinner')))];
  attempt(undefined,{});
  for(const order of orders)for(let split=0;split<=daytime;split++)attempt(order,{prefs:true,split,lunchNear});
+ // Quán trưa nằm xa cụm điểm buổi sáng thì "ăn gần chỗ đang đứng" mới tránh được cảnh chạy về rồi quay lại cùng hướng.
+ if(!lunchNear&&droppable('lunch'))for(const order of orders.slice(1))for(let split=1;split<daytime;split++)attempt(order,{prefs:true,split,lunchNear:true});
  // Chỉ những cách xếp tốt nhất mới đáng thử thêm việc đổi chỗ ăn.
  options.sort((a,b)=>better(a.score,b.score)?-1:better(b.score,a.score)?1:0);
  for(const option of options.slice(0,8))for(const lunch of [false,true])for(const dinner of [false,true]){
@@ -143,7 +172,7 @@ function scheduleDayInOrder(activities:ItineraryActivity[],rows:any[],input:Plan
  const restGap=gaps.filter(g=>g.end>g.start).sort((a,b)=>{const near=(g:{start:number;end:number})=>g.start<=840&&g.end>840?0:g.start>=840?g.start-840:840-g.end;return near(a)-near(b)||b.end-b.start-(a.end-a.start);}).find(g=>partial||g.end-g.start>=wantedRest);
  const lunch=scheduled.find(a=>a.timeSlot==='lunch'),longStay=order.some(p=>visitDuration(p,date).minutes>=LONG_VISIT);
  const restDuration=restGap?Math.min(wantedRest,restGap.end-restGap.start):0;
- if(restDuration>0){const restStart=Math.max(restGap!.start,Math.min(longStay&&lunch&&!lunch.placeId?lunch.endMinute!:840,restGap!.end-restDuration));scheduled.push(prepare({id:'act-'+(dayIndex+1)+'-rest',timeSlot:'afternoon',title:'Nghỉ ngơi và dự phòng thời gian',description:'Khoảng nghỉ theo quỹ thời gian thực có.',category:'leisure',durationMinutes:restDuration,estimatedCostVND:0,costSource:'Khoảng nghỉ không có dịch vụ được định giá.',latitude:null,longitude:null},restStart,restDuration,partial?'PARTIAL_DAY_REST_ASSUMPTION':'PLANNER_REST_POLICY'));}
+ if(restDuration>0){const restStart=Math.max(restGap!.start,Math.min(lunch?lunch.endMinute!:840,restGap!.end-restDuration));scheduled.push(prepare({id:'act-'+(dayIndex+1)+'-rest',timeSlot:'afternoon',title:'Nghỉ ngơi và dự phòng thời gian',description:'Khoảng nghỉ theo quỹ thời gian thực có.',category:'leisure',durationMinutes:restDuration,estimatedCostVND:0,costSource:'Khoảng nghỉ không có dịch vụ được định giá.',latitude:null,longitude:null},restStart,restDuration,partial?'PARTIAL_DAY_REST_ASSUMPTION':'PLANNER_REST_POLICY'));}
  if(restDuration<policy.rest){if(!partial)throw new HttpError(422,'Không đủ quỹ nghỉ cho ngày đầy đủ.','PLANNER_TIME_WINDOW_CONFLICT');warnings.push('PARTIAL_DAY_REST_REDUCED_OR_OMITTED');}
  // `leave`: giờ khởi hành (phút trong ngày) để tính giờ cao điểm; không biết thì tính giờ thường.
  const transit=(from:any,to:any,leave?:number):{minutes:number;basis:string;meters?:number}=>{

@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { StayBadge, TravelLegRow, timeLabel, travelLeg } from '../itinerary/ActivityTiming';
-import { Bed, Calendar, Clock, Compass, Map as MapIcon, MapPin, Navigation, Sparkles, Utensils, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bed, Calendar, Clock, Compass, Map as MapIcon, MapPin, Navigation, Pencil, Route, Sparkles, Trash2, Utensils, Wallet, X } from 'lucide-react';
 import type { AgentResult, TripCost } from '../../types/agent';
 import { DAY_COLORS, hasValidCoords, hotelOf, itineraryStops } from '../maps/itineraryStops';
 import { START_COLOR, stopNumbers } from '../maps/DayRouteMap';
 import { DayGoogleMapsLinks } from '../maps/DayGoogleMapsLinks';
 import { distanceText, straightMeters } from '../../utils/roads';
 import type { ItineraryMapView } from './ItineraryMapPanel';
+import { PlaceService } from '../../services/placeService';
 
 
 const money = (value: number) =>
@@ -62,8 +63,122 @@ function TripCostSection({ cost }: { cost: TripCost }) {
   );
 }
 
-export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentResult; customer?: boolean; mapView?: ItineraryMapView; onShowMap?: (view: ItineraryMapView) => void }) {
+type Geo = { lat: number; lon: number };
+type Candidate = { id: string; name: string; rating?: number; priceFrom?: number | null; summary?: string; lat: number; lon: number };
+const catalogCache = new Map<string, Promise<Candidate[]>>();
+/** Danh mục quán/điểm của thành phố (đã duyệt), tải một lần mỗi trang. */
+function loadCatalog(city: string, category: 'restaurant' | 'attraction'): Promise<Candidate[]> {
+  const key = `${city}|${category}`;
+  if (!catalogCache.has(key)) catalogCache.set(key, PlaceService.getPage({ city, category, limit: 100 }).then(({ items }) =>
+    items.map((p: any) => ({ id: p.id, name: p.name, rating: Number(p.rating) || undefined, priceFrom: p.priceFrom, summary: p.summary,
+      lat: Number(p.latitude), lon: Number(p.longitude) }))
+      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon) && (p.lat !== 0 || p.lon !== 0)))
+    .catch((e) => { catalogCache.delete(key); throw e; }));
+  return catalogCache.get(key)!;
+}
+/** Nhãn loại chỗ, dùng chung cho danh sách gợi ý và thẻ lịch: điểm tham quan, nhà hàng, khách sạn. */
+const KIND = {
+  attraction: { label: 'Điểm tham quan', short: 'Tham quan', badge: 'bg-sky-100 text-sky-800' },
+  restaurant: { label: 'Nhà hàng', short: 'Nhà hàng', badge: 'bg-amber-100 text-amber-800' },
+  hotel: { label: 'Khách sạn', short: 'Khách sạn', badge: 'bg-indigo-100 text-indigo-800' },
+} as const;
+const km = (a?: Geo | null, b?: Geo | null) => (a && b ? straightMeters(a as any, b as any) / 1000 : 0);
+
+/**
+ * Sửa tay một điểm trong lịch. Danh sách gợi ý xếp chỗ thuận đường lên trước (ít phải chạy lệch giữa điểm trước và điểm sau).
+ * Mỗi lựa chọn gửi một câu lệnh rõ ràng cho trợ lý, để máy chủ tính lại giờ, đường đi và chi phí của đúng ngày đó;
+ * chỗ khách chọn mà làm đi vòng thì trợ lý nhắc và hỏi có muốn xếp lại ngày không.
+ */
+function ActivityEditor({ dayNum, title, food, slot, city, prev, next, used, onAsk, onClose }: { dayNum: number; title: string; food: boolean; slot?: 'trưa' | 'tối'; city: string; prev?: Geo | null; next?: Geo | null; used: Set<string>; onAsk: (text: string) => void; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [list, setList] = useState<(Candidate & { extra: number })[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [more, setMore] = useState(false);
+  const [open, setOpen] = useState(false);
+  const ask =(t: string) => { onAsk(t); onClose(); };
+  const q = (v: string) => `"${v.replace(/["“”]/g, '').trim()}"`;
+  const swapTo = (target: string) => ask(food ? `Ngày ${dayNum} đổi quán ăn ${slot} sang ${q(target)}` : `Ngày ${dayNum} đổi ${q(title)} sang ${q(target)}`);
+  React.useEffect(() => {
+    let live = true;
+    loadCatalog(city, food ? 'restaurant' : 'attraction').then((rows) => {
+      if (!live) return;
+      setFailed(false);
+      const direct = km(prev, next);
+      setList(rows.filter((p) => !used.has(p.id))
+        .map((p) => ({ ...p, extra: prev && next ? Math.max(0, km(prev, p) + km(p, next) - direct) : km(prev || next, p) }))
+        .sort((a, b) => (a.extra - (a.rating || 0) * 0.6) - (b.extra - (b.rating || 0) * 0.6)));
+    }).catch(() => live && setFailed(true));
+    return () => { live = false; };
+    // Chỉ chạy lại khi vị trí hoặc thành phố đổi (đối tượng prev/next được tạo mới mỗi lần vẽ).
+  }, [city, food, prev?.lat, prev?.lon, next?.lat, next?.lon, used.size]);
+  const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase();
+  const typed = fold(name.trim());
+  const matches = list ? (typed ? list.filter((p) => fold(p.name).includes(typed)) : list) : [];
+  const shown = matches.slice(0, more ? 12 : 5);
+  const kind = KIND[food ? 'restaurant' : 'attraction'];
+  const small = 'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors';
+  return (
+    <div className="mt-2 rounded-xl border border-orange-200 bg-orange-50/60 p-2" role="group" aria-label={`Sửa ${title}`}>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-orange-800">{food ? `Đổi quán bữa ${slot}` : 'Đổi điểm này'} · ngày {dayNum}</span>
+        <button type="button" onClick={onClose} aria-label="Đóng" className="rounded p-0.5 text-slate-500 hover:bg-white"><X className="h-3.5 w-3.5" /></button>
+      </div>
+      {/* Ô gõ ở trên cùng; bấm vào mới mở danh sách gợi ý, gõ để lọc theo tên. */}
+      <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (name.trim()) swapTo(name); }}>
+        <input value={name} onChange={(e) => { setName(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} maxLength={80}
+          placeholder={food ? 'Tìm nhà hàng hoặc món muốn ăn…' : 'Tìm điểm tham quan muốn đến…'} aria-expanded={open}
+          className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-orange-400" />
+        <button type="submit" disabled={!name.trim()} className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50">Đổi</button>
+      </form>
+      {open && (
+        <div className="mt-1.5 rounded-lg border border-slate-200 bg-white p-1">
+          <p className="px-1.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">{kind.label} gần lộ trình · thuận đường trước</p>
+          {!list && !failed && <p className="px-1.5 py-1.5 text-xs text-slate-500">Đang tìm…</p>}
+          {failed && <p className="px-1.5 py-1.5 text-xs text-rose-700">Chưa tải được danh sách, bạn gõ tên rồi bấm Đổi nhé.</p>}
+          {list && !matches.length && <p className="px-1.5 py-1.5 text-xs text-slate-500">{typed ? 'Không thấy trong danh mục. Bấm Đổi để trợ lý tìm theo tên hoặc món.' : `Danh mục chưa có chỗ khác ở ${city}.`}</p>}
+          <ul>
+            {shown.map((p) => {
+              const near = p.extra < 1.5, far = p.extra >= 5;
+              return (
+                <li key={p.id}>
+                  <button type="button" onClick={() => swapTo(p.name)}
+                    className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-orange-50">
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${kind.badge}`}>{kind.short}</span>
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-900">{p.name}</span>
+                    {p.rating ? <span className="shrink-0 text-[11px] font-semibold text-amber-600">{p.rating.toFixed(1)}★</span> : null}
+                    <span className={`w-[78px] shrink-0 text-right text-[11px] font-semibold ${near ? 'text-emerald-700' : far ? 'text-rose-600' : 'text-slate-600'}`}>
+                      {near ? 'Thuận đường' : `Lệch ~${p.extra < 10 ? p.extra.toFixed(1).replace('.', ',') : Math.round(p.extra)} km`}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {matches.length > 5 && (
+            <button type="button" onClick={() => setMore((v) => !v)} className="px-1.5 py-1 text-[11px] font-semibold text-orange-700 hover:underline">
+              {more ? 'Thu gọn' : `Xem thêm ${Math.min(12, matches.length) - 5} chỗ`}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        {food ? (
+          <button type="button" onClick={() => ask(`Ngày ${dayNum} đổi quán ăn ${slot}`)} className={`${small} text-orange-700 hover:bg-orange-100`}>
+            <Sparkles className="h-3 w-3" /> Để trợ lý chọn quán thuận đường
+          </button>
+        ) : (<>
+          <button type="button" className={`${small} text-slate-600 hover:bg-white`} onClick={() => ask(`Ngày ${dayNum} đưa ${q(title)} lên trước`)}><ArrowUp className="h-3 w-3" /> Đi sớm hơn</button>
+          <button type="button" className={`${small} text-slate-600 hover:bg-white`} onClick={() => ask(`Ngày ${dayNum} đưa ${q(title)} xuống sau`)}><ArrowDown className="h-3 w-3" /> Đi muộn hơn</button>
+          <button type="button" className={`${small} text-rose-600 hover:bg-rose-50`} onClick={() => ask(`Bỏ ${q(title)} ra khỏi lịch`)}><Trash2 className="h-3 w-3" /> Bỏ điểm</button>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+export function AgentResultCard({ result, mapView, onShowMap, onAsk }: { result: AgentResult; customer?: boolean; mapView?: ItineraryMapView; onShowMap?: (view: ItineraryMapView) => void; onAsk?: (text: string) => void }) {
   const [activeDay, setActiveDay] = useState<number>(0); // 0 = all days, 1..N = single day
+  const [editing, setEditing] = useState<string | null>(null);
 
   if (result.type === 'places') {
     return (
@@ -105,6 +220,7 @@ export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentR
     if (canMap && (mapOpen || window.matchMedia('(min-width: 1024px)').matches)) showMap(day === 0 ? 'all' : p.days[day - 1].dayNumber);
   };
   const activities = p.days.flatMap((day) => day.activities);
+  const usedIds = new Set(activities.map((a) => a.placeId).filter((id): id is string => !!id));
   const lodging = p.days.reduce((sum, day) => sum + (day.lodgingEstimatedCostVND || 0), 0);
   const food = activities.filter((a) => a.category === 'food').reduce((sum, a) => sum + (a.estimatedCostVND || 0), 0);
   const sightseeing = activities.filter((a) => a.category === 'sightseeing').reduce((sum, a) => sum + (a.estimatedCostVND || 0), 0);
@@ -208,6 +324,12 @@ export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentR
               )}
               {stops.length > 1 && (
                 <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                  {canMap && (
+                    <button type="button" onClick={() => showMap(day.dayNumber)} aria-pressed={mapOpen && mapView?.day === day.dayNumber}
+                      className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-orange-700">
+                      <MapIcon className="h-3.5 w-3.5" /> Xem đường đi ngày {dayNum} trên bản đồ
+                    </button>
+                  )}
                   {canMap && stops[1] && (
                     <button type="button" onClick={() => goTo(day.dayNumber, stops[1].id)}
                       className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700">
@@ -215,6 +337,12 @@ export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentR
                     </button>
                   )}
                   <DayGoogleMapsLinks stops={stops} profile={profile} />
+                  {onAsk && day.activities.filter((a) => a.category === 'sightseeing').length > 1 && (
+                    <button type="button" onClick={() => onAsk(`Xếp lại ngày ${dayNum} theo đường ngắn nhất`)}
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">
+                      <Route className="h-3.5 w-3.5" /> Xếp lại ngày {dayNum} cho gọn đường
+                    </button>
+                  )}
                 </div>
               )}
               <ol className="relative ml-3 space-y-3 border-l-2 border-orange-100 pl-4">
@@ -251,7 +379,7 @@ export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentR
                             ) : (
                               <Compass className="h-3 w-3" />
                             )}
-                            {isFood ? 'Ẩm thực' : isRest ? 'Nghỉ ngơi' : 'Tham quan'}
+                            {isFood ? (a.placeId ? 'Nhà hàng' : 'Ăn uống') : isRest ? 'Nghỉ ngơi' : a.category === 'hotel' ? 'Khách sạn' : 'Tham quan'}
                           </span>
                           {timeText && (
                             <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
@@ -288,6 +416,25 @@ export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentR
                         {a.description && (
                           <p className="mt-0.5 text-xs leading-relaxed text-slate-600 line-clamp-2">{a.description}</p>
                         )}
+                        {(() => {
+                          const slot = /ăn trưa/i.test(a.title || '') ? 'trưa' as const : /ăn tối/i.test(a.title || '') ? 'tối' as const : undefined;
+                          // Bữa "tự chọn quán" chưa có quán cũng đổi được: chọn một quán trong danh sách.
+                          const canEdit = !!onAsk && ((a.category === 'sightseeing' && !!a.placeId) || (a.category === 'food' && !!slot));
+                          if (!canEdit) return null;
+                          const key = `${day.dayNumber}:${a.id}`;
+                          const name = (a.title || '').replace(/^(?:Ăn trưa|Ăn tối)\s*[–-]\s*/i, '');
+                          const geo = (x: any) => (x && hasValidCoords(x) ? { lat: Number(x.latitude), lon: Number(x.longitude) } : null);
+                          const home = startStop ? { lat: startStop.lat, lon: startStop.lon } : null;
+                          const prevGeo = day.activities.slice(0, index).reverse().map(geo).find(Boolean) || home;
+                          const nextGeo = day.activities.slice(index + 1).map(geo).find(Boolean) || home;
+                          return editing === key
+                            ? <ActivityEditor dayNum={dayNum} title={name} food={a.category === 'food'} slot={slot} city={p.destinationCity}
+                                prev={prevGeo} next={nextGeo} used={usedIds} onAsk={onAsk!} onClose={() => setEditing(null)} />
+                            : <button type="button" onClick={() => setEditing(key)} aria-label={`Sửa ${a.title}`}
+                                className="mt-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-orange-100 hover:text-orange-700">
+                                <Pencil className="h-3 w-3" /> {a.category === 'food' ? 'Đổi quán' : 'Sửa điểm này'}
+                              </button>;
+                        })()}
                       </div>
                     </li>
                   );
@@ -298,6 +445,14 @@ export function AgentResultCard({ result, mapView, onShowMap }: { result: AgentR
         })}
       </div>
 
+      {onAsk && (result as any).followUps?.length > 0 && (
+        <div className="flex flex-wrap gap-2 border-t border-amber-200 bg-amber-50 px-4 py-3">
+          {(result as any).followUps.map((f: string) => (
+            <button key={f} type="button" onClick={() => onAsk(f)}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${/^Giữ/.test(f) ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100' : 'bg-emerald-600 text-white hover:bg-emerald-700'}`}>{f}</button>
+          ))}
+        </div>
+      )}
       {result.tripCost && <TripCostSection cost={result.tripCost} />}
       {/* Collapsible Optional Cost Summary (clean & unobtrusive) */}
       {!result.tripCost && <div className="border-t border-slate-100 bg-slate-50/80 px-4 py-2.5">

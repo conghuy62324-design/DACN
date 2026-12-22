@@ -42,13 +42,22 @@ export function listingPriceCeiling(message: string): number | undefined {
     const preceding = normalized.slice(Math.max(0, m.start - 45), m.start);
     return /\b(?:duoi|toi da|khong qua|khong vuot)\b/.test(preceding) && !m.relative && m.amount >= 0 && m.amount <= 100000000;
   });
-  return mentioned.length === 1 ? mentioned[0].amount : undefined;
+  if (mentioned.length === 1) return mentioned[0].amount;
+  // "tầm 1tr/đêm", "khoảng 800k một đêm": giá quanh mức đó, cho dư 25%.
+  const around = moneyMentions(normalized).filter(m => {
+    const preceding = normalized.slice(Math.max(0, m.start - 20), m.start);
+    const following = normalized.slice(m.end, m.end + 14);
+    return /\b(?:tam|khoang|co|tam tam|budget)\s*$/.test(preceding) && /^\s*(?:\/\s*dem|mot dem|1 dem|moi dem|\/\s*phong|\/\s*ngay)/.test(following) && !m.relative && m.amount > 0 && m.amount <= 100000000;
+  });
+  return around.length === 1 ? Math.round(around[0].amount * 1.25) : undefined;
 }
 
 /** Review-specific requests exclude unrated listings; "rated well" means at least 4/5. */
 export function reviewRatingFloor(message: string): number | undefined {
   const normalized = normalizeCatalogTypos(normalizeVietnamese(message).normalized);
   if (/\b(?:danh gia tot|review tot|danh gia cao)\b/.test(normalized)) return 4;
+  // "được đánh giá trên 4 sao", "từ 4 sao trở lên" (sao do khách chấm, không phải hạng khách sạn)
+  if (/\b(?:tren|tu|hon|it nhat|toi thieu)\s*4(?:[.,]\d)?\s*(?:sao|diem|\*)/.test(normalized) && /\b(?:danh gia|review|cham|khach cham|rating)\b/.test(normalized)) return 4;
   if (/\b(?:danh gia|review|binh luan|khen|che)\b/.test(normalized)) return 0.01;
   return undefined;
 }
@@ -77,7 +86,11 @@ export function extractCatalogSearchIntent(message: string): {
 } {
   const rawNorm = normalizeVietnamese(message).normalized;
   const s = normalizeCatalogTypos(rawNorm);
-  const isPlanningOrMutation = /\b(?:lap|len|tao|sua|dieu chinh|chinh|luu|cap nhat)\s+(?:lich trinh|ke hoach|chuyen di|trip|ngay)\b|\b(?:so sanh|doi chieu|xem chi tiet|chi tiet|booking|du tinh|dat phong|thanh toan|bo diem|hay nho|ghi nho|luu so thich|re hon|sach hon|yen tinh hon|gan khach san|thay nha hang|thay khach san|doi khach san|doi nha hang|giu khach san|giu phong|thong tin van hoa|van hoa|lich su|gio mo cua|quy dinh)\b|\b(?:thu|lua chon|phuong an)\s*(?:nhat|hai|ba|tu|nam|[1-5])\b|\b(?:khach san|nha hang|phong|cho|cai)\s+(?:nay|do|kia|vua chon|da chon|dau tien)\b|\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4}|\d+\s*dem|\d+\s*nguoi lon)\b/.test(s);
+  // "đi Đà Nẵng 3 ngày 2 đêm, khách sạn gần biển có hồ bơi": số đêm chỉ là bối cảnh, khách đang hỏi khách sạn kèm tiêu chí.
+  const hotelWithCriteria = /\b(?:khach san|ks|resort|homestay|villa|cho o|noi o)\b/.test(rawNorm) &&
+    /\b(?:gan bien|sat bien|ho boi|be boi|view|ban cong|an sang|\/\s*dem|moi dem|mot dem)\b/.test(rawNorm) && !/\b(?:lich trinh|ke hoach|plan)\b/.test(rawNorm);
+  const planningText = hotelWithCriteria ? normalizeCatalogTypos(rawNorm.replace(/\b\d+\s*(?:ngay|n)\s*\d*\s*(?:dem|d)?\b|\b\d+\s*dem\b/g, ' ')) : normalizeCatalogTypos(rawNorm);
+  const isPlanningOrMutation = /\b(?:lap|len|tao|sua|dieu chinh|chinh|luu|cap nhat)\s+(?:lich trinh|ke hoach|chuyen di|trip|ngay)\b|\b(?:so sanh|doi chieu|xem chi tiet|chi tiet|booking|du tinh|dat phong|thanh toan|bo diem|hay nho|ghi nho|luu so thich|re hon|sach hon|yen tinh hon|gan khach san|thay nha hang|thay khach san|doi khach san|doi nha hang|giu khach san|giu phong|thong tin van hoa|van hoa|lich su|gio mo cua|quy dinh)\b|\b(?:thu|lua chon|phuong an)\s*(?:nhat|hai|ba|tu|nam|[1-5])\b|\b(?:khach san|nha hang|phong|cho|cai)\s+(?:nay|do|kia|vua chon|da chon|dau tien)\b|\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4}|\d+\s*dem|\d+\s*nguoi lon)\b/.test(planningText);
 
   const hits = travelLocations(s).filter(x => x.role !== 'departureCity');
   const preferredDest = hits.filter(h => h.geo.kind === 'destination');

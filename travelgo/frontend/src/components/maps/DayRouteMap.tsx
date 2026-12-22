@@ -72,7 +72,8 @@ export const DayRouteMap: React.FC<Props> = ({ days, activeDay, profile, legStat
   handlers.current = { onSelectStop, onDirections, onPickDay };
   const [locating, setLocating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [legsOpen, setLegsOpen] = useState(true);
+  // Danh sách chặng mở sẵn sẽ che gần nửa bản đồ: để gọn, khách bấm "Thứ tự đi" khi cần.
+  const [legsOpen, setLegsOpen] = useState(false);
   const overlay = useRef<HTMLDivElement>(null);
 
   const overview = activeDay === 'all' && days.length > 1;
@@ -217,7 +218,7 @@ export const DayRouteMap: React.FC<Props> = ({ days, activeDay, profile, legStat
             </div>
           </div>
         ) : legs.length > 0 && (
-          <div className="pointer-events-auto bg-white rounded-xl shadow-md px-3 py-2 text-xs text-slate-700" role="status">
+          <div className="pointer-events-auto bg-white/95 rounded-xl shadow-md px-3 py-2 text-xs text-slate-700 max-w-[22rem]" role="status">
             {statesKey.includes('loading') ? (
               <span className="inline-flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang tìm đường…</span>
             ) : failure?.status === 'error' ? (
@@ -233,7 +234,7 @@ export const DayRouteMap: React.FC<Props> = ({ days, activeDay, profile, legStat
                     {legsOpen ? '▾' : '▸'} Thứ tự đi ({dayLegList.length} chặng)
                   </button>
                   {legsOpen && (
-                    <ol className="mt-1 max-h-48 overflow-y-auto space-y-0.5 pr-1" aria-label="Các chặng trong ngày">
+                    <ol className="mt-1 max-h-36 overflow-y-auto space-y-0.5 pr-1" aria-label="Các chặng trong ngày">
                       {dayLegList.map((leg, i) => {
                         const state = legState(leg.from, leg.to), key = routeKey(leg.from, leg.to, profile);
                         const badge = (s: MapStop) => (

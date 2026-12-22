@@ -290,11 +290,11 @@ export const BookingsPage: React.FC = () => {
         description="Khi bạn đặt phòng khách sạn, tour, vé hoặc nhà hàng, đơn sẽ hiển thị tại đây."
         actions={
           <>
-            <Link to="/hotels" className="hg-acc-btn hg-acc-btn--cta">
-              Tìm khách sạn
-            </Link>
             <Link to="/explore" className="hg-acc-btn hg-acc-btn--outline">
               Khám phá điểm đến
+            </Link>
+            <Link to="/hotels" className="hg-acc-btn hg-acc-btn--cta">
+              Tìm khách sạn
             </Link>
           </>
         }

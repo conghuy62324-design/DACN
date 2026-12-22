@@ -10,7 +10,7 @@ const ALLOWED_TOOL_METRICS=new Set<string>([
  'replan_itinerary','compare_itineraries','destination_discovery','booking_preview',
  'search_registered_hotels','search_registered_restaurants','search_places','get_listing_details',
  'compare_travel_options','plan_trip','get_trip','save_or_update_trip','adaptive_replan',
- 'native_hotel_consultation',
+ 'native_hotel_consultation','weather_forecast',
 ]);
 
 export type GeminiUsageSnapshot={

@@ -15,16 +15,16 @@
   --hg-cta-text:#B34F00;         /* chữ cam trên nền trắng/nhạt (đạt 4.7:1) — KHÔNG dùng #FF7900 cho chữ */
 
   /* ---------- Nền & bề mặt ---------- */
-  --hg-bg:#F4F7FA;               /* nền trang danh sách/checkout, section xen kẽ */
+  --hg-bg:#F5F7FB;               /* nền trang danh sách/checkout, section xen kẽ */
   --hg-surface:#FFFFFF;          /* card, header, panel */
-  --hg-surface-muted:#F7F9FB;    /* khối thông tin phụ trong trang trắng */
+  --hg-surface-muted:#F7F9FC;    /* khối thông tin phụ trong trang trắng */
   --hg-overlay:rgba(4,28,48,.56);/* nền mờ dưới modal/drawer */
   --hg-lightbox-bg:rgba(7,18,28,.96);
   --hg-scrim:linear-gradient(0deg,rgba(4,28,48,.72) 0%,rgba(4,28,48,0) 62%); /* chữ trên ảnh */
 
   /* ---------- Viền ---------- */
-  --hg-border:#DCE3EA;           /* viền card, divider */
-  --hg-border-strong:#C3CFDA;    /* viền input */
+  --hg-border:#E3E8EF;           /* viền card, divider */
+  --hg-border-strong:#CAD4DF;    /* viền input */
   --hg-border-hover:#8FA3B6;
 
   /* ---------- Chữ ---------- */
@@ -71,14 +71,18 @@
   --hg-section-y:48px;           /* khoảng cách dọc giữa các section (mobile: 32px) */
 
   /* ---------- Bo góc ---------- */
-  --hg-radius-sm:4px;   /* chip vuông, checkbox, badge */
-  --hg-radius-md:8px;   /* card, input, nút, ảnh */
-  --hg-radius-lg:12px;  /* ô tìm kiếm hero, modal, banner */
+  --hg-radius-sm:8px;   /* chip vuông, checkbox, badge */
+  --hg-radius-md:14px;   /* card, input, nút, ảnh */
+  --hg-radius-lg:22px;  /* ô tìm kiếm hero, modal, banner */
   --hg-radius-pill:999px;
 
   /* ---------- Bóng (tối đa 2 mức, nhẹ) ---------- */
-  --hg-shadow-1:0 1px 2px rgba(8,59,99,.08);           /* header khi cuộn, card hover */
-  --hg-shadow-2:0 8px 24px rgba(8,59,99,.12);          /* ô tìm kiếm hero, popover, dropdown */
+  --hg-shadow-1:0 1px 2px rgba(15,35,60,.04),0 4px 14px -6px rgba(15,35,60,.10);           /* header khi cuộn, card hover */
+  --hg-shadow-2:0 2px 6px -2px rgba(15,35,60,.06),0 18px 44px -12px rgba(15,35,60,.20);
+  --hg-shadow-3:0 4px 10px -4px rgba(15,35,60,.08),0 26px 56px -18px rgba(15,35,60,.28); /* thẻ khi rê chuột */
+  --hg-glass:rgba(255,255,255,.78);  /* header kính mờ */
+  --hg-grad-cta:linear-gradient(135deg,#FF9A3C 0%,#FF7900 55%,#F06A00 100%);
+  --hg-grad-brand:linear-gradient(135deg,#0A4A7A 0%,#083B63 50%,#052A47 100%);          /* ô tìm kiếm hero, popover, dropdown */
 
   /* ---------- Layout ---------- */
   --hg-container:1240px;
@@ -90,7 +94,27 @@
   --hg-control-h-lg:52px;        /* ô tìm kiếm hero */
   --hg-control-h-sm:40px;        /* nút phụ, select toolbar */
   --hg-z-header:50; --hg-z-sticky:30; --hg-z-dropdown:60; --hg-z-drawer:90; --hg-z-modal:100;
-  --hg-ease:cubic-bezier(.2,.7,.2,1); --hg-dur:180ms;
+  --hg-ease:cubic-bezier(.2,.7,.2,1); --hg-dur:220ms;
+
+  /* ---------- Bộ chuẩn UI dùng chung Khách hàng / Đối tác / Quản trị (22/12/2026) ---------- */
+  /* Nút: một bộ kích thước, bo góc và màu cho cả 3 khu vực (xem hg-ui.css). */
+  --hg-btn-h-sm:32px; --hg-btn-h-md:40px; --hg-btn-h-lg:48px;
+  --hg-btn-px-sm:12px; --hg-btn-px-md:16px; --hg-btn-px-lg:22px;
+  --hg-btn-fs-sm:13px; --hg-btn-fs-md:14px; --hg-btn-fs-lg:15px;
+  --hg-btn-fw:600;
+  --hg-btn-radius:var(--hg-radius-pill);
+  --hg-btn-primary-bg:var(--hg-grad-cta);      /* hành động chính: Thêm mới, Lưu, Duyệt, Đặt */
+  --hg-btn-primary-ink:var(--hg-cta-ink);
+  --hg-btn-primary-shadow:0 8px 20px -12px rgba(240,106,0,.8),inset 0 1px 0 rgba(255,255,255,.25);
+  --hg-btn-secondary-bg:var(--hg-surface);     /* hành động phụ: Xuất, Làm mới, Quay lại, Hủy */
+  --hg-btn-secondary-border:var(--hg-border-strong);
+  --hg-btn-secondary-ink:var(--hg-primary);
+  --hg-btn-danger-bg:var(--hg-danger);         /* hành động phá huỷ: Xóa, Từ chối, Tạm ngưng */
+  --hg-btn-danger-ink:var(--hg-on-dark);
+  /* Tiêu đề trang (PageHeader của back-office và AccountShell của khách hàng) */
+  --hg-page-title:26px; --hg-page-title-sm:22px;
+  /* Badge trạng thái */
+  --hg-pill-h:26px; --hg-pill-fs:12px;
 }
 @media (max-width:767px){
   :root{ --hg-gutter:16px; --hg-header-h:56px; --hg-section-y:32px; }

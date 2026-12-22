@@ -1,5 +1,5 @@
 import {NativeHotelTools} from '../agent/nativeHotelTools.js';
-import {isLocalSmartAssistantEnabled,tryAnswerWebsiteEntityQuestion,evaluateGuidedPlannerTurn,answerGeneralWebsiteQuery,type PendingPlanDraft} from '../agent/localSmartAssistant.js';
+import {isLocalSmartAssistantEnabled,tryAnswerWebsiteEntityQuestion,evaluateGuidedPlannerTurn,answerGeneralWebsiteQuery,mentionsSeafoodAvoidance,isSeafoodPlace,type PendingPlanDraft} from '../agent/localSmartAssistant.js';
 import {readNativeHotelTurn,type NativeHotelState} from '../agent/nativeHotelConversation.js';
 import {runTravelConsultation} from '../agent/travelConsultation.js';
 import {canSuggestNativeService,nativeFactSelection,nativeFallbackReason,nativeServiceSuggestion} from '../agent/nativeConsultationGrounding.js';
@@ -61,8 +61,11 @@ import {CustomerMemoryService,MEMORY_VALUES} from './customerMemoryService.js';
 import {ReviewInsightService,reviewInsightsEnabled} from './reviewInsightService.js';
 import {localGeminiDemoCatalogEnabled} from './catalogPolicy.js';
 import {memoryCandidates,memoryInterestIds,reviewEvidenceText,reviewTradeoffSummary} from '../agent/customerPersonalization.js';
-import {readAdaptivePlanEdit} from '../agent/adaptivePlanEdit.js';
+import {readAdaptivePlanEdit,readMealSwap,readPlaceEdit} from '../agent/adaptivePlanEdit.js';
 import {answerAboutPlan} from '../agent/travelAdvice.js';
+import {planWeatherReply,analyzeWeatherQuestion,weatherToolFacts,asksWeather,weatherAdviceReply} from '../agent/weatherAdvice.js';
+import {routeDistanceReply} from '../agent/routeDistanceAdvice.js';
+import {weatherWriter} from '../agent/localSmartAssistant.js';
 import {planWhyText} from '../agent/planExplain.js';
 import {GEMINI_ADAPTIVE_DECISION_SCHEMA,GEMINI_ADAPTIVE_DECISION_SYSTEM,verifyGeminiAdaptiveDecision} from '../agent/geminiAdaptiveDecision.js';
 import {recalculateAdaptivePlan} from './adaptivePlanService.js';
@@ -122,6 +125,8 @@ type Ticket = {
 type State = {
     /** Sole stored itinerary snapshot. Legacy accessors below only project this value. */
     planState?:{input?:PlannerInput;plan:GeneratedItinerary;catalogStamp?:string};
+    /** Vừa nhắc khách là ngày này đi vòng; chờ khách trả lời có xếp lại không. */
+    pendingReorder?:{day:number;edit?:{swapMeal?:{slot:'lunch'|'dinner';restaurantId:string};swapPlace?:{activityId:string;placeId:string}};label?:string};
     aiPreview?:{input:PlannerInput;plan:import('./tourPlannerService.js').GeneratedItinerary;catalogStamp:string};
     nativeHotel?:NativeHotelState;
     hotelConstraints?:HotelRequestConstraints;
@@ -528,7 +533,7 @@ export class AgentCoreService {
             }
             const normalizedShort=normalizeVietnamese(body.message.trim()).normalized;
             const shortUnclearMessage=/^[a-z]{1,4}$/.test(normalizedShort)&&!socialSpeechAct(body.message)&&!affirmativeTravelConfirmation(body.message)&&!travelLocations(normalizedShort).length;
-            if(natural&&(/^[bcdfghjklmnpqrstvwxz]{3,8}$/i.test(normalizedShort)||shortUnclearMessage)&&!body.selection&&!body.selectedIds&&!body.tripId&&!s.pendingCatalogQuery&&!s.lastCatalogQuery&&!extractCatalogSearchIntent(body.message).intent.category)
+            if(natural&&(/^[bcdfghjklmnpqrstvwxz]{3,8}$/i.test(normalizedShort)||shortUnclearMessage)&&!body.selection&&!body.selectedIds&&!body.tripId&&!s.pendingReorder&&!s.pendingCatalogQuery&&!s.lastCatalogQuery&&!extractCatalogSearchIntent(body.message).intent.category)
                 return reply('needs_input',UNRECOGNIZED_CHAT_REPLY);
             if(natural&&!body.language&&!body.selection&&!body.selectedIds&&!body.tripId&&isMemoryIntrospectionQuery(body.message)){
                 return reply('completed',renderMemoryIntrospection({
@@ -549,11 +554,36 @@ export class AgentCoreService {
                 const social=readVietnameseConversation(body.message,s.proof?.values||{},s.proof?.optionalValues||{},s.natural||{},this.now()).social;
                 if(social){if(s.language?.pending)s.language.pending.revision=s.revision;return reply('completed',social);}
             }
+            if(natural&&s.lastPlan?.planning&&s.lastPlanningInput&&!body.language&&!body.selection&&
+                !body.selectedIds&&!body.tripId&&!body.filters&&!body.useTripContext){
+                const edited=await this.localPlanEdit(s,body.message,planningMode,{reply,read,current,markEdit:()=>{turnMode='EDIT';recordTool('adaptive_replan');}});
+                if(edited)return edited;
+            }else if(natural&&!s.lastPlan&&!body.tripId&&!body.useTripContext&&/\bngay\s*\d/.test(fold(body.message))&&
+                readMealSwap(body.message,{days:Array.from({length:10},()=>({}))} as any)){
+                // Không có lịch đang mở: đừng tìm lung tung rồi nói "đã cập nhật".
+                return reply('needs_input','Cuộc trò chuyện này chưa có lịch trình đang mở nên mình chưa đổi được quán. Nếu bạn đã lưu chuyến, vào **Chuyến đi của tôi** → chọn chuyến → bấm **Tiếp tục với trợ lý**, rồi nhắn lại yêu cầu đổi quán; hoặc nhắn mình lập lịch mới.');
+            }
             const directText=fold(body.message);
             if(natural&&s.lastPlan&&!body.language&&!body.selection&&!body.selectedIds?.length&&!body.tripId){
                 // Hỏi về lịch đang có: "ngày 2 đi đâu", "tổng chi phí", "trời mưa thì sao", "chỗ cho trẻ em".
+                // "lịch của mình có mưa không", "thời tiết mấy ngày đi": dự báo thật theo điểm đến và ngày của lịch.
+                const planWeather=await planWeatherReply(body.message,s.lastPlan,{writer:isLocalSmartAssistantEnabled()?weatherWriter:undefined});
+                if(planWeather){recordTool('weather_forecast');return reply('completed',planWeather);}
                 const about=answerAboutPlan(body.message,s.lastPlan,s.lastTrip?.cost as any);
                 if(about)return reply('completed',about);
+            }
+            if(natural&&!body.language&&!body.selection&&!body.selectedIds?.length&&!body.tripId&&!body.useTripContext&&asksWeather(body.message)){
+                // Câu hỏi thời tiết đi trước nhánh lập lịch/chi phí: luôn trả lời bằng dự báo thật, không để mô hình đoán trời.
+                const weatherCity=resolveLocation(s.proof?.values.destinationCity||s.lastPlanningInput?.destinationCity||s.filters.locationId||s.filters.city)?.catalogName;
+                const weather=await weatherAdviceReply(body.message,{contextCity:weatherCity,writer:isLocalSmartAssistantEnabled()?weatherWriter:undefined});
+                current();
+                if(weather){recordTool('weather_forecast');return reply('completed',weather);}
+            }
+            if(natural&&!body.language&&!body.selection&&!body.selectedIds?.length&&!body.tripId&&!body.useTripContext){
+                // "A đi B bao nhiêu km / mất bao lâu": số km, giờ đi từ máy chủ tìm đường, không để mô hình đoán.
+                const route=await routeDistanceReply(body.message);
+                current();
+                if(route)return reply('completed',route);
             }
             if(natural&&isLocalSmartAssistantEnabled()&&!body.language&&!body.selection&&!body.selectedIds?.length&&!body.tripId&&!body.useTripContext){
                 const money=await read(()=>answerTripCost({message:body.message,draft:s!.costDraft,from:s!.lastPlanningInput?.departureCity||s!.pendingPlanDraft?.departureCity,
@@ -837,6 +867,11 @@ export class AgentCoreService {
                         result.items=boosted.items;
                         if(boosted.matchedLabels.length)prefNote=`\n(Đã ưu tiên thêm theo sở thích bạn nêu: ${boosted.matchedLabels.join(', ')}.)`;
                     }
+                    // "rẻ nhất mà vẫn trên 4 sao": lọc theo đánh giá rồi xếp giá từ thấp lên, không xếp theo độ nổi bật.
+                    if(result.items.length&&/\b(?:re nhat|gia re nhat|thap nhat|it tien nhat|gia mem nhat)\b/.test(fold(body.message))){
+                        result.items=[...result.items].sort((a:any,b:any)=>(a.priceFrom??9e12)-(b.priceFrom??9e12));
+                        prefNote+=`\n(Đã xếp từ giá thấp đến cao${q.minRating===4?', chỉ lấy nơi được khách chấm từ 4★':''}; rẻ nhất là **${result.items[0].name}**${typeof result.items[0].priceFrom==='number'?` từ ${result.items[0].priceFrom.toLocaleString('vi-VN')} đ/đêm`:''}.)`;
+                    }
                     if(result.items.length){
                         (s.consultant||=consultantMemory()).shown=result.items.map((p:any)=>({id:p.id,category:p.category}));
                         s.consultant.focus=undefined;
@@ -872,6 +907,22 @@ export class AgentCoreService {
                         return reply('no_results','TravelGo chưa có lựa chọn đáp ứng mức giá tham khảo tối đa '+q.maxPriceFrom.toLocaleString('vi-VN')+' VND'+ratingNote+' tại khu vực này.',{result});
                     }
                     let advice=`Hiện trên TravelGo chưa có ${describeIntent(q)} đã duyệt tại ${locName}.`;
+                    // Vướng mức giá: nới giá, giữ các tiêu chí khác, đưa 3 chỗ rẻ nhất để khách tự cân nhắc.
+                    // Nới lần lượt: bỏ giá; bỏ giá + gần biển; bỏ giá + tiện ích. Lấy bước đầu tiên có kết quả, vẫn ở đúng thành phố khách chọn.
+                    let relaxed:any[]=[],kept:CatalogSearchIntent|undefined;
+                    if(category==='hotel'&&q.maxPriceFrom!==undefined){
+                        for(const k of [{...q,maxPriceFrom:undefined},{...q,maxPriceFrom:undefined,nearBeach:undefined,roomView:undefined},{...q,maxPriceFrom:undefined,amenities:undefined}]){
+                            if(JSON.stringify(k)===JSON.stringify(kept))continue;
+                            const f:CatalogFilters={locationId,...(k.roomView?{roomView:k.roomView}:{}),...(k.nearBeach?{nearBeach:true}:{}),...(k.amenities?.length?{amenities:k.amenities}:{}),...(k.minRating!==undefined?{minRating:k.minRating}:{})};
+                            const found=(await read(()=>this.catalog.search(category,f))).items.filter((p:any)=>typeof p.priceFrom==='number').sort((a:any,b:any)=>a.priceFrom-b.priceFrom).slice(0,3);current();
+                            if(found.length){relaxed=found;kept=k;break;}
+                        }
+                    }
+                    if(relaxed.length&&kept){
+                        const still=describeIntent(kept).replace(/^khách sạn ?/,'');
+                        advice+=` Gần nhất với yêu cầu của bạn ở ${locName}${still?` (vẫn ${still})`:''}: ${relaxed.map((p:any)=>`**${p.name}** từ ${p.priceFrom.toLocaleString('vi-VN')} đ/đêm`).join(', ')}. Bạn muốn xem chỗ nào, hay nới thêm ngân sách / bỏ bớt một tiêu chí?`;
+                        return reply('no_results',advice,{result:{...result,items:relaxed}});
+                    }
                     if(sameCityAny.length){
                         advice+=` Tại ${locName} hiện có ${sameCityAny.length} lựa chọn cùng danh mục nhưng chưa gắn tiêu chí này (${sameCityAny.slice(0,3).map(p=>p.name).join(', ')}).`;
                     }
@@ -889,6 +940,7 @@ export class AgentCoreService {
                 }
             }
             if (isLocalSmartAssistantEnabled() && natural && !body.language && !body.selection && !body.tripId && !body.useTripContext) {
+                if (mentionsSeafoodAvoidance(body.message)) s.filters = { ...s.filters, excludedKeywords: [...new Set([...(s.filters.excludedKeywords || []), 'hải sản'])] };
                 const sessionLocId = resolveLocation(s.proof?.values.destinationCity || s.lastPlanningInput?.destinationCity || s.filters.locationId || s.filters.city)?.id;
 
                 // 1. Guided Planner Collection: collects all required fields (matching manual TourPlannerPage) before generating!
@@ -902,6 +954,7 @@ export class AgentCoreService {
                     lastTrip: s.lastTrip,
                     lastPlan: s.lastPlan as any,
                     excludedPlaceIds: (s.lastPlanningInput as any)?.excludedPlaceIds,
+                    contextDestination: sessionLocId ? resolveLocation(sessionLocId)?.catalogName : undefined,
                 });
                 if (guidedPlan?.kind === 'cancelled') {
                     s.pendingPlanDraft = undefined;
@@ -914,8 +967,10 @@ export class AgentCoreService {
                 }
                 if (guidedPlan?.kind === 'ready') {
                     s.pendingPlanDraft = undefined;
-                    const catalog = await read(() => this.catalog.eligible());
+                    let catalog = await read(() => this.catalog.eligible());
                     current();
+                    // Khách đã nói dị ứng / không ăn hải sản: lịch không xếp quán hải sản.
+                    if (s.filters.excludedKeywords?.includes('hải sản')) catalog = catalog.filter(p => p.category !== 'restaurant' || !isSeafoodPlace(p));
                     const planningInput = { ...guidedPlan.input, planningVersion: TIME_AWARE_V2 };
                     const stated = guidedPlan.draft.budgetStated ? guidedPlan.input.totalBudget : null, wanted = guidedPlan.draft.intercity;
                     const days = Math.round((Date.parse(guidedPlan.input.endDate) - Date.parse(guidedPlan.input.startDate)) / 86400000) + 1;
@@ -1048,7 +1103,8 @@ export class AgentCoreService {
                 }
                 // 4. Full-Website Omniscient Conversational AI: answers ANY question using ALL live website data
                 // (12 destinations, 600+ accommodations, 400+ landmarks, restaurants, tours, 128 blogs, 130 community posts, reviews & site features)
-                if (!isExplicitTripSave && !body.selectedIds?.length) {
+                // Khách đang mở một chuyến đã lưu: để nhánh get_trip nạp chuyến, không trả lời chung chung.
+                if (!isExplicitTripSave && !body.selectedIds?.length && !(body.tripId && body.useTripContext)) {
                     const smartGeneral = await answerGeneralWebsiteQuery({
                         message: body.message,
                         recentTurns: (s.turnMemory || []).map(t => ({ user: t.userSummary, assistant: t.botSummary })),
@@ -1308,6 +1364,16 @@ export class AgentCoreService {
                     return{facts:{'reviews.0':`${place.name}: ${reviewEvidenceText(reviewDisplay(value))||'Chưa có review được phép phân tích.'}`.slice(0,890)},
                         cards:[{placeId:id,status:value?.status||'INSUFFICIENT',analyzedReviewCount:reviewDisplay(value)?.analyzedReviewCount||0,sourceRevision:value?.sourceRevision||null}],
                         validateFresh:async()=>{const fresh=await load(),latest=(await read(()=>this.catalog.eligible())).find(p=>p.id===id);if(hash(fresh?{status:fresh.status,sourceRevision:fresh.sourceRevision,method:fresh.method,aspects:fresh.aspects,analyzedReviewCount:fresh.analyzedReviewCount}:null)!==stamp||!latest||hash(this.catalog.publicListing(latest))!==placeStamp)throw new HttpError(409,'Nguồn đánh giá vừa thay đổi.','AGENT_REVIEW_CHANGED');}};
+                };
+                // Công cụ đọc thời tiết: dự báo theo ngày/buổi + đánh giá hoạt động, đối chiếu lịch trình đang mở.
+                adapters.weather_forecast=async(plan,_prior,signal)=>{
+                    const active=s!.lastPlan as any;
+                    const contextCity=resolveLocation(plan.locationText||'')?.catalogName||active?.destinationCity||s!.proof?.values.destinationCity||s!.lastPlanningInput?.destinationCity;
+                    const from=active?.startDate?String(active.startDate).slice(0,10):undefined,to=active?.endDate?String(active.endDate).slice(0,10):from;
+                    const analysis=await analyzeWeatherQuestion(body.message,{contextCity,signal,plan:active,defaultRange:from&&to?{from,to,label:'lịch trình đang mở'}:undefined});
+                    current();
+                    if(!analysis)return{facts:{}};
+                    return{facts:weatherToolFacts(analysis),cards:[{type:'WEATHER_FORECAST',city:analysis.cityLabel,from:analysis.range.from,to:analysis.range.to,overall:analysis.summary.overall,days:analysis.days.slice(0,7).map((d,i)=>({date:d.date,summary:d.summary,tMin:d.tMin,tMax:d.tMax,rainProbability:d.rainProbability,score:analysis.assessments[i].score}))}]};
                 };
                 adapters.cost_advice=async()=>{
                     const criteria=readCostCriteria(body.message,s!.proof?.values||{},s!.costCriteria);
@@ -1825,6 +1891,9 @@ export class AgentCoreService {
             if(adaptiveRead)parsed=adaptiveRead;
             if(advanced&&semantic?.interpretation){parsed=semantic.interpretation;if(reading){const naturalProof=mergeCorePlanProof(undefined,reading.interpretation.canonical),typedCurrent:any={};for(const key of ['startDate','endDate','transportation','adults','children'])if(semantic.patch[key]===undefined){if(naturalProof?.states[key]==='SET')typedCurrent[key]=naturalProof.values[key];else if(naturalProof?.optionalStates?.[key]==='SET')typedCurrent[key]=naturalProof.optionalValues[key];}parsed.canonical=patchCanonical({...typedCurrent,...semantic.patch});reading.question=undefined;}}
             if(advanced&&semantic?.reference&&advisor){advisor.reference={kind:advisor.reference?.kind==='cheaper'?'cheaper':'details',indices:[semantic.reference.index]};s.consultant!.shown=semantic.memory.lists[semantic.reference.category]||[];}
+            // Nút "Mở chuyến này để chỉnh": luôn là lệnh mở chuyến đã chọn, không phụ thuộc Gemini hiểu câu.
+            if(natural&&body.tripId&&body.useTripContext&&/^(?:xem|mo)(?: lai)? (?:trip|chuyen di)\b/.test(fold(body.message))&&parsed.operation!=='get_trip')
+                parsed={...coreInterpretation('Xem Trip của tôi',s.proof?.values||{},false)};
             // A bounded quality comparison reads the existing list; it cannot execute a negated price/transport update.
             if(advisor?.reference?.kind==='compare'&&currentQualityRequest(body.message)&&s.consultant?.shown.length&&!/\d/.test(body.message)&&!travelLocations(normalizeVietnamese(body.message).normalized).length&&!/\b(?:dat|luu|doi xe|phuong tien|lap lich trinh)\b/.test(fold(body.message))){parsed={operation:'compare_travel_options',canonical:''};if(reading)reading.question=undefined;}
             if(advisor?.question&&!semantic?.interpretation&&!semantic?.reference&&!(planningMode&&planningAct?.pace)){if(advisoryGoal(body.message,true)==='COMMENT')s.consultant!.pendingAdvisoryChoice=true;return reply('needs_input',advisor.question);}
@@ -2159,14 +2228,22 @@ export class AgentCoreService {
                         s.hotel = undefined;s.restaurant = undefined;s.mandatoryIds=[];s.ids=[];s.replacedIds=[];s.filters={city:trip.destinationCity};
                         s.boundTrip={id:trip.id,version:hash(trip),title:trip.title};
                         if(natural)s.natural={durationDays:trip.daysCount};
-                        if(planningMode&&'planningVersion' in trip&&trip.planningVersion===TIME_AWARE_V2){
+                        // Trò chuyện tự nhiên cũng nạp lịch đã lưu, để khách nhờ đổi quán, bỏ điểm, xếp lại ngày.
+                        if((planningMode||natural)&&'planningVersion' in trip&&trip.planningVersion===TIME_AWARE_V2){
                             const catalog=await read(()=>this.catalog.eligible());current();
                             const hotelId=trip.lodgingPlaceId||trip.days.flatMap((d:any)=>d.activities).find((a:any)=>a.category==='hotel'&&a.placeId)?.placeId;
                             const hotel=hotelId?catalog.find(p=>p.id===hotelId&&p.category==='hotel'):undefined;
                             // Old snapshots without a lodging identifier remain viewable, never guess a hotel.
                             if((!trip.nightsCount||hotel)&&['car','motorbike'].includes(trip.transportation||'')){
                                 const plan:any=Object.fromEntries(['title','departureCity','destinationCity','startDate','endDate','daysCount','nightsCount','costBasis','costAssumptions','transportation','pacing','adults','children','preferences','totalBudgetUserVND','totalEstimatedCostVND','days','selectedPlaceIds','planningVersion','planning'].filter(k=>(trip as any)[k]!==undefined).map(k=>[k,structuredClone((trip as any)[k])]));
-                                if(hotel)plan.hotelSuggestion={id:hotel.id,name:hotel.name,category:hotel.category,city:hotel.city,province:hotel.province,priceFrom:this.catalog.publicListing(hotel).priceFrom,catalogPriceAvailable:hotel.catalogPriceAvailable};
+                                if(hotel)plan.hotelSuggestion={id:hotel.id,name:hotel.name,category:hotel.category,city:hotel.city,province:hotel.province,priceFrom:this.catalog.publicListing(hotel).priceFrom,catalogPriceAvailable:hotel.catalogPriceAvailable,
+                                    // Tọa độ để bản đồ và link Google Maps xuất phát/về đúng khách sạn (★).
+                                    latitude:hotel.latitude,longitude:hotel.longitude,heroImage:hotel.heroImage} as any;
+                                // Bản lưu không giữ các trường ngân sách tính ra: tính lại để thẻ lịch và bản sửa hợp lệ như lịch vừa tạo.
+                                const over=Math.max(0,(plan.totalEstimatedCostVND||0)-(plan.totalBudgetUserVND||0));
+                                plan.budgetStatus??=over>0?'over_budget':'within_budget';plan.overBudgetVND??=over;
+                                plan.constraintViolations??=[];plan.costAssumptions??=[];
+                                plan.costDifferenceVND??=(plan.totalBudgetUserVND||0)-(plan.totalEstimatedCostVND||0);
                                 plan.budgetAdvice=plannerBudgetAdvice(plan);
                                 prepareTripSnapshot(plan);
                                 s.lastPlan=plan;s.hotel=hotel?.id;s.restaurant=trip.days.flatMap((d:any)=>d.activities).find((a:any)=>a.category==='food'&&a.placeId)?.placeId;
@@ -2177,6 +2254,14 @@ export class AgentCoreService {
                                 s.sourceIds=[...new Set<string>([...trip.selectedPlaceIds,...(hotel?[hotel.id]:[])])].sort();s.sourceProof=this.catalogProof(catalog,s.sourceIds);
                             }
                         }
+                    }
+                    if(natural&&body.useTripContext&&s.lastPlan&&s.boundTrip?.id===trip.id){
+                        // Hiện lại lịch đầy đủ (có nút sửa từng điểm) để khách chỉnh ngay trong chat.
+                        const p:any=s.lastPlan;
+                        return reply('completed',`Mình đã mở chuyến **${trip.title}**. Bạn có thể bấm **Sửa điểm này** / **Đổi quán** ở từng điểm, hoặc nhắn mình, ví dụ: "ngày 1 đổi quán ăn tối, muốn ăn hải sản", "bỏ Cầu Tình Yêu", "xếp lại ngày 2". Sửa xong nhớ bấm lưu để cập nhật chuyến.`,
+                            {tool:parsed.operation,result:{type:'itinerary',source:'TourPlannerService',itinerary:p,
+                                cost:{currency:'VND',basis:p.costBasis,estimated:p.totalEstimatedCostVND,budget:p.totalBudgetUserVND,budgetStatus:p.budgetStatus,overBudget:p.overBudgetVND},
+                                warnings:['Lịch đã lưu được mở lại để chỉnh; chưa thay đổi gì.']}});
                     }
                     return reply('completed', body.useTripContext ? 'Đã mở Trip và nạp slots du lịch theo đồng ý riêng; không nạp ghi chú/profile.' : 'Đã mở Trip của bạn; chưa nạp slots vào ngữ cảnh model.', { tool: parsed.operation, result: { type: 'trip', trip } });
                 }
@@ -2305,6 +2390,198 @@ export class AgentCoreService {
         finally {
             s.mutating = false;
         }
+    }
+    /**
+     * Sửa tại chỗ lịch đang mở trong phiên: đổi quán, đổi điểm, lên/xuống, bỏ điểm, xếp lại ngày.
+     * Chỉ ngày được sửa thay đổi. Sau khi khách tự chọn, nếu ngày đó phải đi vòng thì nhắc và hỏi có xếp lại không.
+     */
+    private async localPlanEdit(s:any,message:string,planningMode:boolean,h:{reply:(...args:any[])=>any;read:(f:()=>Promise<any>)=>Promise<any>;current:()=>void;markEdit:()=>void}):Promise<any>{
+        const {reply,read,current}=h,plan0=s.lastPlan as GeneratedItinerary,input=s.lastPlanningInput as PlannerInput,n=fold(message);
+        const city=input.destinationCity;
+        // Trả lời cho câu hỏi "có muốn xếp lại không?" vừa hỏi ở lượt trước.
+        let pending:State['pendingReorder']|undefined;
+        if(s.pendingReorder){
+            const asked=s.pendingReorder;s.pendingReorder=undefined;
+            if(/^(?:khong|thoi|giu nguyen|giu|de vay|khoi|ko|k)\b/.test(n))
+                return reply('completed',`Ok, mình giữ nguyên lịch ngày ${asked.day} như hiện tại.${asked.edit?' Lịch chưa thay đổi.':''}`);
+            const saidDay=n.match(/\bngay\s*(\d{1,2})\b/)?.[1];
+            if(/^(?:co|ok|oke|okay|uh|u|um|dong y|duoc|vang|da|yes|lam di)\b/.test(n)||(/^xep lai\b/.test(n)&&(!saidDay||Number(saidDay)===asked.day)))pending=asked;
+        }
+        const mealSwap=pending?undefined:readMealSwap(message,plan0);
+        const placeEdit=pending||mealSwap?undefined:readPlaceEdit(message,plan0);
+        const removing=!pending&&!mealSwap&&!placeEdit&&!planningMode&&/^\s*(?:bo|loai|xoa|khong di|khong ghe)\b/.test(n);
+        if(!pending&&!mealSwap&&!placeEdit&&!removing)return;
+        if(mealSwap?.question)return reply('needs_input',mealSwap.question);
+        if(placeEdit?.kind==='question')return reply('needs_input',placeEdit.question);
+        let removeEdit:ReturnType<typeof readAdaptivePlanEdit>;
+        if(removing){
+            removeEdit=readAdaptivePlanEdit(message,input,plan0,[]);
+            if(removeEdit?.question)return reply('needs_input',removeEdit.question);
+            if(!removeEdit?.removePlaceId||Object.keys(removeEdit.patch).length)return;
+        }
+        h.markEdit();
+        const rows=await read(()=>this.catalog.eligible());current();
+        const hotelRow=rows.find(p=>p.id===plan0.hotelSuggestion?.id);
+        const baselineOf=(plan:GeneratedItinerary)=>({...plan,hotelSuggestion:hotelRow||plan.hotelSuggestion}) as any;
+        const run=(edit:any,from:GeneratedItinerary=plan0)=>read(()=>withinDeadline(()=>TourPlannerService.replanItinerary(input,baselineOf(from),edit,{catalog:rows}),15000));
+        const geo=(p:any)=>p&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude))&&(Number(p.latitude)!==0||Number(p.longitude)!==0);
+        const km=(a:any,b:any)=>{if(!geo(a)||!geo(b))return 0;const r=Math.PI/180,dl=(b.latitude-a.latitude)*r,dg=(b.longitude-a.longitude)*r;const x=Math.sin(dl/2)**2+Math.cos(a.latitude*r)*Math.cos(b.latitude*r)*Math.sin(dg/2)**2;return 12742*Math.asin(Math.sqrt(x));};
+        const stopsOf=(plan:GeneratedItinerary,day:number)=>plan.days[day-1].activities.filter(a=>a.placeId&&geo(a)&&(a.category==='sightseeing'||a.category==='food'));
+        const dayKm=(plan:GeneratedItinerary,day:number)=>{const path=[hotelRow,...stopsOf(plan,day),hotelRow].filter(geo);let sum=0;for(let i=1;i<path.length;i++)sum+=km(path[i-1],path[i]);return sum;};
+        const sights=(plan:GeneratedItinerary,day:number)=>plan.days[day-1].activities.filter(a=>a.category==='sightseeing').map(a=>a.title).join(' → ');
+        const kmText=(v:number)=>v<10?v.toFixed(1).replace('.',','):Math.round(v).toString();
+        const byName=(name:string,categories:string[])=>{
+            const want=fold(name),words=want.split(' ').filter(w=>w.length>=2),pool=rows.filter(p=>categories.includes(p.category)&&matchesLocation(p,city)&&geo(p));
+            return pool.find(p=>fold(p.name)===want)||pool.find(p=>fold(p.name).includes(want))||
+                pool.map(p=>({p,hit:words.filter(w=>new RegExp(`\\b${w}\\b`).test(fold(p.name))).length})).filter(x=>x.hit>=Math.max(2,Math.ceil(words.length*0.7))).sort((a,b)=>b.hit-a.hit)[0]?.p;
+        };
+        // Sau khi khách tự chọn: ngày đó có phải đi vòng không? Có thì hỏi xếp lại.
+        const routeHint=async(plan:GeneratedItinerary,day:number,changed?:{title:string;id?:string})=>{
+            let reordered:GeneratedItinerary|undefined;
+            try{reordered=await run({dayNumber:day,reorder:true},plan);current();}catch(error){if(!(error instanceof HttpError))throw error;return {text:'',followUps:[] as string[]};}
+            const before=dayKm(plan,day),after=dayKm(reordered!,day);
+            // Điểm vừa đổi có làm đi vòng không: quãng phải chạy thêm so với đi thẳng từ điểm trước tới điểm sau.
+            let lead='',extra=0;
+            if(changed){const list=stopsOf(plan,day),i=list.findIndex(a=>a.title===changed.title),prev=i>0?list[i-1]:hotelRow,next=list[i+1]||hotelRow;
+                extra=i>=0?km(prev,list[i])+km(list[i],next)-km(prev,next):0;
+                const late=i>=0&&list[i].category==='sightseeing'&&list.slice(0,i).some(a=>a.category==='food'&&a.timeSlot==='dinner');
+                if(extra>=3)lead=`**${changed.title.replace(/^(?:Ăn trưa|Ăn tối)\s*[–-]\s*/,'')}** nằm lệch khỏi đường đi${late?' (đang bị xếp sau bữa tối)':''}, phải chạy thêm khoảng ${kmText(extra)} km so với đi thẳng. `;}
+            const saves=before-after;
+            if(saves<1.5||(after>before*0.85&&extra<3))return {text:'',followUps:[] as string[]};
+            s.pendingReorder={day};
+            return {text:`\n\n⚠️ Lưu ý: ${lead}Với thứ tự hiện tại, ngày ${day} đi khoảng ${kmText(before)} km. Nếu xếp lại theo đường ngắn nhất (${sights(reordered!,day)}) thì chỉ còn khoảng ${kmText(after)} km. Bạn có muốn mình xếp lại ngày ${day} không?`,
+                followUps:[`Xếp lại ngày ${day}`,'Giữ nguyên']};
+        };
+        const finish=async(plan:GeneratedItinerary,text:string,warning:string,day:number,changed?:{title:string})=>{
+            const totalBefore=s.lastTrip?.total;
+            const {publicPlan,tripCost}=await this.commitLocalReplan(s,plan,rows,read,current);
+            const change=tripCost&&typeof totalBefore==='number'?tripCost.total-totalBefore:plan.totalEstimatedCostVND-plan0.totalEstimatedCostVND;
+            const costText=` Chi phí trọn chuyến ${change===0?'không đổi':(change>0?'tăng ':'giảm ')+Math.abs(change).toLocaleString('vi-VN')+'đ'}.`;
+            const hint=changed?await routeHint(plan,day,changed):{text:'',followUps:[] as string[]};
+            return reply('completed',text+costText+' Các ngày khác giữ nguyên; chưa lưu vào Chuyến đi của tôi.'+hint.text,{tool:'plan_trip',result:{type:'itinerary',source:'TourPlannerService',itinerary:publicPlan,
+                cost:{currency:'VND',basis:plan.costBasis,estimated:plan.totalEstimatedCostVND,budget:plan.totalBudgetUserVND,budgetStatus:plan.budgetStatus,overBudget:plan.overBudgetVND},
+                ...(tripCost?{tripCost}:{}),...(hint.followUps.length?{followUps:hint.followUps}:{}),
+                warnings:[warning,...plan.costAssumptions,...plan.constraintViolations]}});
+        };
+        // Không ghé được nếu giữ thứ tự: hỏi khách có muốn xếp lại ngày để ghé không.
+        const askReorder=async(day:number,edit:NonNullable<State['pendingReorder']>['edit'],label:string,why:string)=>{
+            try{await run({dayNumber:day,reorder:true,...edit});current();}
+            catch(error){if(!(error instanceof HttpError))throw error;return reply('needs_input',`${why} Kể cả xếp lại cả ngày ${day} cũng không đủ giờ, nên mình giữ nguyên lịch. Bạn thử chọn chỗ gần lộ trình hơn nhé.`);}
+            s.pendingReorder={day,edit,label};
+            return reply('needs_input',`${why} Nếu xếp lại thứ tự các điểm trong ngày ${day} thì vẫn ghé được **${label}**. Bạn có muốn mình xếp lại ngày ${day} không? Lịch hiện tại chưa thay đổi.`,{result:{type:'itinerary',source:'TourPlannerService',itinerary:{...plan0,hotelSuggestion:plan0.hotelSuggestion},followUps:[`Xếp lại ngày ${day}`,'Giữ nguyên']}});
+        };
+
+        // Khách đồng ý xếp lại (sau lời nhắc đi vòng, hoặc để ghé chỗ ở xa).
+        if(pending||placeEdit?.kind==='reorder'){
+            const day=pending?.day??(placeEdit as any).dayNumber,before=dayKm(plan0,day);
+            let plan:GeneratedItinerary;
+            try{plan=await run({dayNumber:day,reorder:true,...(pending?.edit||{})});current();}
+            catch(error){if(!(error instanceof HttpError))throw error;return reply('needs_input',error.message+' Lịch hiện tại được giữ nguyên.');}
+            const after=dayKm(plan,day);
+            const text=`Mình đã xếp lại ngày ${day} theo đường ngắn nhất${pending?.label?`, vẫn ghé **${pending.label}**`:''}: ${sights(plan,day)}. Quãng đường ngày ${day} khoảng ${kmText(after)} km${!pending?.edit&&before-after>=0.5?` (trước đó ${kmText(before)} km)`:''}, giờ đi các chặng đã tính lại.`;
+            return finish(plan,text,'Đã xếp lại thứ tự một ngày; các ngày khác giữ nguyên.',day);
+        }
+
+        if(mealSwap){
+            const slotName=mealSwap.slot==='lunch'?'ăn trưa':'ăn tối',day=plan0.days[mealSwap.dayNumber-1];
+            const target=day.activities.find(a=>a.category==='food'&&a.timeSlot===mealSwap.slot);
+            if(!target)return reply('needs_input',`Ngày ${mealSwap.dayNumber} chưa có bữa ${slotName} trong lịch. Bạn chọn bữa khác hoặc ngày khác nhé.`);
+            const used=new Set(plan0.days.flatMap(d=>d.activities.map(a=>a.placeId)).filter(Boolean));
+            let pool=rows.filter(p=>p.category==='restaurant'&&matchesLocation(p,city)&&geo(p)&&!used.has(p.id)&&!s.replacedIds.includes(p.id));
+            let note='',dish=mealSwap.dish;
+            const picked=mealSwap.target?byName(mealSwap.target,['restaurant']):undefined;
+            if(mealSwap.target&&!picked)dish=mealSwap.target;
+            if(picked&&used.has(picked.id))return reply('needs_input',`**${picked.name}** đã có trong lịch rồi. Bạn chọn quán khác nhé.`);
+            if(!picked&&dish){
+                const words=(d:string)=>pool.filter(p=>new RegExp(`\\b${d}\\b`).test(fold([p.name,p.summary,p.description,...(Array.isArray(p.highlights)?p.highlights:[])].join(' '))));
+                let hit=words(fold(dish));
+                const seafood=/^(?:oc|so|ngheu|hau|cua|ghe|tom|muc|ca|hai san tuoi song)$/.test(fold(dish));
+                if(!hit.length&&seafood){hit=words('hai san');if(hit.length)note=`Danh mục HuGo ở ${city} chưa có quán chuyên "${dish}", nên mình chọn quán hải sản gần lộ trình nhất (thường có món này). `;}
+                else if(!hit.length)note=`Danh mục HuGo ở ${city} chưa có quán "${dish}", nên mình chọn quán ngon gần lộ trình nhất. `;
+                if(hit.length)pool=hit;
+            }
+            if(!picked&&!pool.length)return reply('no_results',`Danh mục HuGo ở ${city} chưa có quán khác để thay cho bữa ${slotName} ngày ${mealSwap.dayNumber}. Lịch hiện tại được giữ nguyên.`);
+            // Quán thuận đường: ít đi vòng nhất giữa điểm trước và điểm sau bữa ăn.
+            const index=day.activities.indexOf(target);
+            const prev=[...day.activities.slice(0,index)].reverse().find(a=>a.placeId&&geo(a))||hotelRow;
+            const next=day.activities.slice(index+1).find(a=>a.placeId&&geo(a)&&a.category!=='hotel')||hotelRow;
+            const detour=(p:any)=>km(prev,p)+km(p,next)-km(prev,next);
+            const ranked=picked?[{p:picked}]:pool.map(p=>({p,d:detour(p)})).sort((x,y)=>(x.d-(Number(x.p.rating)||0)*0.6)-(y.d-(Number(y.p.rating)||0)*0.6)).slice(0,4);
+            let plan:GeneratedItinerary|undefined,chosen:any,lastError:unknown;
+            for(const {p} of ranked){
+                try{plan=await run({dayNumber:mealSwap.dayNumber,swapMeal:{slot:mealSwap.slot,restaurantId:p.id}});chosen=p;break;}
+                catch(error){if(!(error instanceof HttpError))throw error;lastError=error;}
+            }
+            current();
+            if(!plan){
+                const near=prev&&prev!==hotelRow?(prev as any).title:undefined;
+                if(picked)return askReorder(mealSwap.dayNumber,{swapMeal:{slot:mealSwap.slot,restaurantId:picked.id}},picked.name,
+                    `**${picked.name}** cách ${near?`**${near}**`:'điểm trước'} khoảng ${kmText(km(prev,picked))} km; giữ thứ tự hiện tại thì không kịp giờ cho bữa ${slotName}.`);
+                const closest=[...pool].sort((a,b)=>km(prev,a)-km(prev,b))[0];
+                if(lastError instanceof HttpError&&lastError.code==='REPLAN_SELECTION_CONFLICT'&&closest)
+                    return reply('needs_input',`${note}Bữa ${slotName} ngày ${mealSwap.dayNumber} đang ở${near?` gần **${near}**`:' xa trung tâm'}; quán gần nhất trong danh mục HuGo là **${closest.name}**, cách khoảng ${kmText(km(prev,closest))} km. Đổi sang đó thì phải chạy về rồi quay lại, không đủ giờ cho các điểm còn lại trong ngày, nên mình giữ nguyên lịch. Bạn có thể ăn quán địa phương quanh đó, hoặc nhắn "đổi quán ăn ${mealSwap.slot==='lunch'?'tối':'trưa'} ngày ${mealSwap.dayNumber}" nếu muốn đổi bữa khác.`);
+                return reply('needs_input',(lastError instanceof HttpError?lastError.message+' ':'')+'Lịch hiện tại được giữ nguyên.');
+            }
+            if(target.placeId&&!s.replacedIds.includes(target.placeId))s.replacedIds=[...s.replacedIds,target.placeId].slice(-50);
+            const others=picked?[]:ranked.filter(x=>x.p.id!==chosen.id).slice(0,2).map(x=>`**${x.p.name}**`);
+            const swapped=plan.days[mealSwap.dayNumber-1].activities.find(a=>a.placeId===chosen.id);
+            const text=`${note}Mình đã đổi bữa ${slotName} ngày ${mealSwap.dayNumber} sang **${chosen.name}**${Number(chosen.rating)?` (${Number(chosen.rating).toFixed(1)}★)`:''}${swapped?.expectedStart?`, ăn lúc ${swapped.expectedStart}`:''}${picked?'':', quán nằm thuận đường nên không phải chạy vòng'}. Giờ đi các chặng trong ngày đã tính lại.${others.length?` Nếu chưa ưng, nhắn "đổi quán ${slotName} ngày ${mealSwap.dayNumber}" lần nữa để thử ${others.join(' hoặc ')}.`:''}`;
+            return finish(plan,text,'Chỉ đổi một bữa; các ngày khác giữ nguyên. Cần xác nhận giá và giờ mở cửa của quán.',mealSwap.dayNumber,picked?{title:swapped?.title||chosen.name}:undefined);
+        }
+
+        if(placeEdit?.kind==='swap'){
+            const r=byName(placeEdit.to,['attraction','tour']);
+            if(!r)return reply('needs_input',`Danh mục HuGo ở ${city} chưa có điểm "${placeEdit.to}". Bạn kiểm tra lại tên, hoặc hỏi mình "gợi ý điểm tham quan ở ${city}" để chọn nhé.`);
+            if(plan0.days.some(d=>d.activities.some(a=>a.placeId===r.id)))return reply('needs_input',`**${r.name}** đã có trong lịch rồi. Bạn chọn điểm khác nhé.`);
+            const edit={swapPlace:{activityId:placeEdit.activityId,placeId:r.id}};
+            let plan:GeneratedItinerary;
+            try{plan=await run({dayNumber:placeEdit.dayNumber,...edit});current();}
+            catch(error){if(!(error instanceof HttpError))throw error;
+                return askReorder(placeEdit.dayNumber,edit,r.name,`Đổi **${placeEdit.fromTitle}** sang **${r.name}** mà giữ thứ tự hiện tại thì không đủ giờ (giờ mở cửa hoặc đường xa).`);}
+            const text=`Mình đã đổi **${placeEdit.fromTitle}** sang **${r.name}** trong ngày ${placeEdit.dayNumber}: ${sights(plan,placeEdit.dayNumber)}. Giờ đi các chặng đã tính lại.`;
+            if(placeEdit.fromTitle&&!s.replacedIds.includes(plan0.days[placeEdit.dayNumber-1].activities.find(a=>a.id===placeEdit.activityId)?.placeId))
+                s.replacedIds=[...s.replacedIds,plan0.days[placeEdit.dayNumber-1].activities.find(a=>a.id===placeEdit.activityId)!.placeId].filter(Boolean).slice(-50);
+            return finish(plan,text,'Chỉ đổi một điểm; các ngày khác giữ nguyên.',placeEdit.dayNumber,{title:r.name});
+        }
+
+        if(placeEdit?.kind==='move'){
+            const day=placeEdit.dayNumber,list=plan0.days[day-1].activities.filter(a=>a.category==='sightseeing');
+            const i=list.findIndex(a=>a.id===placeEdit.activityId),j=i+placeEdit.dir;
+            if(i<0||j<0||j>=list.length)return reply('needs_input',`**${placeEdit.fromTitle}** đã ở ${placeEdit.dir<0?'đầu':'cuối'} ngày ${day} rồi.`);
+            const ids=list.map(a=>a.id);[ids[i],ids[j]]=[ids[j],ids[i]];
+            let plan:GeneratedItinerary;
+            try{plan=await run({dayNumber:day,orderedIds:ids});current();}
+            catch(error){if(!(error instanceof HttpError))throw error;return reply('needs_input',error.message+' Lịch hiện tại được giữ nguyên.');}
+            const text=`Mình đã ${placeEdit.dir<0?'đưa':'dời'} **${placeEdit.fromTitle}** ${placeEdit.dir<0?'lên trước':'xuống sau'} trong ngày ${day}: ${sights(plan,day)}. Giờ đi các chặng đã tính lại.`;
+            return finish(plan,text,'Chỉ đổi thứ tự một ngày; các ngày khác giữ nguyên.',day,{title:placeEdit.fromTitle});
+        }
+
+        // "bỏ điểm số 2", "bỏ chùa X ra": chỉ xếp lại đúng ngày có điểm đó.
+        const removeDay=plan0.days.find(d=>d.activities.some(a=>a.placeId===removeEdit!.removePlaceId))?.dayNumber;
+        if(!removeDay)return;
+        const removed=plan0.days[removeDay-1].activities.find(a=>a.placeId===removeEdit!.removePlaceId);
+        let plan:GeneratedItinerary;
+        try{plan=await run({dayNumber:removeDay,removePlaceId:removeEdit!.removePlaceId});current();}
+        catch(error){if(!(error instanceof HttpError))throw error;return reply('needs_input',error.message+' Lịch hiện tại được giữ nguyên.');}
+        s.lastPlanningInput={...input,excludedPlaceIds:[...new Set([...(input.excludedPlaceIds||[]),removeEdit!.removePlaceId!])]};
+        return finish(plan,`Mình đã bỏ **${removed?.title||'điểm này'}** khỏi ngày ${removeDay} và xếp lại ngày đó theo đường ngắn nhất: ${sights(plan,removeDay)||'chỉ còn các bữa ăn'}.`,'Chỉ xếp lại một ngày; các ngày khác giữ nguyên.',removeDay);
+    }
+    /** Lịch vừa sửa cục bộ (đổi quán, bỏ điểm) trở thành lịch hiện tại của phiên, lưu được như bản vừa tạo. */
+    private async commitLocalReplan(s:any,plan:GeneratedItinerary,rows:any[],read:(f:()=>Promise<any>)=>Promise<any>,current:()=>void){
+        const hotel=plan.hotelSuggestion as any,price=hotel?this.catalog.publicListing(hotel).priceFrom:null;
+        const publicPlan={...plan,budgetAdvice:plannerBudgetAdvice(plan),...(hotel?{hotelSuggestion:{id:hotel.id,name:hotel.name,category:hotel.category,city:hotel.city,province:hotel.province,
+            priceFrom:price,catalogPriceAvailable:price!==null,latitude:hotel.latitude,longitude:hotel.longitude,heroImage:hotel.heroImage}}:{})};
+        const usedIds=[...new Set([...plan.selectedPlaceIds,...(hotel?[hotel.id]:[])])].sort();
+        let tripCost:any;
+        if(s.lastTrip){
+            try{tripCost=await read(()=>costOfPlan({plan,from:s.lastPlanningInput.departureCity,wanted:s.lastTrip.intercity,
+                budget:s.lastTrip.budgetStated?plan.totalBudgetUserVND:null,catalog:rows}));current();
+                s.lastTrip={...s.lastTrip,cost:tripCost,total:tripCost.total};}
+            catch(error){if(error instanceof HttpError&&/AGENT_/.test(error.code||''))throw error;}
+        }
+        s.planState={input:structuredClone(s.lastPlanningInput),plan:structuredClone(plan),catalogStamp:catalogFingerprint(rows,usedIds)};
+        s.sourceIds=usedIds;s.sourceProof=this.catalogProof(rows,usedIds);
+        return {publicPlan,tripCost};
     }
     private catalogProof(rows: any[], ids: string[]) { return hash(ids.map(id => { const p = rows.find(x => x.id === id); if (!p)
         return { id, unavailable: true }; const v = this.catalog.publicListing(p); return { listing: v, latitude: p.latitude, longitude: p.longitude, duration: p.duration, openingHours: p.openingHours }; })); }

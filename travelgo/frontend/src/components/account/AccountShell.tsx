@@ -38,9 +38,10 @@ export function AccountShell({ title, description, actions, children }: AccountS
   const { user, isPartner } = useAuth();
   const items: NavItem[] = [
     { to: '/profile', label: 'Hồ sơ', icon: UserRound },
+    // Cùng logic sắp xếp với Kênh đối tác / Quản trị: việc đang theo dõi (đơn, chuyến đi) trước, mục lưu trữ sau.
     { to: '/bookings', label: 'Đơn đặt chỗ', icon: ReceiptText },
-    { to: '/favorites', label: 'Yêu thích', icon: Heart },
     { to: '/my-trips', label: 'Chuyến đi', icon: Map },
+    { to: '/favorites', label: 'Yêu thích', icon: Heart },
     isPartner
       ? { to: '/partner', label: 'Kênh đối tác', icon: Building2 }
       : { to: '/become-partner', label: 'Trở thành đối tác', icon: Building2 },

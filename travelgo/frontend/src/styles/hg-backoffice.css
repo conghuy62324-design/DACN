@@ -7,7 +7,7 @@
   --hgbo-table-head-h:44px; --hgbo-row-h:52px;
   --hgbo-panel-sm:480px;   --hgbo-panel-md:640px; --hgbo-panel-lg:880px;
   --hgbo-nav-bg:var(--hg-primary);
-  --hgbo-nav-active:var(--hg-primary-hover);
+  --hgbo-nav-active:rgba(255,255,255,.14);   /* rõ hơn nền navy: mục đang chọn dễ nhận ra */
   --hgbo-nav-hover:rgba(255,255,255,.08);
   --hgbo-nav-text:var(--hg-on-dark-muted);  /* #C9D6E2 trên #083B63 ≈ 7,9:1 */
   --hgbo-nav-marker:var(--hg-cta);          /* vạch 3px mục đang chọn: chỉ trang trí */
@@ -42,8 +42,7 @@
 .hgbo-thumb{display:grid;place-items:center;width:64px;height:48px;border-radius:var(--hg-radius-sm);object-fit:cover;background:var(--hg-surface-muted);color:var(--hg-subtle);flex-shrink:0;overflow:hidden}
 .hgbo-thumb svg{width:20px;height:20px}
 .hgbo-thumb--banner{width:96px;height:32px}
-.hgbo-spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:hgbo-spin .7s linear infinite;flex-shrink:0}
-@keyframes hgbo-spin{to{transform:rotate(360deg)}}
+/* .hgbo-spin: chuyển sang hg-ui.css (nạp toàn cục). */
 .hgbo-skel{display:block;border-radius:var(--hg-radius-sm);background:linear-gradient(90deg,var(--hg-surface-muted) 0%,var(--hg-border) 50%,var(--hg-surface-muted) 100%);background-size:200% 100%;animation:hgbo-shimmer 1.2s ease-in-out infinite}
 @keyframes hgbo-shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
 @media (prefers-reduced-motion:reduce){.hgbo-skel,.hgbo-spin{animation:none}}
@@ -178,47 +177,8 @@
 .hgbo-segmented button{height:32px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--hg-muted);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .hgbo-segmented button[aria-pressed="true"],.hgbo-segmented button[aria-checked="true"]{background:var(--hg-primary);color:var(--hg-on-dark)}
 
-/* ---------- Nút ---------- */
-.hgbo-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border:1px solid transparent;border-radius:var(--hg-radius-md);font:inherit;font-size:14px;font-weight:600;line-height:1;white-space:nowrap;text-decoration:none;cursor:pointer;box-sizing:border-box;transition:background var(--hg-dur) var(--hg-ease),border-color var(--hg-dur) var(--hg-ease)}
-.hgbo-btn svg{width:16px;height:16px;flex-shrink:0}
-.hgbo-btn__content{display:inline-flex;align-items:center;gap:8px}
-.hgbo-btn.is-loading .hgbo-btn__content{visibility:hidden}
-.hgbo-btn.is-loading .hgbo-spin{position:absolute;left:calc(50% - 8px);top:calc(50% - 8px)}
-.hgbo-btn--sm{height:32px;padding:0 10px;font-size:13px}
-.hgbo-btn--primary{background:var(--hg-primary);color:var(--hg-on-dark)}
-.hgbo-btn--primary:hover:not(:disabled){background:var(--hg-primary-hover)}
-.hgbo-btn--secondary{background:var(--hg-surface);border-color:var(--hg-border-strong);color:var(--hg-primary)}
-.hgbo-btn--secondary:hover:not(:disabled){background:var(--hg-primary-50);border-color:var(--hg-border-hover)}
-.hgbo-btn--danger{background:var(--hg-danger);color:var(--hg-on-dark)}
-.hgbo-btn--danger:hover:not(:disabled){filter:brightness(.9)}
-.hgbo-btn--ghost{background:transparent;color:var(--hg-link)}
-.hgbo-btn--ghost:hover:not(:disabled){background:var(--hg-primary-50)}
-.hgbo-btn--ghost-danger{background:transparent;color:var(--hg-danger)}
-.hgbo-btn--ghost-danger:hover:not(:disabled){background:var(--hg-danger-50)}
-.hgbo-btn:disabled,.hgbo-btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
-.hgbo-btn--icon{width:40px;padding:0}
-.hgbo-btn--icon.hgbo-btn--sm{width:32px}
-@media (max-width:767px){
-  .hgbo-btn{height:44px}
-  .hgbo-btn--sm{height:36px}
-  .hgbo-btn--icon{width:44px}
-  .hgbo-btn--icon.hgbo-btn--sm{width:36px}
-}
-
-/* ---------- StatusPill ---------- */
-.hgbo-pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border:1px solid transparent;border-radius:var(--hg-radius-pill);font-size:12px;font-weight:600;line-height:1;white-space:nowrap;box-sizing:border-box;vertical-align:middle}
-.hgbo-pill--sm{height:22px;padding:0 8px}
-.hgbo-pill__dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
-.hgbo-pill svg{width:12px;height:12px;flex-shrink:0}
-.hgbo-pill--neutral{background:var(--hg-surface-muted);color:var(--hg-muted);border-color:var(--hg-border)}
-.hgbo-pill--neutral .hgbo-pill__dot{background:var(--hg-subtle)}
-.hgbo-pill--info{background:var(--hg-info-50);color:var(--hg-primary)}
-.hgbo-pill--info .hgbo-pill__dot{background:var(--hg-link)}
-.hgbo-pill--warning{background:var(--hg-warning-50);color:var(--hg-warning-text)}
-.hgbo-pill--success{background:var(--hg-success-50);color:var(--hg-success)}
-.hgbo-pill--danger{background:var(--hg-danger-50);color:var(--hg-danger)}
-.hgbo-pill--archived{background:transparent;color:var(--hg-muted);border:1px dashed var(--hg-border-strong)}
-.hgbo-pill--archived .hgbo-pill__dot{display:none}
+/* ---------- Nút & StatusPill ----------
+   Đã chuyển sang hg-ui.css (nạp toàn cục) để Khách hàng / Đối tác / Quản trị dùng chung một bộ. */
 .hgbo-chiprole{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:var(--hg-radius-sm);background:var(--hg-primary-50);color:var(--hg-primary);font-size:12px;font-weight:600;white-space:nowrap}
 .hgbo-chiprole svg{width:12px;height:12px}
 
@@ -234,6 +194,25 @@ a.hgbo-kpi:hover{border-color:var(--hg-border-hover)}
 .hgbo-kpi__icon--success{background:var(--hg-success-50);color:var(--hg-success)}
 .hgbo-kpi__value{font-size:28px;font-weight:700;line-height:1.1;color:var(--hg-text-heading);font-variant-numeric:tabular-nums}
 .hgbo-kpi__hint{font-size:12px;color:var(--hg-muted)}
+/* KPI có chiều sâu (22/12/2026): vạch màu theo trạng thái, icon chuyển sắc, nổi nhẹ khi rê, thanh tỷ lệ. Dùng chung Admin/Partner. */
+.hgbo-kpi{--kpi-accent:var(--hg-primary);--kpi-soft:var(--hg-primary-50);position:relative;overflow:hidden;box-shadow:var(--hg-shadow-1);transition:border-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease)}
+.hgbo-kpi::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:var(--kpi-accent);opacity:.9}
+.hgbo-kpi::after{content:"";position:absolute;right:-40px;bottom:-40px;width:120px;height:120px;border-radius:50%;background:radial-gradient(circle,var(--kpi-soft) 0%,transparent 70%);pointer-events:none}
+.hgbo-kpi[data-tone="info"]{--kpi-accent:var(--hg-link);--kpi-soft:var(--hg-info-50)}
+.hgbo-kpi[data-tone="warning"]{--kpi-accent:#E9A23B;--kpi-soft:var(--hg-warning-50)}
+.hgbo-kpi[data-tone="success"]{--kpi-accent:var(--hg-success);--kpi-soft:var(--hg-success-50)}
+.hgbo-kpi[data-tone="danger"]{--kpi-accent:var(--hg-danger);--kpi-soft:var(--hg-danger-50)}
+a.hgbo-kpi:hover{transform:translateY(-2px);box-shadow:var(--hg-shadow-2);border-color:var(--hg-border)}
+.hgbo-kpi__icon{position:relative;z-index:1;background:linear-gradient(135deg,var(--hg-primary-50),var(--hg-primary-100))}
+.hgbo-kpi__icon--info{background:linear-gradient(135deg,var(--hg-info-50),#D6E7F8);color:var(--hg-link)}
+.hgbo-kpi__icon--warning{background:linear-gradient(135deg,var(--hg-warning-50),#FCE6BF)}
+.hgbo-kpi__icon--success{background:linear-gradient(135deg,var(--hg-success-50),#CDEBDC)}
+.hgbo-kpi__icon--danger{background:linear-gradient(135deg,var(--hg-danger-50),#F9D3CF)}
+.hgbo-kpi__share{position:relative;z-index:1;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--hg-muted)}
+.hgbo-kpi__meter{flex:1;height:6px;border-radius:999px;background:var(--hg-surface-muted);box-shadow:inset 0 0 0 1px var(--hg-border);overflow:hidden}
+.hgbo-kpi__meter>span{display:block;height:100%;min-width:2px;border-radius:inherit;background:var(--kpi-accent)}
+.hgbo-kpi__share-text{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){a.hgbo-kpi:hover{transform:none}}
 @media (max-width:767px){.hgbo-kpi{padding:16px}.hgbo-kpi__value{font-size:24px}}
 .hgbo-kpis{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
 .hgbo-kpis--5{grid-template-columns:repeat(5,minmax(0,1fr))}

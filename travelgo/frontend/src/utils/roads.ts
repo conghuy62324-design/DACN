@@ -126,7 +126,9 @@ export function googleMapsTripLinks(points: GeoPoint[], profile: TravelProfile, 
   // Bỏ điểm trùng liền nhau; `at` giữ chỉ số gốc để nhãn phần (★ → 3) khớp danh sách ban đầu.
   const at = points.map((_, i) => i).filter((i) => i === 0 || part(points[i]) !== part(points[i - 1])), pts = at.map((i) => points[i]);
   if (pts.length < 2) return [];
-  const mode = profile === 'foot' ? 'walking' : profile === 'motorbike' ? 'two-wheeler' : 'driving', span = maxStops + 1, links: MapsLink[] = [];
+  // Google Maps chưa vẽ lộ trình nhiều điểm cho xe hai bánh ở Việt Nam ("outside coverage for two-wheelers"),
+  // nên lộ trình cả ngày dùng chế độ ô tô: đường đi gần như trùng, và Google vẽ đủ mọi điểm.
+  const mode = profile === 'foot' ? 'walking' : 'driving', span = maxStops + 1, links: MapsLink[] = [];
   for (let start = 0; start < pts.length - 1; start += span) {
     const end = Math.min(pts.length - 1, start + span), stops = pts.slice(start + 1, end);
     const query = new URLSearchParams({ api: '1', origin: part(pts[start]), destination: part(pts[end]), travelmode: mode });
@@ -137,7 +139,8 @@ export function googleMapsTripLinks(points: GeoPoint[], profile: TravelProfile, 
 }
 
 export function googleMapsUrl(to: GeoPoint, profile: TravelProfile, from?: GeoPoint | null): string {
-  const query = new URLSearchParams({ api: '1', destination: `${to.lat},${to.lon}`, travelmode: profile === 'foot' ? 'walking' : profile === 'motorbike' ? 'two-wheeler' : 'driving' });
+  // Một chặng: app Google Maps trên điện thoại có chế độ xe máy; trình duyệt máy tính thì dùng ô tô cho chắc vẽ được đường.
+  const query = new URLSearchParams({ api: '1', destination: `${to.lat},${to.lon}`, travelmode: profile === 'foot' ? 'walking' : profile === 'motorbike' && isPhone() ? 'two-wheeler' : 'driving' });
   if (from) query.set('origin', `${from.lat},${from.lon}`);
   return `https://www.google.com/maps/dir/?${query}`;
 }

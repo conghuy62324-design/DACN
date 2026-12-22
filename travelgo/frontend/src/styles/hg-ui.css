@@ -1,0 +1,118 @@
+/*
+ * HuGo UI — bộ chuẩn dùng chung cho Khách hàng, Đối tác và Quản trị (22/12/2026).
+ * Nạp toàn cục từ index.css, nên BoButton / StatusPill dùng được ở mọi khu vực, không chỉ back-office.
+ * Mọi giá trị lấy từ token --hg-btn-*, --hg-pill-*, --hg-page-title trong hg-tokens.css.
+ *
+ * Quy ước hành động (áp dụng cả 3 khu vực):
+ *  - primary   : 1 hành động chính mỗi vùng (Thêm mới, Lưu, Phê duyệt, Đặt). Cam chuyển sắc, luôn đứng CUỐI (bên phải).
+ *  - secondary : hành động phụ (Xuất Excel/PDF, Làm mới, Quay lại, Hủy). Nền trắng, viền xám, chữ navy.
+ *  - ghost     : hành động trong dòng/ít quan trọng (Xem, Sửa nhanh). Không viền.
+ *  - danger    : hành động phá huỷ (Xóa, Từ chối, Tạm ngưng). Đỏ, đứng ngay TRƯỚC nút chính.
+ *  Thứ tự chuẩn trong header trang và chân drawer/dialog:  [phụ…] [nguy hiểm] [chính].
+ *  Kích thước: sm 32px (trong bảng, toolbar), md 40px (mặc định), lg 48px (form đăng nhập, thanh toán). Mobile +4px.
+ */
+
+/* ---------- Nút chuẩn (.hgbo-btn — component BoButton / Button) ---------- */
+.hgbo-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--hg-btn-h-md);padding:0 var(--hg-btn-px-md);border:1px solid transparent;border-radius:var(--hg-btn-radius);font:inherit;font-size:var(--hg-btn-fs-md);font-weight:var(--hg-btn-fw);line-height:1;white-space:nowrap;text-decoration:none;cursor:pointer;box-sizing:border-box;transition:background-color var(--hg-dur) var(--hg-ease),border-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),filter var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease)}
+.hgbo-btn svg{width:16px;height:16px;flex-shrink:0}
+.hgbo-btn__content{display:inline-flex;align-items:center;gap:8px}
+.hgbo-btn.is-loading .hgbo-btn__content{visibility:hidden}
+.hgbo-btn.is-loading .hgbo-spin{position:absolute;left:calc(50% - 8px);top:calc(50% - 8px)}
+.hgbo-btn--sm{height:var(--hg-btn-h-sm);padding:0 var(--hg-btn-px-sm);font-size:var(--hg-btn-fs-sm)}
+.hgbo-btn--sm svg{width:15px;height:15px}
+.hgbo-btn--lg{height:var(--hg-btn-h-lg);padding:0 var(--hg-btn-px-lg);font-size:var(--hg-btn-fs-lg)}
+.hgbo-btn--lg svg{width:18px;height:18px}
+.hgbo-btn--block{width:100%}
+.hgbo-btn--primary{background:var(--hg-btn-primary-bg);color:var(--hg-btn-primary-ink);box-shadow:var(--hg-btn-primary-shadow)}
+.hgbo-btn--primary:hover:not(:disabled){filter:brightness(1.05) saturate(1.05);transform:translateY(-1px)}
+.hgbo-btn--primary:active:not(:disabled){filter:brightness(.97);transform:none}
+.hgbo-btn--secondary{background:var(--hg-btn-secondary-bg);border-color:var(--hg-btn-secondary-border);color:var(--hg-btn-secondary-ink)}
+.hgbo-btn--secondary:hover:not(:disabled){background:var(--hg-primary-50);border-color:var(--hg-border-hover)}
+.hgbo-btn--danger{background:var(--hg-btn-danger-bg);color:var(--hg-btn-danger-ink)}
+.hgbo-btn--danger:hover:not(:disabled){filter:brightness(.92)}
+.hgbo-btn--ghost{background:transparent;color:var(--hg-link)}
+.hgbo-btn--ghost:hover:not(:disabled){background:var(--hg-primary-50)}
+.hgbo-btn--ghost-danger{background:transparent;color:var(--hg-danger)}
+.hgbo-btn--ghost-danger:hover:not(:disabled){background:var(--hg-danger-50)}
+.hgbo-btn:disabled,.hgbo-btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed;box-shadow:none;transform:none}
+.hgbo-btn--icon{width:var(--hg-btn-h-md);padding:0}
+.hgbo-btn--icon.hgbo-btn--sm{width:var(--hg-btn-h-sm)}
+.hgbo-btn--icon.hgbo-btn--lg{width:var(--hg-btn-h-lg)}
+@media (max-width:767px){
+  .hgbo-btn{height:calc(var(--hg-btn-h-md) + 4px)}
+  .hgbo-btn--sm{height:calc(var(--hg-btn-h-sm) + 4px)}
+  .hgbo-btn--icon{width:calc(var(--hg-btn-h-md) + 4px)}
+  .hgbo-btn--icon.hgbo-btn--sm{width:calc(var(--hg-btn-h-sm) + 4px)}
+}
+.hgbo-spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:hgbo-spin .7s linear infinite;flex-shrink:0}
+@keyframes hgbo-spin{to{transform:rotate(360deg)}}
+
+/* Nhóm nút: giữ thứ tự [phụ] [nguy hiểm] [chính], dồn phải. */
+.hg-ui-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+
+/* ---------- Đồng bộ các họ nút cũ của trang khách hàng ----------
+ * .hg-acc-btn (tài khoản), .hg-cat-btn (danh mục/chi tiết), .hg-btn-* (header, tìm kiếm) giữ nguyên tên lớp
+ * để không phải sửa từng trang, nhưng dùng chung kích thước, bo góc và màu với .hgbo-btn.
+ * Tiền tố `html` để thắng CSS riêng của trang (nạp sau). */
+html :is(.hg-acc-btn,.hg-cat .hg-cat-btn){min-height:var(--hg-btn-h-md);padding:0 var(--hg-btn-px-md);border-radius:var(--hg-btn-radius);font-size:var(--hg-btn-fs-md);font-weight:var(--hg-btn-fw);transition:background-color var(--hg-dur) var(--hg-ease),border-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),filter var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease)}
+html :is(.hg-acc-btn--lg,.hg-cat .hg-cat-btn--lg){min-height:var(--hg-btn-h-lg);padding:0 var(--hg-btn-px-lg);font-size:var(--hg-btn-fs-lg)}
+html :is(.hg-acc-btn--icon){width:var(--hg-btn-h-md);padding:0}
+html :is(.hg-acc-btn--cta,.hg-cat .hg-cat-btn--cta){background:var(--hg-btn-primary-bg);border-color:transparent;color:var(--hg-btn-primary-ink);box-shadow:var(--hg-btn-primary-shadow)}
+html :is(.hg-acc-btn--cta,.hg-cat .hg-cat-btn--cta):hover:not(:disabled){background:var(--hg-btn-primary-bg);border-color:transparent;color:var(--hg-btn-primary-ink);filter:brightness(1.05) saturate(1.05);transform:translateY(-1px)}
+html :is(.hg-acc-btn--cta,.hg-cat .hg-cat-btn--cta):active:not(:disabled){background:var(--hg-btn-primary-bg);filter:brightness(.97);transform:none}
+html :is(.hg-acc-btn--outline,.hg-acc-btn--ghost,.hg-cat .hg-cat-btn--outline,.hg-cat .hg-cat-btn--ghost){background:var(--hg-btn-secondary-bg);border-color:var(--hg-btn-secondary-border);color:var(--hg-btn-secondary-ink)}
+html :is(.hg-acc-btn--outline,.hg-acc-btn--ghost,.hg-cat .hg-cat-btn--outline,.hg-cat .hg-cat-btn--ghost):hover:not(:disabled){background:var(--hg-primary-50);border-color:var(--hg-border-hover)}
+html :is(.hg-acc-btn--danger,.hg-cat .hg-cat-btn--danger){background:var(--hg-surface);border-color:var(--hg-btn-secondary-border);color:var(--hg-danger)}
+html :is(.hg-acc-btn--danger,.hg-cat .hg-cat-btn--danger):hover:not(:disabled){background:var(--hg-danger-50);border-color:var(--hg-danger)}
+html .hg-acc-btn--danger-solid{background:var(--hg-btn-danger-bg);border-color:transparent;color:var(--hg-btn-danger-ink)}
+html .hg-acc-btn--danger-solid:hover:not(:disabled){filter:brightness(.92)}
+html :is(.hg-acc-btn,.hg-cat .hg-cat-btn):disabled{opacity:.5;box-shadow:none;transform:none}
+html :is(.hg-btn-cta,.hg-btn-outline,.hg-btn-outline-light,.hg-btn-navy){border-radius:var(--hg-btn-radius)}
+html :is(.hgbo-btn,.hg-acc-btn,.hg-cat-btn,.hg-btn-cta,.hg-btn-outline,.hg-btn-navy):focus-visible{outline:2px solid var(--hg-focus);outline-offset:2px}
+
+/* ---------- Badge trạng thái (.hgbo-pill — StatusPill) ---------- */
+.hgbo-pill{display:inline-flex;align-items:center;gap:6px;height:var(--hg-pill-h);padding:0 10px;border:1px solid transparent;border-radius:var(--hg-radius-pill);font-size:var(--hg-pill-fs);font-weight:600;line-height:1;white-space:nowrap;box-sizing:border-box;vertical-align:middle}
+.hgbo-pill--sm{height:22px;padding:0 8px}
+.hgbo-pill__dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.hgbo-pill svg{width:12px;height:12px;flex-shrink:0}
+.hgbo-pill--neutral{background:var(--hg-surface-muted);color:var(--hg-muted);border-color:var(--hg-border)}
+.hgbo-pill--neutral .hgbo-pill__dot{background:var(--hg-subtle)}
+.hgbo-pill--info{background:var(--hg-info-50);color:var(--hg-primary)}
+.hgbo-pill--info .hgbo-pill__dot{background:var(--hg-link)}
+.hgbo-pill--warning{background:var(--hg-warning-50);color:var(--hg-warning-text)}
+.hgbo-pill--success{background:var(--hg-success-50);color:var(--hg-success)}
+.hgbo-pill--danger{background:var(--hg-danger-50);color:var(--hg-danger)}
+.hgbo-pill--archived{background:transparent;color:var(--hg-muted);border:1px dashed var(--hg-border-strong)}
+.hgbo-pill--archived .hgbo-pill__dot{display:none}
+/* Badge của trang tài khoản khách hàng: cùng cỡ, cùng bảng màu. */
+html .hg-acc-pill{min-height:var(--hg-pill-h);padding:0 10px;font-size:var(--hg-pill-fs);font-weight:600}
+html .hg-acc-pill svg{width:12px;height:12px}
+html .hg-acc-pill--info{background:var(--hg-info-50)}
+html .hg-acc-pill--neutral{background:var(--hg-surface-muted);color:var(--hg-muted);box-shadow:inset 0 0 0 1px var(--hg-border)}
+
+/* ---------- Tiêu đề trang: PageHeader (back-office) và AccountShell (khách hàng) cùng cỡ ---------- */
+html .hgbo-ph__title,html .hg-acc-head h1{font-size:var(--hg-page-title);font-weight:700;line-height:1.25;letter-spacing:-.018em;color:var(--hg-text-heading)}
+html .hgbo-ph__subtitle,html .hg-acc-head p{margin-top:6px;font-size:14px;line-height:1.55;color:var(--hg-muted)}
+html .hg-acc-head__actions{align-items:center;gap:8px}
+@media (max-width:767px){
+  html .hgbo-ph__title,html .hg-acc-head h1{font-size:var(--hg-page-title-sm)}
+}
+
+/* ---------- Trang quản trị cũ viết bằng Tailwind thô (Nguồn web, Từ điển, Quản trị viên) ----------
+ * Bọc trang bằng .hgbo-legacy để nút/ô nhập/khung có cùng kiểu với phần còn lại, không phải viết lại logic. */
+.hgbo-legacy{color:var(--hg-text);font-size:14px;line-height:1.55}
+.hgbo-legacy h2{font-size:16px;font-weight:700;color:var(--hg-text-heading)}
+.hgbo-legacy h3,.hgbo-legacy h4{font-weight:600;color:var(--hg-text-heading)}
+.hgbo-legacy :is(section,article,li).rounded.border{border-color:var(--hg-border);border-radius:var(--hg-radius-md)}
+.hgbo-legacy :is(section,article,li).rounded.border.bg-white{box-shadow:var(--hg-shadow-1)}
+.hgbo-legacy :is(input:not([type=checkbox]):not([type=radio]),select,textarea){box-sizing:border-box;min-height:var(--hg-btn-h-md);padding:8px 12px;border:1px solid var(--hg-border-strong);border-radius:var(--hg-radius-md);background:var(--hg-surface);color:var(--hg-text);font:inherit;font-size:14px}
+.hgbo-legacy textarea{min-height:88px}
+.hgbo-legacy :is(input,select,textarea):focus-visible{outline:2px solid var(--hg-focus);outline-offset:1px}
+.hgbo-legacy label{color:var(--hg-text)}
+.hgbo-legacy button.border{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--hg-btn-h-sm);padding:0 var(--hg-btn-px-sm);border:1px solid var(--hg-btn-secondary-border);border-radius:var(--hg-btn-radius);background:var(--hg-btn-secondary-bg);color:var(--hg-btn-secondary-ink);font:inherit;font-size:var(--hg-btn-fs-sm);font-weight:var(--hg-btn-fw);line-height:1;cursor:pointer;transition:background-color var(--hg-dur) var(--hg-ease),border-color var(--hg-dur) var(--hg-ease)}
+.hgbo-legacy button.border:hover:not(:disabled){background:var(--hg-primary-50);border-color:var(--hg-border-hover)}
+.hgbo-legacy button.underline{padding:0;border:0;background:none;color:var(--hg-link);font:inherit;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer}
+.hgbo-legacy button.underline:hover:not(:disabled){text-decoration:underline}
+.hgbo-legacy button:disabled{opacity:.5;cursor:not-allowed}
+.hgbo-legacy a.underline{color:var(--hg-link);font-weight:600}
+.hgbo-legacy details>summary{cursor:pointer;color:var(--hg-link);font-weight:600}

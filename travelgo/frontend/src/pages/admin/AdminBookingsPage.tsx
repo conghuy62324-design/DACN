@@ -308,24 +308,25 @@ export const AdminBookingsPage: React.FC = () => {
             <BoButton variant="secondary" icon={Printer} onClick={() => printBookingInvoicePdf(detail)}>
               In hóa đơn PDF
             </BoButton>
+            {/* Thứ tự chuẩn: [phụ] [nguy hiểm] [chính] — giống chân drawer Đơn đặt của đối tác. */}
+            {cancellable && (
+              <BoButton variant="ghost-danger" icon={Ban} disabled={actionBusy} onClick={() => setCancelOpen(true)}>
+                Hủy đơn (xử lý ngoại lệ)
+              </BoButton>
+            )}
             {cancellable && isPending && (
               <>
+                <BoButton variant="danger" icon={XCircle} disabled={actionBusy} onClick={() => setRejectOpen(true)}>
+                  Từ chối
+                </BoButton>
                 <BoButton variant="primary" icon={CheckCircle2} loading={actionBusy} onClick={() => void approve()}>
                   Phê duyệt đơn
-                </BoButton>
-                <BoButton variant="secondary" icon={XCircle} disabled={actionBusy} onClick={() => setRejectOpen(true)}>
-                  Từ chối
                 </BoButton>
               </>
             )}
             {cancellable && isConfirmed && (
               <BoButton variant="primary" icon={CheckCircle2} loading={actionBusy} onClick={() => void complete()}>
                 Đánh dấu hoàn thành
-              </BoButton>
-            )}
-            {cancellable && (
-              <BoButton variant="danger" icon={Ban} disabled={actionBusy} onClick={() => setCancelOpen(true)}>
-                Hủy đơn (xử lý ngoại lệ)
               </BoButton>
             )}
           </div>

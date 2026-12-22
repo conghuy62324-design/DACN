@@ -19,6 +19,8 @@ const DOWN_MS = 30_000;
 const SLOW_MS = 5_000;
 
 const cache = new Map<string, RoadLeg>();
+/** Chặng đang hỏi máy chủ: lượt khác cần cùng chặng thì chờ chung, không hỏi lại. */
+const inflight = new Map<string, Promise<void>>();
 let downUntil = 0;
 
 const valid = (p: any): p is RoadPoint => typeof p?.latitude === 'number' && Number.isFinite(p.latitude) && Math.abs(p.latitude) <= 90
@@ -55,29 +57,43 @@ export async function loadRoadTimes(points: unknown[], mode: RoadMode, budgetMs 
   if (!enabled() || Date.now() < downUntil) return undefined;
   const unique = [...new Map(points.filter(valid).map(p => [at(p), p])).values()].slice(0, maxPoints);
   if (unique.length < 2) return undefined;
-  const deadline = Date.now() + budgetMs;
   const jobs: [RoadPoint, RoadPoint, string][] = [];
+  const waits: Promise<unknown>[] = [];
   for (const a of unique) for (const b of unique) {
     const key = `${mode}|${at(a)}|${at(b)}`;
-    if (a !== b && !cache.has(key)) jobs.push([a, b, key]);
+    if (a === b || cache.has(key)) continue;
+    const running = inflight.get(key);
+    if (running) waits.push(running); else jobs.push([a, b, key]);
   }
-  let unreachable = false;
+  // Hết quỹ giờ thì trả phần đã có, còn các chặng đang tính vẫn chạy tiếp ngầm và vào cache: lượt lập lịch sau
+  // (ngày kế tiếp, hay lần hỏi lại) dùng được ngay. Trước đây hết giờ là đánh dấu "chậm" và bỏ đường thật cho cả chuyến.
+  let answered = 0;
+  const fetchOne = (job: [RoadPoint, RoadPoint, string]) => {
+    const work = request(job[0], job[1], mode, 8000).then(({ leg }) => {
+      answered++;
+      if (!leg) return;
+      if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+      cache.set(job[2], leg);
+    }, (error) => {
+      // Chưa bật máy chủ: nghỉ một lúc để các lượt sau không phải chờ lại.
+      if (['ECONNREFUSED', 'EACCES', 'ECONNRESET'].includes((error as NodeJS.ErrnoException).code || '')) { downUntil = Date.now() + DOWN_MS; jobs.length = 0; }
+    }).finally(() => inflight.delete(job[2]));
+    inflight.set(job[2], work);
+    return work;
+  };
   const worker = async () => {
-    for (let job = jobs.shift(); job && !unreachable; job = jobs.shift()) {
-      const left = deadline - Date.now();
-      if (left <= 0) { downUntil = Math.max(downUntil, Date.now() + SLOW_MS); return; } // đang quá chậm: đừng bắt lượt lập lịch kế tiếp chờ thêm
-      try {
-        const { leg } = await request(job[0], job[1], mode, left);
-        if (!leg) continue;
-        if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
-        cache.set(job[2], leg);
-      } catch (error) {
-        // Chưa bật máy chủ: nghỉ một lúc để các ngày sau không phải chờ lại.
-        if (['ECONNREFUSED', 'EACCES', 'ECONNRESET'].includes((error as NodeJS.ErrnoException).code || '')) { unreachable = true; downUntil = Date.now() + DOWN_MS; }
-      }
+    for (let job = jobs.shift(); job && Date.now() >= downUntil; job = jobs.shift()) {
+      if (cache.has(job[2])) continue; // lượt khác đã tính xong trong lúc chờ
+      await (inflight.get(job[2]) ?? fetchOne(job));
     }
   };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  const all = Promise.all([...Array.from({ length: CONCURRENCY }, worker), ...waits]);
+  let timer: NodeJS.Timeout | undefined;
+  const outcome = await Promise.race([all.then(() => 'done' as const), new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), budgetMs); })]);
+  clearTimeout(timer);
+  // Hết giờ mà máy chủ chưa trả lời chặng nào: coi như đang treo, các lượt sau khỏi chờ và bỏ các chặng còn xếp hàng.
+  // Còn trả lời (chỉ là nhiều chặng) thì không phạt: phần còn lại tính tiếp ngầm.
+  if (outcome === 'late' && answered === 0 && (jobs.length || inflight.size)) { downUntil = Math.max(downUntil, Date.now() + SLOW_MS); jobs.length = 0; }
   const times: RoadTimes = {
     leg: (from, to) => {
       if (!valid(from) || !valid(to)) return undefined;
@@ -98,4 +114,4 @@ export async function loadRoadTimes(points: unknown[], mode: RoadMode, budgetMs 
 }
 
 /** Chỉ dùng trong kiểm thử. */
-export function resetRoadNetwork() { cache.clear(); downUntil = 0; }
+export function resetRoadNetwork() { cache.clear(); inflight.clear(); downUntil = 0; }

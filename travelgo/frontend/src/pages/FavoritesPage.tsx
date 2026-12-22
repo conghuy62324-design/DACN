@@ -71,11 +71,11 @@ export const FavoritesPage: React.FC = () => {
         description="Nhấn biểu tượng trái tim trên thẻ khách sạn hoặc địa điểm để lưu lại vào đây."
         actions={
           <>
-            <Link to="/explore" className="hg-acc-btn hg-acc-btn--cta">
-              Khám phá ngay
-            </Link>
             <Link to="/hotels" className="hg-acc-btn hg-acc-btn--outline">
               Tìm khách sạn
+            </Link>
+            <Link to="/explore" className="hg-acc-btn hg-acc-btn--cta">
+              Khám phá ngay
             </Link>
           </>
         }

@@ -360,14 +360,19 @@ export function resolveShownReference(
 export function renderReferencedListingDetails(listing: any, message: string): string {
   const s = normalizeCatalogTypos(normalizeVietnamese(message).normalized);
   const parts: string[] = [];
+  const hotel = listing.category === 'hotel';
   const priceText =
     typeof listing.priceFrom === 'number'
-      ? `${listing.priceFrom.toLocaleString('vi-VN')} VND (giá tham khảo, cần kiểm tồn phòng theo ngày)`
+      ? hotel
+        ? `${listing.priceFrom.toLocaleString('vi-VN')} đ/đêm (giá tham khảo, còn phòng hay không tùy ngày)`
+        : listing.category === 'restaurant'
+          ? `khoảng ${listing.priceFrom.toLocaleString('vi-VN')} đ/người (giá tham khảo)`
+          : `${listing.priceFrom.toLocaleString('vi-VN')} đ/khách (giá tham khảo)`
       : 'chưa có giá tham khảo';
 
   parts.push(`Thông tin chi tiết về ${listing.name}${listing.city ? ` (${listing.city})` : ''}:`);
   if (listing.address) parts.push(`• Địa chỉ: ${listing.address}.`);
-  parts.push(`• Giá tham khảo từ: ${priceText}.`);
+  parts.push(`• Giá: ${priceText}.`);
   if (listing.reviewCount > 0 && listing.rating !== null) {
     parts.push(`• Đánh giá ghi nhận: ${listing.rating}/5 từ ${listing.reviewCount} đánh giá.`);
   }
@@ -383,7 +388,9 @@ export function renderReferencedListingDetails(listing: any, message: string): s
     });
     parts.push(`• Hạng phòng đối tác đang mở:\n${roomLines.join('\n')}`);
   } else if (Array.isArray(listing.amenities) && listing.amenities.length > 0) {
-    parts.push(`• Tiện ích ghi nhận: ${listing.amenities.join(', ')}.`);
+    // Gộp tiện ích trùng nghĩa ("Wi-Fi" và "Wi-Fi miễn phí").
+    const uniq = listing.amenities.filter((a: string, i: number, all: string[]) => !all.some((b, j) => j !== i && b.length > a.length && normalizeVietnamese(b).normalized.startsWith(normalizeVietnamese(a).normalized)));
+    parts.push(`• Tiện ích: ${uniq.join(', ')}.`);
   }
 
   // Answer specific yes/no amenity questions directly and truthfully

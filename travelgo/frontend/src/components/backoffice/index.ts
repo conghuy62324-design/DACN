@@ -6,7 +6,7 @@ export type { PageHeaderProps } from './PageHeader';
 export { BoTabs } from './BoTabs';
 export type { BoTabItem, BoTabsProps } from './BoTabs';
 export { BoButton, BoLinkButton, boButtonClass } from './BoButton';
-export type { BoButtonProps, BoButtonVariant } from './BoButton';
+export type { BoButtonProps, BoButtonVariant, BoButtonSize } from './BoButton';
 export { BoMenu } from './BoMenu';
 export type { BoMenuItem, BoMenuProps } from './BoMenu';
 export { KpiTile } from './KpiTile';

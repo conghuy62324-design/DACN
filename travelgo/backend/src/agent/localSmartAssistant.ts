@@ -9,6 +9,8 @@ import { geminiGenerateContentUrl } from './geminiFunctionProvider.js';
 import type { PlannerInput } from '../services/tourPlannerService.js';
 import type { IntercityMode } from '../services/tripCostService.js';
 import { intercityMode, statedBudget } from './tripCostAssistant.js';
+import { weatherAdviceReply } from './weatherAdvice.js';
+import { routeDistanceReply } from './routeDistanceAdvice.js';
 import { isInfoQuestion, localTravelAdvice, offTopicReply, generalHelpReply, isPlannableCity, outsideCatalogReply } from './travelAdvice.js';
 import { readAdaptivePlanEdit } from './adaptivePlanEdit.js';
 import type { GeneratedItinerary } from '../services/tourPlannerService.js';
@@ -126,6 +128,10 @@ async function callGeminiText(
     return null;
   }
 }
+
+/** Bộ viết lời tư vấn thời tiết: dùng cùng mô hình với trợ lý (Gemini, dự phòng Ollama), nhiệt độ thấp cho chắc số liệu. */
+export const weatherWriter = (system: string, payload: string, signal?: AbortSignal) =>
+  callGeminiText(system, payload, signal, { temperature: 0.35, maxOutputTokens: 900 });
 
 export interface EntityMatchResult {
   reply: string;
@@ -462,6 +468,8 @@ export function evaluateGuidedPlannerTurn(params: {
   lastTrip?: { total: number; budgetStated?: boolean; intercity?: IntercityMode };
   lastPlan?: GeneratedItinerary;
   excludedPlaceIds?: string[];
+  /** Điểm đến khách vừa nói ở các câu trước ("đi Đà Nẵng nhưng…" rồi "vậy lên lịch 2 ngày"). */
+  contextDestination?: string;
 }): GuidedPlannerOutcome | null {
   const norm = fold(params.message);
   const inProgress = !!params.pendingDraft?.active;
@@ -546,6 +554,7 @@ export function evaluateGuidedPlannerTurn(params: {
     else if (!base.departureCity) base.departureCity = genericLoc;
   }
   if (wantsDestChange && mentionedDest) base.destinationCity = mentionedDest;
+  if (!base.destinationCity && params.contextDestination && isPlannableCity(params.contextDestination)) base.destinationCity = params.contextDestination;
   // Điểm đến chưa có dữ liệu (Ninh Bình, Hà Giang…): nói ngay, không hỏi thêm thông tin vô ích.
   if (base.destinationCity && !isPlannableCity(base.destinationCity)) {
     const city = base.destinationCity;
@@ -778,6 +787,16 @@ export function evaluateGuidedPlannerTurn(params: {
  * (all 12 destinations, hotels + rooms/prices, restaurants, attractions, tours + itineraries,
  * all 13 Cẩm nang travel blogs + comments, community reviews, verified knowledge, and website features).
  */
+/** Khách nói dị ứng / kiêng / không ăn hải sản (cả viết không dấu). */
+export function mentionsSeafoodAvoidance(text: string): boolean {
+  return /\b(?:di ung|khong an(?: duoc)?|ko an(?: dc| duoc)?|k an|kieng|tranh|so|khong thich|khong hop)\s+(?:voi\s+)?(?:do\s+|mon\s+)?(?:hai san|hs|tom|cua|ghe|muc|oc|ca bien)\b/.test(fold(text));
+}
+export function isSeafoodPlace(p: any): boolean {
+  return /\b(?:hai san|seafood|tom hum|cua bien|cua hoang de|ghe|muc|oc|so diep|ca bien|hau nuong)\b/.test(fold(`${p.name} ${p.summary || ''}`));
+}
+// Dạng sau fold(): bộ chuẩn hóa sửa "quang" thành "quan" nên "mì quảng" thành "mi quan".
+const DISHES = ['mi quan','bun cha ca', 'banh xeo', 'bun bo', 'pho', 'banh mi', 'com ga', 'bun mam', 'banh trang cuon', 'nem lui', 'cao lau', 'bun rieu', 'hu tieu', 'com tam', 'banh canh', 'bun thit nuong', 'banh can', 'lau', 'ca phe', 'hai san', 'chay'];
+
 export async function answerGeneralWebsiteQuery(params: {
   message: string;
   recentTurns?: Array<{ user: string; assistant: string }>;
@@ -793,6 +812,13 @@ export async function answerGeneralWebsiteQuery(params: {
   // nhanh, không tốn lượt Gemini và không gắn thẻ khách sạn lạc đề.
   const offTopic = offTopicReply(params.message);
   if (offTopic) return { reply: offTopic };
+  // Hỏi thời tiết gần ngày ("Đà Lạt cuối tuần có mưa không"): dùng dự báo thật; lỗi/ngoài tầm thì rơi về tư vấn theo mùa.
+  // Gemini đọc dữ kiện thời tiết đã tính để tự phán đoán; con số sai hoặc mô hình lỗi thì server tự soạn.
+  const forecastReply = await weatherAdviceReply(params.message, { contextCity: sessionCity, signal: params.signal, writer: weatherWriter });
+  if (forecastReply) return { reply: forecastReply };
+  // "A đi B bao nhiêu km / mất bao lâu": quãng đường thật từ máy chủ tìm đường.
+  const route = await routeDistanceReply(params.message);
+  if (route) return { reply: route };
   const infoQuestion = isInfoQuestion(params.message);
   if (infoQuestion) {
     const advice = localTravelAdvice(params.message, sessionCity);
@@ -826,6 +852,10 @@ export async function answerGeneralWebsiteQuery(params: {
     }
   }
 
+  // "ở đó có gì vui" mà trước đó chưa nói nơi nào: hỏi lại nơi nào, không đoán bừa hay giới thiệu cả website.
+  if (!explicitLocId && !inferredLocId && /\b(?:o do|cho do|noi do|ben do|o day|cho nay|noi nay)\b/.test(norm) && !(params.recentTurns?.length)) {
+    return { reply: 'Bạn đang nói tới nơi nào vậy? Cho mình biết tên thành phố (ví dụ Đà Nẵng, Đà Lạt, Phú Quốc…), mình gợi ý chỗ chơi, quán ăn và lên lịch luôn cho bạn nhé.' };
+  }
   const locId = explicitLocId || (isBroadWebsiteQuery ? undefined : inferredLocId);
   const locName = locId ? resolveLocation(locId)?.catalogName : undefined;
   const wantsMoreAlternatives = /\b(?:khac|them|nua|ngoai ra|con quan|con cho|con khach san|con noi)\b/.test(norm);
@@ -1245,6 +1275,16 @@ QUY TẮC DỮ LIỆU WEBSITE:
     const fit = (p: any) => { const s = signals.get(p.id); return reviewQuality(s, Number(p.rating), Number(p.review_count)) + 0.6 * wantedTopics.reduce((n, t) => n + topicShare(s, t), 0); };
     filteredForCards = [...filteredForCards].map((p, i) => ({ p, i, f: fit(p) })).sort((a, b) => b.f - a.f || a.i - b.i).map((x) => x.p);
   }
+  // Khách đã nói dị ứng / không ăn hải sản (ở câu này hoặc câu trước): bỏ hẳn quán hải sản, không chỉ xếp xuống.
+  const avoidSeafood = mentionsSeafoodAvoidance([...(params.recentTurns || []).map((t) => t.user), params.message].join(' . '));
+  if (matchingCategory === 'restaurant' && avoidSeafood) filteredForCards = filteredForCards.filter((p) => !isSeafoodPlace(p));
+  // Khách hỏi đúng một món (mì quảng, bánh xèo…): quán có món đó lên trước.
+  const dish = matchingCategory === 'restaurant' ? DISHES.find((d) => new RegExp(`\\b${d}\\b`).test(diningNorm) && !(avoidSeafood && d === 'hai san')) : undefined;
+  if (dish) {
+    // Tên quán có món đó xếp trước hẳn; chỉ nhắc món trong mô tả xếp sau (quán hải sản cũng hay ghi "có mì quảng").
+    const score = (p: any) => (fold(p.name).includes(dish) ? 2 : fold(`${p.summary || ''} ${(p.highlights || []).join(' ')}`).includes(dish) ? 1 : 0);
+    filteredForCards = filteredForCards.map((p, i) => ({ p, i, s: score(p) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.p);
+  }
   const baseCards = filteredForCards.length || vegetarian ? filteredForCards : combinedPlaces;
   const orderedCards = wantsMoreAlternatives
     ? [...baseCards.filter((p) => !recentIds.has(p.id)), ...baseCards.filter((p) => recentIds.has(p.id))]
@@ -1264,6 +1304,8 @@ QUY TẮC DỮ LIỆU WEBSITE:
       ...(norm && norm !== params.message.toLowerCase() ? { normalizedQuestion: norm } : {}),
       ...(suggestedPlaces?.length ? { attachedCards: suggestedPlaces.map((p: any) => ({ name: p.name, category: p.category, city: p.city })) } : {}),
       requestedAccommodationType,
+      ...(avoidSeafood ? { customerConstraint: 'Khách dị ứng / không ăn hải sản: tuyệt đối không gợi ý quán hay món hải sản; nói rõ là đã bỏ quán hải sản và nhắc khách báo quán về dị ứng khi gọi món.' } : {}),
+      ...(dish ? { requestedDish: dish } : {}),
       recentConversation: (params.recentTurns || []).slice(-6),
       recentlyShown: (params.recentShownListings || []).slice(0, 6),
       websiteOverview: websiteFeatures,
@@ -1315,7 +1357,8 @@ QUY TẮC DỮ LIỆU WEBSITE:
   );
 
   const fallbackGeneral = suggestedPlaces?.length
-    ? `Mình gợi ý thêm **${suggestedPlaces.length} lựa chọn nổi bật**${locName ? ` tại **${locName}**` : ''} dành cho bạn nè:\n\n` +
+    ? (avoidSeafood && matchingCategory === 'restaurant' ? 'Mình đã **bỏ các quán hải sản** vì bạn dị ứng / không ăn hải sản. Khi gọi món bạn nhớ báo quán thêm nhé.\n\n' : '') +
+      `Mình gợi ý thêm **${suggestedPlaces.length} lựa chọn nổi bật**${locName ? ` tại **${locName}**` : ''} dành cho bạn nè:\n\n` +
       suggestedPlaces
         .map(
           (p: any, i: number) =>

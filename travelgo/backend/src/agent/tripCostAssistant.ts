@@ -32,7 +32,7 @@ export function statedBudget(norm: string, people: number): number | null {
   return found.amount * (each ? people : 1);
 }
 
-const COST = /\b(?:chi phi|kinh phi|du toan|tong tien|tong chi|ton kem|(?:het|ton|mat|can|khoang|chung|tam) (?:khoang |tam |chung )?bao nhieu(?! (?:tieng|gio|phut|km|cay so|ngay|dem|lau))|bao nhieu tien|bao nhieu 1 nguoi|du khong|co du|du tien|du di)\b/;
+const COST = /\b(?:chi phi|kinh phi|du toan|tong tien|tong chi|ton kem|(?:het|ton|mat|can|khoang|chung|tam) (?:khoang |khong |tam |chung )?bao nhieu(?! (?:tieng|gio|phut|km|cay so|ngay|dem|lau))|bao nhieu tien|bao nhieu 1 nguoi|du khong|co du|du tien|du di)\b/;
 const WHERE = /\b(?:di dau|di duoc dau|di nhung dau|noi nao|cho nao|diem nao|dia diem nao)\b/;
 const SERVICE = /\b(?:khach san|ks|phong|resort|homestay|villa|tour|ve|quan|nha hang|mon|taxi|thue xe|an sang|gui xe)\b/;
 const PLAN = /\b(?:lap|len|tao|xay dung|thiet ke|viet|lam|sap xep)\s+(?:\S+\s+){0,3}(?:lich|ke hoach)\b|\blich trinh\b/;
@@ -52,11 +52,13 @@ function readSlots(norm: string, draft: CostDraft): { draft: CostDraft; changed:
   else if (/\bcuoi tuan\b/.test(norm)) { next.days = 2; next.daysStated = true; }
   const kids = norm.match(/\b(\d{1,2})\s*(?:tre em|tre nho|tre|be|dua nho|chau)\b/), adults = norm.match(/\b(\d{1,2})\s*nguoi lon\b/);
   const all = [...norm.matchAll(/\b(\d{1,2})\s*(?:nguoi|khach|ban|thanh vien)\b/g)].find(m => +m[1] !== 1 || !/\b(?:cho|tinh|moi|mot)?\s*1 nguoi\b.*\bbao nhieu\b|\bbao nhieu (?:tien )?1 nguoi\b/.test(norm));
-  if (adults) next.adults = +adults[1]; else if (all) next.adults = +all[1];
+  // "2 ngày 1 đêm 1 người bao nhiêu tiền": không có số người nào khác thì "1 người" là cả nhóm, không phải "giá mỗi người".
+  const solo = !all && /\b1\s*nguoi\b/.test(norm) && !/\b(?:moi|tinh|tren|dau|chia)\s*(?:1|mot)\s*nguoi\b/.test(norm) ? 1 : undefined;
+  if (adults) next.adults = +adults[1]; else if (all) next.adults = +all[1]; else if (solo) next.adults = solo;
   else if (/\b(?:nguoi yeu|cap doi|vo chong|hai nguoi)\b/.test(norm)) next.adults = 2;
   else if (/\b(?:mot minh|solo)\b/.test(norm)) next.adults = 1;
   if (kids) next.children = +kids[1];
-  if (adults || all || kids || /\b(?:nguoi yeu|cap doi|vo chong|hai nguoi|mot minh|solo)\b/.test(norm)) next.peopleStated = true;
+  if (adults || all || solo || kids || /\b(?:nguoi yeu|cap doi|vo chong|hai nguoi|mot minh|solo)\b/.test(norm)) next.peopleStated = true;
   next.adults = Math.min(30, Math.max(1, next.adults)); next.children = Math.min(20, Math.max(0, next.children));
   next.wanted = intercityMode(norm) ?? next.wanted;
   const money = statedBudget(norm, next.adults + next.children);
@@ -155,7 +157,9 @@ function operatorReply(operator: CoachOperator | undefined, a?: string, b?: stri
 
 /** "Vé xe Sài Gòn đi Đà Lạt bao nhiêu?", "tiền xăng đi Vũng Tàu hết bao nhiêu?" */
 async function rideReply(norm: string, home?: string): Promise<{ reply: string; from?: string; to?: string; people?: number } | null> {
-  const fuel = FUEL.test(norm), operator = fuel ? undefined : operatorIn(norm), which = !fuel && /\b(?:nha xe|hang xe)\b/.test(norm), fare = !fuel && FARE.test(norm) && PRICE.test(norm);
+  // "3 ngày 2 đêm ... đi xe khách hết bao nhiêu" là hỏi cả chuyến (có phòng, ăn), không phải chỉ giá vé.
+  const wholeTrip = /\b(?:\d{1,2}\s*(?:ngay|n|dem)|chi phi|tong (?:chi|tien|cong)|tron chuyen|ca chuyen|ngan sach)\b/.test(norm) && !/\b(?:ve xe|gia ve)\b/.test(norm);
+  const fuel = FUEL.test(norm), operator = fuel || wholeTrip ? undefined : operatorIn(norm), which = !fuel && !wholeTrip && /\b(?:nha xe|hang xe)\b/.test(norm), fare = !fuel && !wholeTrip && FARE.test(norm) && PRICE.test(norm);
   if (!fuel && !fare && !operator && !which || /\b(?:tour|khach san|thue)\b/.test(norm)) return null;
   const stops = stopsIn(norm), start = home && STOP_OF[resolveLocation(home)?.id ?? ''];
   if (stops.length === 1 && start && start !== stops[0]) stops.unshift(start);
@@ -175,8 +179,21 @@ async function rideReply(norm: string, home?: string): Promise<{ reply: string; 
   const group = people ?? 2, others = (way?.options ?? []).filter(o => o.mode !== 'coach');
   if (!km) return { reply: fuel ? `${litre} Mình chưa có quãng đường ${names} để tính cả chuyến.` : `Mình chưa có giá vé tuyến ${names}. Bạn xem trực tiếp trên trang nhà xe giúp mình nhé.` };
   if (fuel) {
-    const line = (label: string, per100: number) => `- ${label} (khoảng ${per100.toLocaleString('vi-VN')} lít/100 km): **${shortVnd(2 * km * per100 / 100 * RATES.fuelPerLitre)}** khứ hồi, trong khoảng ${shortVnd(2 * km * per100 / 100 * RATES.fuelLow)} – ${shortVnd(2 * km * per100 / 100 * RATES.fuelHigh)}`;
-    return { reply: `${litre}\n\nTiền xăng ${names}, khoảng ${Math.round(km).toLocaleString('vi-VN')} km mỗi lượt, tính cho một xe:\n${line('Ô tô', RATES.carLitresPer100Km)}\n${line('Xe máy', RATES.bikeLitresPer100Km)}\n\nÔ tô còn thêm phí đường bộ khoảng ${shortVnd(2 * km * RATES.carTollPerKm)} khứ hồi.`, from, to, people };
+    // Khách tự nêu giá xăng ("xăng 23k/lít") và loại xe ("xe 7 chỗ"): tính đúng theo đó, không dùng mức chung.
+    const said = norm.match(/\b(\d{2}(?:[.,]\d{1,3})?)\s*(?:k|nghin|ngan|000)\b(?:\s*(?:\/|mot|1|moi)?\s*lit)?/);
+    const saidPrice = said && /\b(?:xang|dau|lit)\b/.test(norm) ? Math.round(parseFloat(said[1].replace(',', '.')) * (said[1].includes('.') && said[1].split('.')[1].length === 3 ? 1 : 1000)) : undefined;
+    const perLitre = saidPrice && saidPrice >= 15000 && saidPrice <= 40000 ? saidPrice : undefined;
+    const seats = norm.match(/\b(4|5|7|16|29|45)\s*cho\b/)?.[1];
+    const car = seats ? ({ '4': [7, 'Ô tô 4–5 chỗ'], '5': [7, 'Ô tô 4–5 chỗ'], '7': [10, 'Xe 7 chỗ'], '16': [13, 'Xe 16 chỗ'], '29': [18, 'Xe 29 chỗ'], '45': [25, 'Xe 45 chỗ'] } as Record<string, [number, string]>)[seats] : undefined;
+    const bikeOnly = !car && /\bxe may\b/.test(norm) && !/\b(?:o to|xe hoi|oto)\b/.test(norm);
+    const cost = (per100: number, price: number) => 2 * km * per100 / 100 * price;
+    const line = (label: string, per100: number) => perLitre
+      ? `- ${label} (khoảng ${per100.toLocaleString('vi-VN')} lít/100 km, xăng ${vnd(perLitre)}/lít): **${shortVnd(cost(per100, perLitre))}** khứ hồi (khoảng ${Math.round(2 * km * per100 / 100)} lít)`
+      : `- ${label} (khoảng ${per100.toLocaleString('vi-VN')} lít/100 km): **${shortVnd(cost(per100, RATES.fuelPerLitre))}** khứ hồi, trong khoảng ${shortVnd(cost(per100, RATES.fuelLow))} – ${shortVnd(cost(per100, RATES.fuelHigh))}`;
+    const lines = car ? [line(car[1], car[0])] : bikeOnly ? [line('Xe máy', RATES.bikeLitresPer100Km)] : [line('Ô tô', RATES.carLitresPer100Km), line('Xe máy', RATES.bikeLitresPer100Km)];
+    const split = car && people && people > 1 ? `\n\nChia ${people} người: khoảng **${shortVnd(cost(car[0], perLitre ?? RATES.fuelPerLitre) / people)}/người** tiền xăng.` : '';
+    const head = perLitre ? `Mình tính theo giá xăng bạn đưa: **${vnd(perLitre)}/lít**.` : litre;
+    return { reply: `${head}\n\nTiền xăng ${names}, khoảng ${Math.round(km).toLocaleString('vi-VN')} km mỗi lượt, tính cho một xe:\n${lines.join('\n')}${split}${bikeOnly ? '' : `\n\nÔ tô còn thêm phí đường bộ khoảng ${shortVnd(2 * km * RATES.carTollPerKm)} khứ hồi${car && +seats! >= 16 ? ' (xe lớn phí cao hơn)' : ''}.`}`, from, to, people };
   }
   const f = coachFare(a, b, km);
   let text = `Vé xe khách **${names}** (khoảng ${Math.round(row?.[2] ?? km).toLocaleString('vi-VN')} km), giá một chiều mỗi người:\n`;

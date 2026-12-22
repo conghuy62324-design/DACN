@@ -47,8 +47,18 @@ const PartnerShell: React.FC = () => {
   const hotel = (section: string) => (id ? `/partner/hotels/${id}/${section}` : '/partner/hotels');
   const noHotel = hotelOn && !id;
 
+  // Thứ tự nhóm dùng chung với khu Quản trị: Tổng quan → Vận hành hằng ngày → Khách sạn/dịch vụ → Nội dung.
+  // "Chính sách" là thiết lập của từng khách sạn nên nằm trong nhóm Khách sạn (trước đây ở cuối nhóm Vận hành).
   const nav: NavGroup[] = [
     { items: [{ to: '/partner', label: 'Tổng quan', icon: LayoutDashboard, end: true }] },
+    {
+      label: 'Vận hành',
+      items: [
+        { to: '/partner/bookings', label: 'Đơn đặt', icon: ClipboardList, badge: pending },
+        { to: '/partner/messages', label: 'Tin nhắn khách hàng', icon: MessageCircle },
+        { to: '/partner/reviews', label: 'Đánh giá', icon: MessageSquare },
+      ],
+    },
     {
       label: 'Khách sạn',
       items: [
@@ -57,15 +67,6 @@ const PartnerShell: React.FC = () => {
         { to: hotel('rooms'), label: 'Phòng', icon: BedDouble, hidden: !hotelOn || noHotel },
         { to: hotel('calendar'), label: 'Giá & tồn phòng', icon: CalendarRange, hidden: !hotelOn || noHotel },
         { to: hotel('promotions'), label: 'Ưu đãi', icon: BadgePercent, hidden: !hotelOn || noHotel },
-      ],
-    },
-    {
-      label: 'Vận hành',
-      items: [
-        { to: '/partner/bookings', label: 'Đơn đặt', icon: ClipboardList, badge: pending },
-        { to: '/partner/messages', label: 'Tin nhắn khách hàng', icon: MessageCircle },
-        { to: '/partner/reviews', label: 'Đánh giá', icon: MessageSquare },
-        // Chính sách đặt sau Đánh giá theo đúng thứ tự bàn giao 7.2 (quyết định 6.1.6).
         { to: hotel('policies'), label: 'Chính sách', icon: ScrollText, hidden: !hotelOn || noHotel },
       ],
     },

@@ -3,19 +3,21 @@ import { Link, LinkProps } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 
 export type BoButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'ghost-danger';
+/** sm 32px (bảng, toolbar) · md 40px (mặc định) · lg 48px (form chính). Xem src/styles/hg-ui.css. */
+export type BoButtonSize = 'sm' | 'md' | 'lg';
 
 export interface BoButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: BoButtonVariant;
-  size?: 'md' | 'sm';
+  size?: BoButtonSize;
   icon?: LucideIcon;
   loading?: boolean;
 }
 
-export function boButtonClass(variant: BoButtonVariant = 'secondary', size: 'md' | 'sm' = 'md', iconOnly = false, extra = '') {
+export function boButtonClass(variant: BoButtonVariant = 'secondary', size: BoButtonSize = 'md', iconOnly = false, extra = '') {
   return [
     'hgbo-btn',
     `hgbo-btn--${variant}`,
-    size === 'sm' ? 'hgbo-btn--sm' : '',
+    size === 'sm' ? 'hgbo-btn--sm' : size === 'lg' ? 'hgbo-btn--lg' : '',
     iconOnly ? 'hgbo-btn--icon' : '',
     extra,
   ].filter(Boolean).join(' ');
@@ -47,7 +49,7 @@ export const BoButton = React.forwardRef<HTMLButtonElement, BoButtonProps>(funct
 
 export interface BoLinkButtonProps extends LinkProps {
   variant?: BoButtonVariant;
-  size?: 'md' | 'sm';
+  size?: BoButtonSize;
   icon?: LucideIcon;
 }
 

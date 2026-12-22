@@ -19,6 +19,9 @@ if(mode==='postgres'){
 export const agentRequestLimits: AgentRequestLimits=postgres?.limits ??
   (!production&&process.env.TRAVELGO_DEPLOYMENT_MODE===undefined&&
     process.env.TRAVELGO_DEPLOYMENT_IDENTITY_FILE===undefined&&
-    (mode===undefined||mode==='local')?new AgentLimits(20,1):disabled);
+    (mode===undefined||mode==='local')?new AgentLimits(localPerHour(),1):disabled);
+
+/** Chỉ cho máy dev: AGENT_LOCAL_REQUESTS_PER_HOUR nới giới hạn để chạy bộ đánh giá; mặc định 20, tối đa 1000. */
+function localPerHour(){const n=Number(process.env.AGENT_LOCAL_REQUESTS_PER_HOUR);return Number.isInteger(n)&&n>0?Math.min(n,1000):20;}
 
 export async function closeAgentSharedState(){await postgres?.close();}

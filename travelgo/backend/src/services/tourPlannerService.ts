@@ -159,7 +159,7 @@ function dayTheme(dayNumber: number, activities: ItineraryActivity[], places: Pl
 
 export class TourPlannerService {
   /** Internal, read-only edit of one server-held plan. Other days remain byte-identical. */
-  public static async replanItinerary(rawInput:PlannerInput,baseline:GeneratedItinerary,edit:{dayNumber:number;pace?:TravelPace;removePlaceId?:string;removeActivityId?:string;replacementRestaurantId?:string;orderedIds?:string[];departureTime?:string},options:{catalog:PlaceData[]}):Promise<GeneratedItinerary>{
+  public static async replanItinerary(rawInput:PlannerInput,baseline:GeneratedItinerary,edit:{dayNumber:number;pace?:TravelPace;removePlaceId?:string;removeActivityId?:string;replacementRestaurantId?:string;orderedIds?:string[];departureTime?:string;swapMeal?:{slot:'lunch'|'dinner';restaurantId:string};swapPlace?:{activityId:string;placeId:string};reorder?:boolean},options:{catalog:PlaceData[]}):Promise<GeneratedItinerary>{
     const input=validatePlannerInput(rawInput),rows=options.catalog;
     if(input.planningVersion!==TIME_AWARE_V2||baseline.planningVersion!==TIME_AWARE_V2||!baseline.planning||baseline.costBasis!=='GROUP_VND_V1')throw new HttpError(409,'Cần bản lập lịch có giờ còn hiệu lực.','PLANNER_BASELINE_UNSUPPORTED');
     const sameLocation=(a:string,b:string)=>(resolveLocation(a)?.id||normalizedText(a))===(resolveLocation(b)?.id||normalizedText(b));
@@ -182,20 +182,51 @@ export class TourPlannerService {
     const targetCatalog=retainTarget?rows.filter(p=>!['attraction','tour'].includes(p.category)||targetSights.includes(p.id)):rows;
     // A drag only changes the order of visits. Keep all meal and lodging choices.
     let updated: GeneratedItinerary;
-    if (edit.orderedIds) {
-      const ids = edit.orderedIds;
-      const visits = oldDay.activities.filter(a => a.category === 'sightseeing');
+    if (edit.orderedIds || edit.swapMeal || edit.swapPlace || edit.reorder) {
+      let visits = oldDay.activities.filter(a => a.category === 'sightseeing');
+      if (edit.swapPlace) {
+        // Thay đúng một điểm tham quan bằng điểm khách chọn, giữ vị trí của nó trong ngày.
+        const {activityId, placeId} = edit.swapPlace;
+        const r = rows.find(p => p.id === placeId && ['attraction', 'tour'].includes(p.category));
+        if (!r || !validCoordinate(r) || !visits.some(a => a.id === activityId)) throw new HttpError(422, 'Điểm thay thế hoặc điểm cần đổi không hợp lệ.', 'REPLAN_SELECTION_CONFLICT');
+        const price = r.priceFrom, known = r.catalogPriceAvailable !== false && typeof price === 'number' && Number.isFinite(price) && price >= 0;
+        const per = known ? price! : 300000;
+        visits = visits.map(a => a.id !== activityId ? a : {...a, placeId: r.id, title: r.name, description: r.summary || '',
+          estimatedCostVND: Math.round(per * (input.adults + input.children * 0.7)),
+          costSource: known ? `Catalog priceFrom (${r.name}): ${price} VND; giả định người lớn quy đổi/lượt tham quan, chưa xác minh.`
+            : `Giả định planner T11-B: ${per} VND/người lớn quy đổi/lượt tham quan; ${r.name} thiếu giá catalog hợp lệ, chưa xác minh.`,
+          latitude: r.latitude, longitude: r.longitude, imageUrl: r.heroImage, recommendationReason: 'Điểm bạn chọn thay thế.'});
+      }
+      const ids = edit.orderedIds ?? visits.map(a => a.id);
       const indexed = new Map(visits.map(a => [a.id, a]));
       if (ids.length !== visits.length || new Set(ids).size !== ids.length || ids.some(id => !indexed.has(id))) {
         throw new HttpError(400, 'Thứ tự điểm tham quan không hợp lệ.', 'INVALID_VISIT_ORDER');
       }
-      const fixed = oldDay.activities.filter(a => a.category !== 'sightseeing' && a.category !== 'leisure');
+      let fixed = oldDay.activities.filter(a => a.category !== 'sightseeing' && a.category !== 'leisure');
+      if (edit.swapMeal) {
+        // Thay đúng một bữa, giữ nguyên các điểm và bữa còn lại; giờ đi được tính lại theo đường thật.
+        const {slot, restaurantId} = edit.swapMeal;
+        const r = rows.find(p => p.id === restaurantId && p.category === 'restaurant');
+        const target = fixed.find(a => a.category === 'food' && a.timeSlot === slot);
+        if (!r || !target || !validCoordinate(r)) throw new HttpError(422, 'Quán thay thế hoặc bữa cần đổi không hợp lệ.', 'REPLAN_SELECTION_CONFLICT');
+        const price = r.priceFrom, known = r.catalogPriceAvailable !== false && typeof price === 'number' && Number.isFinite(price) && price >= 0;
+        const per = known ? price! : slot === 'lunch' ? 150000 : 200000;
+        fixed = fixed.map(a => a !== target ? a : {...a, placeId: r.id, title: `${slot === 'lunch' ? 'Ăn trưa' : 'Ăn tối'} – ${r.name}`,
+          description: r.summary || a.description, estimatedCostVND: Math.round(per * (input.adults + input.children * 0.7)),
+          costSource: known ? `Catalog priceFrom (${r.name}): ${price} VND; giả định người lớn quy đổi/bữa, chưa xác minh đơn vị/giá dịch vụ.`
+            : `Giả định planner T11-B: ${per} VND/người lớn quy đổi/bữa; ${r.name} thiếu giá catalog hợp lệ, chưa xác minh.`,
+          latitude: r.latitude, longitude: r.longitude, imageUrl: r.heroImage || a.imageUrl, recommendationReason: 'Quán bạn chọn thay cho bữa này.'});
+      }
       const roads = await loadRoadTimes([baseline.hotelSuggestion, ...[...visits, ...fixed].map(a => rows.find(p => p.id === a.placeId))], input.transportation);
+      // reorder: giữ đúng các điểm và quán của ngày, để bộ xếp tự tìm thứ tự đi ngắn nhất.
+      const keep = edit.reorder ? new Set([...mandatory, ...[...visits, ...fixed].map(a => a.placeId).filter((id): id is string => !!id)]) : new Set(mandatory);
       const scheduled = schedulePlannerDay([...ids.map(id => indexed.get(id)!), ...fixed], rows, input,
-        edit.dayNumber - 1, baseline.daysCount, new Set(mandatory), baseline.hotelSuggestion, true, roads);
+        edit.dayNumber - 1, baseline.daysCount, keep, baseline.hotelSuggestion, !edit.reorder, roads);
       if (scheduled.omitted.length || scheduled.warnings.includes('MEAL_OPENING_CONFLICT') ||
           scheduled.activities.filter(a => a.category === 'sightseeing').length !== ids.length) {
-        throw new HttpError(422, 'Thứ tự này không đủ thời gian hoặc vướng giờ mở cửa. Hãy thử đổi hai điểm khác.', 'REPLAN_SELECTION_CONFLICT');
+        throw new HttpError(422, edit.swapMeal ? 'Quán này không kịp giờ mở cửa hoặc quá xa so với lịch trong ngày. Bạn thử quán khác nhé.'
+          : edit.swapPlace ? 'Điểm này không kịp giờ mở cửa hoặc quá xa, không đủ thời gian cho các điểm còn lại trong ngày.'
+          : edit.reorder ? 'Không tìm được thứ tự khác vừa đủ giờ mở cửa cho mọi điểm trong ngày.' :'Thứ tự này không đủ thời gian hoặc vướng giờ mở cửa. Hãy thử đổi hai điểm khác.', 'REPLAN_SELECTION_CONFLICT');
       }
       updated = { ...baseline, days: [{ ...oldDay, activities: scheduled.activities }],
         planning: { ...baseline.planning, warnings: scheduled.warnings, route: scheduled.route } };
@@ -518,7 +549,7 @@ export class TourPlannerService {
      * thì tìm quán chưa dùng, chất lượng không kém hơn nhiều, nằm thuận đường hơn hẳn.
      */
     const mealDetourSwaps = (rows: ItineraryActivity[]) => {
-      const swaps = new Map<string, PlaceData>(), d = (x: any, y: any) => GeoService.calculateHaversineDistance(x, y);
+      const swaps = new Map<string, PlaceData | null>(), d =(x: any, y: any) => GeoService.calculateHaversineDistance(x, y);
       const hotelPoint = validCoordinate(selectedHotel) ? selectedHotel : undefined, taken = new Set(rows.filter(a => a.category === 'food').map(a => a.placeId));
       const quality = (p: PlaceData) => reviewQuality(signals.get(p.id), p.rating, p.reviewCount);
       rows.forEach((a, i) => {
@@ -529,13 +560,19 @@ export class TourPlannerService {
         const detour = (p: any) => d(prev, p) + d(p, next) - d(prev, next), now = detour(a);
         if (now < 1) return;
         const current = allPlaces.find(p => p.id === a.placeId);
-        const floor = current ? quality(current) - 0.15 : 0;
-        const best = restaurantsToSchedule
+        // Vòng càng xa thì càng chấp nhận quán kém hơn một chút: quán ngon mà bắt chạy thêm 10 km ngược đường thì không đáng.
+        const floor = current ? quality(current) - Math.min(0.4, 0.15 + now * 0.025) : 0;
+        const pool = restaurantsToSchedule
           .filter(r => validCoordinate(r) && !taken.has(r.id) && !usedRestaurantIds.has(r.id) && ![...swaps.values()].includes(r) && !isSnackOnly(r.name) && coordinateBasis(r) !== 'UNVERIFIED' && !(options?.thrifty && (knownPrice(r) ?? 0) > 120_000))
-          .map(r => ({ r, det: detour(r), q: quality(r) }))
+          .map(r => ({ r, det: detour(r), q: quality(r) }));
+        const best = pool
           .filter(x => x.det <= Math.max(0.6, now * 0.55) && x.q >= floor)
-          .sort((x, y) => (y.q - y.det * 0.08) - (x.q - x.det * 0.08))[0];
+          .sort((x, y) => (y.q - y.det * 0.08) - (x.q - x.det * 0.08))[0]
+          // Quanh đó không có quán nào thật thuận đường (khu lăng Huế, Bắc đảo Phú Quốc): vẫn lấy quán bớt vòng nhiều nhất nếu bớt được từ 2 km.
+          ?? (now >= 3 ? pool.filter(x => x.det <= now - 2 && x.q >= Math.min(floor, 0.35)).sort((x, y) => x.det - y.det || y.q - x.q)[0] : undefined);
         if (best) swaps.set(a.placeId, best.r);
+        // Không có quán nào bớt vòng mà quán đang chọn bắt chạy ngược từ 5 km: ăn gần chỗ đang đứng (khách tự chọn quán).
+        else if (now >= 5) swaps.set(a.placeId, null);
       });
       return swaps;
     };
@@ -789,19 +826,25 @@ export class TourPlannerService {
         let scheduled=schedulePlannerDay(activities,allPlaces,input,dayIdx,daysCount,mandatorySet,selectedHotel,false,roads);
         // Quán ăn được chọn theo thứ tự điểm ban đầu; bộ xếp giờ có thể đảo thứ tự nên quán bị lệch tuyến (đi rồi quay lại).
         // Đổi sang quán ngon tương đương nằm thuận đường giữa hai điểm liền kề, rồi xếp giờ lại; chỉ giữ khi đường ngắn hơn.
+        // Xếp lại có thể đảo thứ tự điểm và làm lộ ra quán lệch tuyến mới: lặp tối đa 3 vòng.
+        for(let round=0;round<3;round++){
         const swaps=mealDetourSwaps(scheduled.activities);
-        if(swaps.size){
-          const retry=activities.map(a=>{const r=a.placeId&&swaps.get(a.placeId);if(!r)return a;const kind=a.title.split(' – ')[0];return{...a,placeId:r.id,title:`${kind} – ${r.name}`,description:r.summary||a.description,latitude:r.latitude,longitude:r.longitude,imageUrl:r.heroImage,recommendationReason:mealReason(r)};});
+        if(!swaps.size)break;
+        {
+          const retry=activities.map(a=>{if(a.placeId&&swaps.get(a.placeId)===null)return{...a,placeId:undefined,latitude:null,longitude:null,imageUrl:undefined};const r=a.placeId&&swaps.get(a.placeId);if(!r)return a;const kind=a.title.split(' – ')[0];return{...a,placeId:r.id,title:`${kind} – ${r.name}`,description:r.summary||a.description,latitude:r.latitude,longitude:r.longitude,imageUrl:r.heroImage,recommendationReason:mealReason(r)};});
           const roads2=await loadRoadTimes([selectedHotel,...retry.map(a=>allPlaces.find(p=>p.id===a.placeId))],input.transportation,Math.max(0,Math.min(800,roadDeadline-Date.now())));
           try{
             const second=schedulePlannerDay(retry,allPlaces,input,dayIdx,daysCount,mandatorySet,selectedHotel,false,roads2??roads);
             const len=(rows:ItineraryActivity[])=>routeDistance([...rows.filter(validCoordinate),...(validCoordinate(selectedHotel)?[selectedHotel]:[])],selectedHotel);
             const lost=(day:typeof scheduled)=>day.activities.filter(a=>a.category==='sightseeing').length;
-            if(lost(second)>=lost(scheduled)&&len(second.activities)+0.3<len(scheduled.activities)){
-              scheduled=second;
-              for(const [oldId,r] of swaps){if(!mandatorySet.has(oldId))usedRestaurantIds.delete(oldId);usedRestaurantIds.add(r.id);if(lunchRestaurant?.id===oldId)lunchRestaurant=r;if(dinnerRestaurant?.id===oldId)dinnerRestaurant=r;}
-            }
-          }catch(error){if(!(error instanceof HttpError))throw error;}
+            // Giữ lịch mới khi đường ngắn hơn với cùng số điểm, hoặc đi được thêm điểm mà đường không dài hơn quá 25%.
+            const kmNow=len(scheduled.activities),kmNew=len(second.activities);
+            if(lost(second)>lost(scheduled)&&kmNew<=kmNow*1.25||lost(second)===lost(scheduled)&&kmNew+0.3<kmNow){
+              scheduled=second;activities=retry;
+              for(const [oldId,r] of swaps){if(!mandatorySet.has(oldId))usedRestaurantIds.delete(oldId);if(r)usedRestaurantIds.add(r.id);if(lunchRestaurant?.id===oldId)lunchRestaurant=r;if(dinnerRestaurant?.id===oldId)dinnerRestaurant=r;}
+            }else break;
+          }catch(error){if(!(error instanceof HttpError))throw error;break;}
+        }
         }
         activities=scheduled.activities;
         // Ghi nhận quán thực sự được xếp: quán bị bỏ vì xa vẫn còn dùng được cho ngày khác.

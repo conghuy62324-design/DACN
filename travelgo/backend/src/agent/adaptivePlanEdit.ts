@@ -22,6 +22,75 @@ const dateShift=(iso:string,days:number)=>{
   return date.toISOString().slice(0,10);
 };
 
+const plainText=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+const quoted=(message:string)=>[...message.matchAll(/["“”«»]([^"“”«»]{2,100})["“”«»]/g)].map(m=>m[1].trim());
+const dayOf=(s:string)=>{const m=s.match(/\bngay\s*(?:thu\s*)?(\d{1,2}|mot|hai|ba|bon|tu|nam)\b/);return m?number(m[1]):undefined;};
+/** Tìm hoạt động trong lịch theo tên khách gõ (đúng tên, hoặc đủ phần lớn các chữ). */
+export function findPlanActivity(plan:GeneratedItinerary,name:string,day?:number,category?:string){
+  const want=plainText(name).replace(/^(?:an trua|an toi)\s+/,''),words=want.split(' ').filter(w=>w.length>=2);
+  if(!words.length)return;
+  const all=plan.days.flatMap(d=>d.activities.filter(a=>a.placeId&&(!category||a.category===category)).map(a=>({a,day:d.dayNumber})))
+    .filter(x=>!day||x.day===day);
+  const exact=all.find(x=>plainText(x.a.title).includes(want));
+  if(exact)return exact;
+  const scored=all.map(x=>{const t=plainText(x.a.title);return{...x,hit:words.filter(w=>new RegExp(`\\b${w}\\b`).test(t)).length};})
+    .filter(x=>x.hit>=Math.max(1,Math.ceil(words.length*0.6))).sort((x,y)=>y.hit-x.hit);
+  return scored[0];
+}
+export type PlaceEditRequest=
+  |{kind:'swap';dayNumber:number;activityId:string;fromTitle:string;to:string}
+  |{kind:'move';dayNumber:number;activityId:string;fromTitle:string;dir:-1|1}
+  |{kind:'reorder';dayNumber:number}
+  |{kind:'question';question:string};
+/** 'Ngày 1 đổi "Cầu Rồng" sang "Bà Nà Hills"', 'đưa "Cầu Rồng" lên trước', 'xếp lại ngày 2'. */
+export function readPlaceEdit(message:string,plan:GeneratedItinerary):PlaceEditRequest|undefined{
+  const s=plainText(message),q=quoted(message),day=dayOf(s),bare=plainText(message.replace(/["“”«»][^"“”«»]*["“”«»]/g,' '));
+  if(/\bxep lai\b/.test(s)&&/\b(?:ngay|lich|lo trinh|thu tu|cho hop ly|cho gon)\b/.test(s)&&!/\b(?:khach san|ks)\b/.test(s)){
+    const d=day||(plan.days.length===1?1:undefined);
+    if(!d||d>plan.days.length)return{kind:'question',question:`Bạn muốn mình xếp lại ngày mấy (1–${plan.days.length})?`};
+    return{kind:'reorder',dayNumber:d};
+  }
+  const move=bare.match(/\b(?:dua|chuyen|day|cho)\b.*\b(len truoc|len tren|len|xuong sau|xuong duoi|xuong|ve sau|ra sau)\b/);
+  if(move&&q.length){
+    const hit=findPlanActivity(plan,q[0],day,'sightseeing');
+    if(!hit)return{kind:'question',question:`Trong lịch không có điểm tham quan "${q[0]}". Bạn kiểm tra lại tên giúp mình nhé.`};
+    return{kind:'move',dayNumber:hit.day,activityId:hit.a.id,fromTitle:hit.a.title,dir:/^len/.test(move[1])?-1:1};
+  }
+  if(!/\b(?:doi|thay)\b/.test(bare)||/\b(?:quan|nha hang|bua|an trua|an toi|khach san|ks|ngay di|ngan sach|nguoi)\b/.test(bare))return;
+  let from:string|undefined,to:string|undefined;
+  if(q.length>=2){from=q[0];to=q[1];}
+  else{const m=s.match(/\b(?:doi|thay)\s+(?:diem\s+)?(.{3,60}?)\s+(?:sang|thanh|bang|qua)\s+(?:diem\s+)?(.{3,60}?)(?:\s+(?:di|nha|nhe|giup|duoc khong))*$/);if(m){from=m[1];to=m[2];}}
+  if(!from||!to)return;
+  const hit=findPlanActivity(plan,from,day,'sightseeing');
+  if(!hit)return q.length>=2?{kind:'question',question:`Trong lịch không có điểm "${from}". Bạn kiểm tra lại tên điểm muốn đổi nhé.`}:undefined;
+  return{kind:'swap',dayNumber:hit.day,activityId:hit.a.id,fromTitle:hit.a.title,to:q.length>=2?to:to};
+}
+
+export type MealSwapRequest={dayNumber:number;slot:'lunch'|'dinner';dish?:string;target?:string;question?:string};
+/** "ngày 1 đổi quán ăn tối, muốn ăn ốc": thay đúng một bữa trong lịch đang có. */
+export function readMealSwap(message:string,plan:GeneratedItinerary):MealSwapRequest|undefined{
+  // Tên trong ngoặc kép (vd "Chùa Quan Thế Âm") không được tính là từ khóa "quán".
+  const s=normalizeVietnamese(message.replace(/["“”«»][^"“”«»]*["“”«»]/g,' ')).normalized;
+  if(!/\b(?:doi|thay|chuyen)\b/.test(s)||!/\b(?:quan|nha hang|cho an|bua)\b/.test(s))return;
+  if(/\b(?:khach san|ks|cho o|phong)\b/.test(s)||/\bso\s*\d/.test(s))return;
+  const slot=/\btrua\b/.test(s)?'lunch':/\b(?:an|bua|buoi)\s+toi\b/.test(s)?'dinner':undefined;
+  const dayMatch=s.match(/\bngay\s*(?:thu\s*)?(\d{1,2}|mot|hai|ba|bon|tu|nam)\b/);
+  let dayNumber=dayMatch?number(dayMatch[1]):plan.days.length===1?1:0;
+  const tail='([a-z0-9 ]{2,30}?)(?:\\s+(?:di|nha|nhe|giup|duoc khong|nua|voi))*\\s*$';
+  // Tên món lấy từ chữ gốc chỉ bỏ dấu: bộ chuẩn hóa hiểu "mì" là "mình".
+  const plain=message.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+  const dishMatch=plain.match(new RegExp('\\b(?:muon an|thich an|them an|an mon|them mon)\\s+'+tail))||
+    plain.match(new RegExp('\\b(?:doi sang|doi qua|thay bang|sang quan|qua quan)\\s+'+tail));
+  let dish=dishMatch?.[1].replace(/\b(?:quan|nha hang|khac|mon|cho|minh|toi|em|an|di)\b/g,' ').replace(/\s+/g,' ').trim()||undefined;
+  // Tên món giữ dấu như khách viết, để trả lời cho tự nhiên.
+  if(dish){const ow=message.replace(/[^\p{L}\p{N} ]+/gu,' ').trim().split(/\s+/),pw=ow.map(w=>w.normalize('NFD').replace(/\p{M}/gu,'').replace(/[đĐ]/g,'d').toLowerCase()),dw=dish.split(' ');
+    for(let i=pw.length-dw.length;i>=0;i--)if(dw.every((w,k)=>pw[i+k]===w)){dish=ow.slice(i,i+dw.length).join(' ').toLowerCase();break;}}
+  const target=quoted(message).pop();if(target)dish=undefined;
+  if(!slot)return{dayNumber,slot:'dinner',dish,question:'Bạn muốn đổi quán bữa trưa hay bữa tối, của ngày mấy? Ví dụ: "đổi quán ăn tối ngày 1, muốn ăn hải sản".'};
+  if(!dayNumber||dayNumber>plan.days.length)return{dayNumber:0,slot,dish,question:`Bạn muốn đổi quán ${slot==='lunch'?'ăn trưa':'ăn tối'} của ngày mấy (1–${plan.days.length})?`};
+  return{dayNumber,slot,dish:dish&&dish.length>=2?dish:undefined,...(target?{target}:{})};
+}
+
 /** Only explicit customer edits; no model-proposed fields or inferred catalog IDs. */
 export function readAdaptivePlanEdit(message:string,input:PlannerInput,plan:GeneratedItinerary,
   shown:ShownListingMemory[]|undefined):AdaptivePlanEdit|undefined {

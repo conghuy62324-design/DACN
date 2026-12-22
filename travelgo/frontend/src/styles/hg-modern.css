@@ -1,0 +1,129 @@
+/*
+ * HuGo — lớp giao diện hiện đại (21/12/2026).
+ * Chỉ đổi cách hiển thị: không đổi bố cục, nội dung, ảnh hay hành vi. Mọi bộ chọn bắt đầu bằng `html`
+ * để thắng CSS của từng trang (các file đó được nạp sau, khi mở trang).
+ * Tắt toàn bộ lớp này: bỏ dòng import trong index.css.
+ */
+
+/* ---------- Nền chung ---------- */
+html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+html ::selection{background:rgba(255,121,0,.22);color:inherit}
+html body{background:var(--hg-bg)}
+html .hg-app{background:var(--hg-bg)}
+html .hg-home{background:transparent}
+html h1,html h2,html h3{letter-spacing:-.018em}
+html :where(a,button,input,select,textarea,[role=button]){-webkit-tap-highlight-color:transparent}
+
+/* Trang hiện ra nhẹ khi chuyển. Chỉ đổi độ mờ và không giữ lại sau khi chạy (backwards), để hộp thoại fixed trong trang vẫn phủ được header. */
+@keyframes hgm-page-in{from{opacity:0}to{opacity:1}}
+html .hg-main>*{animation:hgm-page-in .32s var(--hg-ease) backwards}
+
+/* ---------- Header kính mờ ---------- */
+html .hg-header{background:var(--hg-glass);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);border-bottom:1px solid rgba(214,222,232,.7)}
+html .hg-header.is-scrolled{box-shadow:0 8px 28px -18px rgba(15,35,60,.35)}
+html .hg-logo-mark{background:var(--hg-grad-brand);border-radius:11px;box-shadow:0 6px 14px -6px rgba(8,59,99,.6)}
+html .hg-nav{gap:2px}
+/* Rê chuột: viên nền nhạt sau chữ; trang đang mở: vạch cam bo tròn bên dưới. */
+html .hg-nav-link,html .hg-more-trigger{border-radius:12px;background:linear-gradient(var(--hg-primary-50),var(--hg-primary-50)) center/0 0 no-repeat;transition:color var(--hg-dur) var(--hg-ease),background-size var(--hg-dur) var(--hg-ease)}
+html .hg-nav-link:hover,html .hg-more-trigger:hover,html .hg-more-trigger[aria-expanded=true]{background-size:calc(100% - 4px) 38px}
+html .hg-nav-link[aria-current=page]::after,html .hg-more-trigger.is-active::after{left:50%;right:auto;width:22px;height:4px;bottom:6px;border-radius:4px;transform:translateX(-50%);background:var(--hg-grad-cta)}
+html .hg-icon-btn{border-radius:12px;transition:background-color var(--hg-dur) var(--hg-ease),color var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease)}
+html .hg-icon-btn:active{transform:scale(.94)}
+html .hg-account-trigger{box-shadow:var(--hg-shadow-1);transition:border-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease)}
+html .hg-account-trigger:hover{box-shadow:var(--hg-shadow-2)}
+html .hg-menu-panel{padding:8px;border-color:rgba(214,222,232,.8);border-radius:18px;box-shadow:var(--hg-shadow-3);animation:hgm-pop .18s var(--hg-ease) both;transform-origin:top}
+@keyframes hgm-pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
+html .hg-menu-item{border-radius:12px}
+html .hg-drawer{border-radius:24px 0 0 24px}
+html .hg-drawer-link{border-radius:14px}
+
+/* Thanh trái (máy tính) */
+@media (min-width:1024px){
+  html .hg-rail{background:rgba(255,255,255,.86);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-right-color:rgba(214,222,232,.7)}
+  html .hg-rail-item{margin:0 8px;padding:0 10px;border-radius:12px}
+  html .hg-rail-item.is-active::before{left:-8px}
+  html .hg-rail-ai.is-active,html .hg-rail-ai:hover{background:var(--hg-grad-cta);border-color:transparent}
+}
+
+/* ---------- Nút ---------- */
+html .hg-btn-cta{border-radius:var(--hg-radius-pill);background:var(--hg-grad-cta);box-shadow:0 8px 20px -10px rgba(240,106,0,.75),inset 0 1px 0 rgba(255,255,255,.25);transition:transform var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),filter var(--hg-dur) var(--hg-ease)}
+html .hg-btn-cta:hover:not(:disabled){background:var(--hg-grad-cta);filter:brightness(1.05) saturate(1.05);transform:translateY(-1px);box-shadow:0 14px 28px -12px rgba(240,106,0,.8),inset 0 1px 0 rgba(255,255,255,.25)}
+html .hg-btn-cta:active:not(:disabled){transform:translateY(0) scale(.98);filter:brightness(.97)}
+/* Các nút hành động chính khác (tìm kiếm, danh mục, nút cam viết bằng Tailwind) dùng chung kiểu cam chuyển sắc. */
+html .hg-search .hg-search-submit,html .hg-cat .hg-cat-btn--cta,
+html :is(button,a).bg-orange-500,html :is(button,a).bg-orange-600,html :is(button,a).bg-brand-accent{background-image:var(--hg-grad-cta);border-color:transparent;box-shadow:0 8px 20px -10px rgba(240,106,0,.75),inset 0 1px 0 rgba(255,255,255,.22);transition:transform var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),filter var(--hg-dur) var(--hg-ease)}
+html .hg-search .hg-search-submit:hover,html .hg-cat .hg-cat-btn--cta:hover,
+html :is(button,a).bg-orange-500:hover:not(:disabled),html :is(button,a).bg-orange-600:hover:not(:disabled),html :is(button,a).bg-brand-accent:hover:not(:disabled){filter:brightness(1.05) saturate(1.05);transform:translateY(-1px);box-shadow:0 14px 28px -12px rgba(240,106,0,.8)}
+html .hg-search .hg-search-submit{border-radius:var(--hg-radius-pill)}
+html .hg-btn-outline,html .hg-btn-outline-light{border-radius:var(--hg-radius-pill);transition:background-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease)}
+html .hg-btn-outline:hover{box-shadow:var(--hg-shadow-1);transform:translateY(-1px)}
+
+/* ---------- Ô tìm kiếm trang chủ ---------- */
+html .hg-search-card{border:1px solid rgba(255,255,255,.7);background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);box-shadow:0 30px 70px -30px rgba(4,28,48,.55),0 2px 8px rgba(4,28,48,.06)}
+html .hg-tabs{gap:6px;border-bottom-color:rgba(214,222,232,.7)}
+html .hg-tab{transition:background-color var(--hg-dur) var(--hg-ease),color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease)}
+html .hg-tab[aria-selected=true]{background:var(--hg-grad-brand);box-shadow:0 8px 18px -10px rgba(8,59,99,.8)}
+
+/* ---------- Tiêu đề mục ---------- */
+html .hg-section-title{font-size:clamp(24px,2.4vw,32px);font-weight:var(--hg-fw-heavy);letter-spacing:-.025em}
+html .hg-section-head-text{position:relative;padding-left:16px}
+html .hg-section-head-text::before{content:'';position:absolute;left:0;top:.35em;height:1.1em;font-size:clamp(24px,2.4vw,32px);width:5px;border-radius:5px;background:var(--hg-grad-cta)}
+html .hg-section-link{padding:0 14px;border-radius:var(--hg-radius-pill);background:var(--hg-primary-50);color:var(--hg-primary);min-height:38px;transition:background-color var(--hg-dur) var(--hg-ease)}
+html .hg-section-link:hover{background:var(--hg-primary-100);text-decoration:none !important}
+html .hg-section-link>svg{transition:transform var(--hg-dur) var(--hg-ease)}
+html .hg-section-link:hover>svg{transform:translateX(3px)}
+html .hg-section.hg-featured{background:linear-gradient(180deg,#EEF3F9 0%,var(--hg-bg) 100%)}
+
+/* ---------- Thẻ: nổi nhẹ khi rê chuột ---------- */
+html .hg-card,html .hg-cat-card,html .hg-offer,html .hg-service,html .hgbo-card,html .hgp-bizcard{border-color:rgba(214,222,232,.85);box-shadow:var(--hg-shadow-1);transition:transform var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),border-color var(--hg-dur) var(--hg-ease)}
+html .hg-card:hover,html .hg-cat-card:hover,html .hg-offer:hover,html .hg-service:hover{transform:translateY(-3px);border-color:rgba(8,59,99,.18);box-shadow:var(--hg-shadow-3)}
+html .hg-cat-card__media img,html .hg-offer-media>img,html .hg-tile img,html .hg-type-media img{transition:transform .6s var(--hg-ease)}
+html .hg-cat-card:hover .hg-cat-card__media img,html .hg-offer:hover .hg-offer-media>img{transform:scale(1.06)}
+html .hg-tile{border-radius:var(--hg-radius-lg);box-shadow:var(--hg-shadow-1);transition:box-shadow var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease)}
+html .hg-tile:hover{transform:translateY(-3px);box-shadow:var(--hg-shadow-3)}
+html .hg-tile:hover img{transform:scale(1.07)}
+html .hg-tile-text>small{transition:gap var(--hg-dur) var(--hg-ease)}
+html .hg-tile:hover .hg-tile-text>small{gap:8px}
+html .hg-type-media{border-radius:var(--hg-radius-lg);box-shadow:var(--hg-shadow-1)}
+html .hg-type:hover img{transform:scale(1.07)}
+html .hg-service-icon{border-radius:14px;background:linear-gradient(135deg,#E8F0F7,#D6E5F2);transition:transform var(--hg-dur) var(--hg-ease)}
+html .hg-service:hover .hg-service-icon{transform:rotate(-6deg) scale(1.06)}
+html .hg-cat-badge,html .hg-offer-badge{border-radius:var(--hg-radius-pill);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+html .hg-chip{box-shadow:var(--hg-shadow-1);transition:border-color var(--hg-dur) var(--hg-ease),transform var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease)}
+html .hg-chip:hover{transform:translateY(-1px);box-shadow:var(--hg-shadow-2)}
+html .hg-pill{transition:background-color var(--hg-dur) var(--hg-ease),border-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease)}
+html .hg-pill[aria-pressed=true]{background:var(--hg-grad-brand);border-color:transparent;box-shadow:0 8px 18px -10px rgba(8,59,99,.8)}
+html .hg-carousel-btn{width:44px;height:44px;border:0;background:rgba(255,255,255,.92);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--hg-shadow-2);transition:transform var(--hg-dur) var(--hg-ease)}
+html .hg-carousel-btn:hover{transform:scale(1.08)}
+html .hg-skeleton{background:linear-gradient(90deg,#E9EFF6 0%,#F5F8FC 50%,#E9EFF6 100%) 0 0/200% 100%;animation:hgm-shimmer 1.4s linear infinite}
+@keyframes hgm-shimmer{to{background-position:-200% 0}}
+
+/* ---------- Banner trợ lý AI ---------- */
+html .hg-ai-banner{position:relative;overflow:hidden;isolation:isolate;background:var(--hg-grad-brand);box-shadow:0 30px 60px -30px rgba(8,59,99,.75)}
+html .hg-ai-banner::before{content:'';position:absolute;inset:-40% -10% auto auto;z-index:-1;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(255,154,60,.35),transparent 65%)}
+html .hg-ai-banner::after{content:'';position:absolute;inset:auto auto -50% -5%;z-index:-1;width:360px;height:360px;border-radius:50%;background:radial-gradient(circle,rgba(56,189,248,.28),transparent 65%)}
+html .hg-ai-icon{background:rgba(255,255,255,.14);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+
+/* ---------- Ô nhập ---------- */
+html :where(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){transition:border-color var(--hg-dur) var(--hg-ease),box-shadow var(--hg-dur) var(--hg-ease),background-color var(--hg-dur) var(--hg-ease)}
+
+/* ---------- Thông báo đồng ý dữ liệu ---------- */
+html .hg-app.hg-scope [data-testid=telemetry-consent]{border-color:rgba(214,222,232,.8);background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:var(--hg-shadow-3)}
+
+/* ---------- Bản đồ ---------- */
+html .leaflet-container{border-radius:var(--hg-radius-lg)}
+html .leaflet-bar{border:0 !important;border-radius:14px !important;overflow:hidden;box-shadow:var(--hg-shadow-2) !important}
+html .leaflet-bar a{width:36px !important;height:36px !important;line-height:36px !important;border-bottom-color:#EEF2F6 !important;color:var(--hg-primary) !important}
+html .leaflet-popup-content-wrapper{border-radius:16px;box-shadow:var(--hg-shadow-3)}
+html .leaflet-tooltip{border:0;border-radius:10px;box-shadow:var(--hg-shadow-2);font-family:var(--hg-font)}
+
+/* ---------- Thanh cuộn ---------- */
+html ::-webkit-scrollbar{width:10px;height:10px}
+html ::-webkit-scrollbar-track{background:transparent}
+html ::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:10px;background:#C5D0DC padding-box}
+html ::-webkit-scrollbar-thumb:hover{background:#9FAEBE padding-box}
+
+@media (prefers-reduced-motion:reduce){
+  html .hg-main>*,html .hg-menu-panel{animation:none}
+  html .hg-card:hover,html .hg-cat-card:hover,html .hg-offer:hover,html .hg-service:hover,html .hg-tile:hover,html .hg-btn-cta:hover:not(:disabled){transform:none}
+}

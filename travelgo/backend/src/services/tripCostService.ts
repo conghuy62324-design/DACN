@@ -225,7 +225,11 @@ export async function quickEstimate(ask: QuickAsk, tier: Tier, catalog: any[], q
   if (!prices.length) return null;
   const level = TIERS[tier], room = prices[Math.floor((prices.length - 1) * level.quantile)], nights = Math.max(0, ask.days - 1), rooms = roomsFor(ask);
   const found = ask.from ? await intercityOptions(ask.from, ask.to, ask, quick, { tier }) : null;
-  const option = found && chooseIntercity(found.options, ask.wanted, ask.transportation);
+  // Mức tiết kiệm mà khách chưa chọn phương tiện: lấy cách đi rẻ nhất còn chấp nhận được (≤ 20 giờ/lượt, xe máy chỉ khi gần).
+  const cheapest = tier === 'save' && !ask.wanted && found
+    ? found.options.filter(o => o.hours <= 20 && (o.mode !== 'motorbike' || ask.transportation === 'motorbike' || found.km <= 150)).sort((x, y) => x.vnd - y.vnd)[0]
+    : undefined;
+  const option = cheapest ?? (found && chooseIntercity(found.options, ask.wanted, ask.transportation));
   return assemble({
     local: localTransport((tier === 'save' ? 20 : 30) * ask.days, ask.days, ask, ask.transportation ?? (tier === 'save' ? 'motorbike' : 'car'), option?.mode),
     lodging: { vnd: room * nights * rooms, note: nights ? `${rooms} phòng × ${nights} đêm, khoảng ${shortVnd(room)}/đêm` : 'đi trong ngày, không ngủ lại' },

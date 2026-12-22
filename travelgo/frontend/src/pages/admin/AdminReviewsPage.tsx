@@ -93,10 +93,11 @@ export const AdminReviewsPage: React.FC = () => {
     await load();
   };
 
+  // Thứ tự chuẩn: [phụ] [nguy hiểm] [chính].
   const actions = (item: QueueItem) => [
-    { label: 'Hiển thị', icon: ShieldCheck, tone: 'primary' as const, disabled: item.moderationStatus === 'PUBLISHED' && item.reports === 0, onClick: () => setDialog({ item, action: 'PUBLISHED' }) },
     { label: 'Ẩn', icon: EyeOff, disabled: item.moderationStatus === 'HIDDEN', onClick: () => setDialog({ item, action: 'HIDDEN' }) },
     { label: 'Từ chối', icon: X, tone: 'danger' as const, disabled: item.moderationStatus === 'REJECTED', onClick: () => setDialog({ item, action: 'REJECTED' }) },
+    { label: 'Hiển thị', icon: ShieldCheck, tone: 'primary' as const, disabled: item.moderationStatus === 'PUBLISHED' && item.reports === 0, onClick: () => setDialog({ item, action: 'PUBLISHED' }) },
   ];
 
   const columns: DataColumn<QueueItem>[] = [
